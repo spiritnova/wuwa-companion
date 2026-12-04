@@ -2,12 +2,12 @@
 
 A free companion app for **Wuthering Waves** that runs on your own PC. It reads your Convene history straight from the game and gives you:
 
-- **Home**: the banners on now, your pity and chance, a to-do list (unused codes, Coral purchases, who to build next) and your account at a glance
+- **Home**: the banners on now, your pity and chance, your Astrites and Lunite, what's coming next, a to-do list (unused codes, Coral purchases, who to build next) and your account at a glance
 - **Pull Tracker**: every pull on every banner, pity, 50/50 record and luck stats
-- **Pull Planner**: your chance to get the featured 5-star with what you've saved, plus redemption codes
-- **Collection**: the resonators and weapons you own, with resonance chains and ranks
+- **Pull Planner**: your chance to get the featured 5-star with what you've saved (including Tides bought with Coral), plus redemption codes
+- **Collection**: the resonators and weapons you own, with resonance chains and ranks, and an Inventory for your Astrites, Lunite, Tides and Coral
 - **Build editor**: echoes, weapon and skill tree for each character, with tips and a shareable build card picture
-- **Echoes and Teams**: echo checks, tuning simulator and the teams you can make right now
+- **Echoes and Teams**: echo grades and rarity, stat goals, tuning simulator and the teams you can make right now
 
 Nothing is uploaded anywhere. Your pulls and settings stay on your PC.
 
