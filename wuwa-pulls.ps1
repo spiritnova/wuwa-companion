@@ -28,7 +28,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.0.2"
+$AppVersion = "1.1.0"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -4424,7 +4424,7 @@ function buildInfo() {
   const seq = it && it.count ? Math.min(6, it.count - 1) : -1;
   const wIt = b.wpn ? items.find(x => x.weapon && nameKey(x.name) === nameKey(b.wpn)) : null;
   const autoR = wIt && wIt.count ? wRank(wIt) : 1;
-  return { name, el, seq, autoR, fromPulls: !!(wIt && wIt.count), wr: +b.wr || autoR, q: it ? it.q : 5, wq: wIt ? wIt.q : ((weaponTable()[nameKey(b.wpn)] || {}).q || 5), color: EL_COLOR[el] || EL_COLOR.Spectro };
+  return { name, el, seq, autoR, fromPulls: !!(wIt && wIt.count), wr: +b.wr || autoR, lv: lvParse(b.lv).txt, wlv: lvParse(b.wlv).txt, q: it ? it.q : 5, wq: wIt ? wIt.q : ((weaponTable()[nameKey(b.wpn)] || {}).q || 5), color: EL_COLOR[el] || EL_COLOR.Spectro };
 }
 function setSummary(echoes) {
   const cnt = {};
@@ -4741,17 +4741,58 @@ function treeVec(name, b) {
   });
   return v;
 }
-function bParts(name, b, kit, wr) {
-  const d = defaultKit(name), st = kit.stat, el = kit.el, R = b.stats || {};
-  const own = d.known ? num(d[st]) || 0 : 0;
-  const W = weaponParts(b.wpn, wr, el);
+// ---- levels. Every character's base HP / ATK / DEF grows the same way, as does every weapon's: a level is written as in
+// the game, "70/80" (level / level cap), since Lv 20, 40, ... 80 come before and after ascending. Within a phase the
+// stats grow evenly. Multipliers of the Lv 1 value, from the fandom wiki's ascension tables.
+const LV_CAPS = [20, 40, 50, 60, 70, 80, 90];
+const CHAR_GROWTH = [   // per phase: [level, ATK, HP, DEF] at its start and end
+  [[1, 1, 1, 1], [20, 2.6, 2.6, 2.56]], [[20, 3.33, 3.268, 3.21], [40, 5, 4.9525, 4.86]], [[40, 5.78, 5.61, 5.51], [50, 6.61, 6.46, 6.34]],
+  [[50, 7.38, 7.13, 6.98], [60, 8.22, 7.97, 7.8]], [[60, 8.94, 8.638, 8.453], [70, 9.83, 9.4818, 9.28125]],
+  [[70, 10.33, 10.148, 9.9296875], [80, 11 + 1 / 6, 10.99, 10.75]], [[80, 11 + 2 / 3, 11.65782123, 11.3984375], [90, 12.5, 12.5, 12.222]]];
+const WPN_ATK_GROWTH = [[[1, 47], [20, 122]], [[20, 153], [40, 232]], [[40, 264], [50, 303]], [[50, 335], [60, 374]], [[60, 406], [70, 445]], [[70, 476], [80, 516]], [[80, 547], [90, 587]]];
+const WPN_SUB_GROWTH = [[1, 9], [20, 16], [40, 23], [50, 26.5], [60, 30], [70, 33.5], [80, 37], [90, 40.5]];   // a weapon's 2nd stat, in ninths of its Lv 1 value (no jump on ascending)
+const LV_OPTS = (() => { const o = []; for (let a = 6; a >= 0; a--) for (let l = LV_CAPS[a]; l >= (a ? LV_CAPS[a - 1] : 1); l--) o.push(l + "/" + LV_CAPS[a]); return o; })();
+function lvParse(v) {
+  const m = /^(\d+)\/(\d+)$/.exec(v || ""), asc = m ? LV_CAPS.indexOf(+m[2]) : -1;
+  if (asc < 0) return { lv: 90, asc: 6, txt: "90/90" };
+  const lv = Math.max(asc ? LV_CAPS[asc - 1] : 1, Math.min(LV_CAPS[asc], +m[1]));
+  return { lv, asc, txt: lv + "/" + LV_CAPS[asc] };
+}
+const lerpAt = (a, b, lv, i) => a[i] + (b[i] - a[i]) * (lv - a[0]) / (b[0] - a[0]);
+function charLv(v) {   // share of the Lv 90 value
+  const { lv, asc } = lvParse(v), [a, b] = CHAR_GROWTH[asc], top = CHAR_GROWTH[6][1];
+  return { atk: lerpAt(a, b, lv, 1) / top[1], hp: lerpAt(a, b, lv, 2) / top[2], def: lerpAt(a, b, lv, 3) / top[3] };
+}
+function wpnLv(v) {
+  const { lv, asc } = lvParse(v), [a, b] = WPN_ATK_GROWTH[asc];
+  let i = 0; while (i < WPN_SUB_GROWTH.length - 2 && lv > WPN_SUB_GROWTH[i + 1][0]) i++;
+  return { atk: lerpAt(a, b, lv, 1) / 587, sub: lerpAt(WPN_SUB_GROWTH[i], WPN_SUB_GROWTH[i + 1], lv, 1) / 40.5 };
+}
+// everything a build adds up to, at its levels: the character's base stats, the weapon (its ATK, 2nd stat and the parts of
+// its passive that always apply), the echoes, Sonata bonuses that need no condition, and the skill tree's stat nodes
+function statParts(name, b, wr, el) {
+  const d = defaultKit(name), c = charLv(b.lv), w = wpnLv(b.wlv), W = weaponParts(b.wpn, wr, el);
+  const wv = W ? Object.assign({}, W.vec) : {};
+  if (W && WSTAT_KEY[W.st] && W.sv) wv[WSTAT_KEY[W.st]] -= W.sv * (1 - w.sub);
   let ev = {};
   b.echoes.forEach(e => { ev = addVec(ev, echoVec(e, el)); });
   const cnt = setCounts(b.echoes.map(q => ({ n: q.set, c: 1 })));
   onTiers(cnt).forEach(([n, t]) => { const v = fxVec((setFx(n) || {})[t] || "", el); if (v) ev = addVec(ev, v); });
-  const all = addVec(addVec(ev, W ? W.vec : {}), treeVec(name, b));
+  return { d, W, ev, wAtk: W ? W.atk * w.atk : 0, own: { hp: d.hp * c.hp, atk: d.atk * c.atk, def: d.def * c.def }, all: addVec(addVec(ev, wv), treeVec(name, b)) };
+}
+// the numbers on the character's Attributes screen (the game rounds HP / ATK / DEF down)
+function calcStats(name, b, wr, el) {
+  const X = statParts(name, b, wr, el), a = X.all, g = k => a[k] || 0, r1 = x => String(+x.toFixed(1)), dn = x => String(Math.floor(x + 1e-6));
+  const flat = (k, base) => X.d.known ? dn(base * (1 + g(k + "P") / 100) + g(k + "F")) : "";
+  return { hp: flat("hp", X.own.hp), atk: flat("atk", X.own.atk + X.wAtk), def: flat("def", X.own.def),
+    er: r1(100 + g("er")), cr: r1(5 + g("cr")), cd: r1(150 + g("cd")), elem: r1(g("elem")), heal: r1(g("heal")),
+    skillD: r1(g("skill")), basicD: r1(g("basic")), heavyD: r1(g("heavy")), libD: r1(g("lib")) };
+}
+function bParts(name, b, kit, wr) {
+  const st = kit.stat, R = b.stats || {}, X = statParts(name, b, wr, kit.el), d = X.d, W = X.W, ev = X.ev, all = X.all;
+  const own = d.known ? X.own[st] || 0 : 0;
   const P = {
-    base: own + (st === "atk" && W ? W.atk : 0), pct: all[st + "P"] || 0, flat: ev[st + "F"] || 0,
+    base: own + (st === "atk" ? X.wAtk : 0), pct: all[st + "P"] || 0, flat: ev[st + "F"] || 0,
     cr: 5 + (all.cr || 0), cd: 150 + (all.cd || 0), er: 100 + (all.er || 0), elem: all.elem || 0, heal: all.heal || 0,
     basic: all.basic || 0, heavy: all.heavy || 0, skill: all.skill || 0, lib: all.lib || 0, real: false, W, own, known: d.known };
   // stats typed in from the game win: they already include the skill tree's bonuses, teammates aside
@@ -5062,12 +5103,14 @@ function renderBuild() {
   const WREC = recWeapons(I.name, weapons);   // signature, then game8's picks
   if (same) b.wpn = same[0]; else if (b.wpn) weapons.unshift([b.wpn, b.wpn]);
   const plural = { Broadblade: "Broadblades", Sword: "Swords", Rectifier: "Rectifiers" };
-  const wHelp = (wType ? `Only ${plural[wType] || wType} are listed: the weapons ${I.name} can equip. ` : "") + "Level 90 is assumed for the character and the weapon. The rank starts from how many copies of the weapon you've pulled; change it if you got more elsewhere.";
+  const wHelp = (wType ? `Only ${plural[wType] || wType} are listed: the weapons ${I.name} can equip. ` : "") + "Levels are written as in the game: 70/80 is level 70 of 80. Lv 20, 40 ... 80 come twice, before and after ascending. The rank starts from how many copies of the weapon you've pulled; change it if you got more elsewhere.";
   $("bdChar").innerHTML = `<div class="panel-head"><h2 class="hq">Weapon &amp; skills${qi(wHelp)}</h2></div>
     <div class="form" style="margin-bottom:20px">
-      <div class="field" style="grid-column:1/-1"><span>${wType ? "Weapon (" + wType + ")" : "Weapon"}</span>${bSel("wpn", recFirst([["", "None"], ...weapons], WREC), b.wpn, { search: true, rec: WREC })}</div>
-      <div class="field"><span>Rank</span>${bSel("wr", [1, 2, 3, 4, 5].map(r => [String(r), "R" + r + (r === I.autoR && !b.wr && I.fromPulls ? " (from your Collection)" : "")]), String(I.wr))}</div>
+      <div class="field"><span>Level</span>${bSel("lv", LV_OPTS.map(v => [v, "Lv. " + v]), I.lv, { search: true })}</div>
       ${rv ? "" : `<div class="field"><span>Element</span>${bSel("el", ELEMENTS.map(e => [e, e]), I.el)}</div>`}
+      <div class="field" style="grid-column:1/-1"><span>${wType ? "Weapon (" + wType + ")" : "Weapon"}</span>${bSel("wpn", recFirst([["", "None"], ...weapons], WREC), b.wpn, { search: true, rec: WREC })}</div>
+      ${b.wpn ? `<div class="field"><span>Weapon level</span>${bSel("wlv", LV_OPTS.map(v => [v, "Lv. " + v]), I.wlv, { search: true })}</div>` : ""}
+      <div class="field"><span>Rank</span>${bSel("wr", [1, 2, 3, 4, 5].map(r => [String(r), "R" + r + (r === I.autoR && !b.wr && I.fromPulls ? " (from your Collection)" : "")]), String(I.wr))}</div>
     </div>
     <h3 class="hq">Skill levels${qi("Laid out like the game's skill tree. Set each skill's level with - and +. The nodes above a skill are unlocked only once: they count as unlocked, so click any you haven't got yet to turn them off, and the stats and tips leave them out. The upper node needs the one below it.")}</h3>
     <div class="st-wrap"><div class="stree">${SKILLS.map(([k, l, sh]) => { const lv = b.skills[k] || 10; return `<div class="st-col" style="--lk:${LINK[k]}px">${tNode(k, 1, l)}${tNode(k, 0, l)}
@@ -5076,10 +5119,13 @@ function renderBuild() {
       <button type="button" data-step="${k}" data-d="1" aria-label="Raise ${esc(l)}"${lv >= 10 ? " disabled" : ""}>+</button></div></div></div>`; }).join("")}</div></div>`;
   // stats panel (optional, from the Attributes screen)
   const S = b.stats || (b.stats = {});
-  $("bdStats").innerHTML = `<div class="panel-head"><h2 class="hq">Stats${qi("Optional: copy them from the character's Attributes screen to show them on the card. Left empty, the card shows what their echoes add instead (with a +).")}</h2></div>
+  const typed = Object.values(S).some(v => v !== "" && v != null);
+  $("bdStats").innerHTML = `<div class="panel-head"><h2 class="hq">Stats${qi("Worked out from the levels, weapon, echoes, Sonata bonuses and skill tree, and shown in grey. HP, ATK and DEF can be 1 or 2 off from the game.\n\nThe game also counts a few things this can't know: resonance chains, some characters' own bonuses, and set or weapon effects that need a condition (like Dream of the Lost's Crit Rate). If a number doesn't match the character's Attributes screen, type the game's number: typed numbers are used instead, on the card and for the tips.")}</h2>
+    ${typed ? `<button class="btn-sm" data-stats-calc>Use worked-out stats</button>` : ""}</div>
     <div class="form">${bInput("stats.hp", "HP", S.hp)}${bInput("stats.atk", "ATK", S.atk)}${bInput("stats.def", "DEF", S.def)}${bInput("stats.er", "Energy Regen %", S.er)}
       ${bInput("stats.cr", "Crit Rate %", S.cr)}${bInput("stats.cd", "Crit DMG %", S.cd)}${bInput("stats.elem", I.el + " DMG Bonus %", S.elem)}${bInput("stats.heal", "Healing Bonus %", S.heal)}
       ${bInput("stats.skillD", "Res. Skill DMG %", S.skillD)}${bInput("stats.basicD", "Basic Attack DMG %", S.basicD)}${bInput("stats.heavyD", "Heavy Attack DMG %", S.heavyD)}${bInput("stats.libD", "Liberation DMG %", S.libD)}</div>`;
+  statHints();
   // the five echoes: a row of round slots, and the editor of the selected one below
   const sel = bld.slot = Math.max(0, Math.min(4, bld.slot | 0));
   const e = b.echoes[sel], x = echoByName(e.echo), p = "echoes." + sel, sec = SECOND[e.cost];
@@ -5181,6 +5227,13 @@ $("epModal").addEventListener("click", e => {
 $("epModal").addEventListener("change", e => { if (e.target.id === "epSet") { ep.set = e.target.value; renderEchoPicker(); popIn($("epBody").querySelectorAll(".ep-tile"), $("epBody")); } });
 $("epFind").addEventListener("input", e => { ep.q = e.target.value; renderEchoPicker(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("epModal").hidden && !document.querySelector("#epModal .dd.open")) closeEchoPicker(); });
+// the worked-out stats, shown in grey in the Stats fields
+function buildCalc() { const I = buildInfo(); return calcStats(I.name, bld.b, I.wr, I.el); }
+function statHints() {
+  if (!bld.b || !$("bdStats")) return;
+  const C = buildCalc();
+  $("bdStats").querySelectorAll('input[data-b^="stats."]').forEach(i => { i.placeholder = C[i.dataset.b.slice(6)] || ""; });
+}
 function onBuildInput(e) {
   const t = e.target, path = t.dataset && t.dataset.b;
   if (!path || !bld.b) return;
@@ -5208,11 +5261,17 @@ function onBuildInput(e) {
     re = path === "el" || path === "wpn";
   }
   BUILDS[bld.key] = b; buildSave();
-  if (re) renderBuild(); else drawBuildSoon();
+  if (re) renderBuild(); else { statHints(); drawBuildSoon(); }
 }
 $("view-build").addEventListener("input", e => { if (e.target.tagName === "INPUT" && e.target.dataset.b) onBuildInput(e); });
 $("view-build").addEventListener("change", e => { if (e.target.classList && e.target.classList.contains("cs")) onBuildInput(e); });
 $("view-build").addEventListener("click", e => {
+  if (e.target.closest("[data-stats-calc]") && bld.b) {   // drop the typed numbers (Undo puts them back)
+    const key = bld.key, old = JSON.stringify(bld.b.stats || {});
+    bld.b.stats = {}; BUILDS[key] = bld.b; buildSave(); renderBuild();
+    undoBar("Using the worked-out stats", () => { const bb = BUILDS[key]; if (!bb) return; bb.stats = JSON.parse(old); buildSave(); if (bld.key === key) { bld.b = bb; renderBuild(); } });
+    return;
+  }
   const as = e.target.closest("[data-aslot]");
   if (as) {   // a recommendation's echo: open it in the editor above
     bld.slot = +as.dataset.aslot; renderBuild();
@@ -5394,8 +5453,8 @@ async function drawBuild() {
     ctx.font = `400 20px ${F}`; ctx.fillStyle = wc; spacing("4px"); ctx.fillText(STAR.repeat(I.wq || 5), LX + 26, 684); spacing("0px");
     ctx.font = `700 26px ${F}`; ctx.fillStyle = "#fff";
     wrapLines(ctx, b.wpn, 250, 2).forEach((l, i) => ctx.fillText(l, LX + 26, 722 + i * 32));
-    ctx.font = `500 19px ${F}`; ctx.fillStyle = wht(.8); ctx.fillText("Lv. 90/90", LX + 26, 798);
-    const rx = LX + 26 + ctx.measureText("Lv. 90/90").width + 16, rt = "Rank " + I.wr;
+    ctx.font = `500 19px ${F}`; ctx.fillStyle = wht(.8); ctx.fillText("Lv. " + I.wlv, LX + 26, 798);
+    const rx = LX + 26 + ctx.measureText("Lv. " + I.wlv).width + 16, rt = "Rank " + I.wr;
     ctx.font = `600 16px ${F}`; const rw = ctx.measureText(rt).width + 20;
     rr(ctx, rx, 777, rw, 28, 6); ctx.fillStyle = hexA(wc, .14); ctx.fill(); ctx.strokeStyle = hexA(wc, .7); ctx.stroke();
     ctx.fillStyle = "#fff"; ctx.fillText(rt, rx + 10, 797);
@@ -5414,7 +5473,7 @@ async function drawBuild() {
   while (ns > 30 && ctx.measureText(I.name).width > 820) { ns -= 2; ctx.font = `800 ${ns}px ${F}`; }
   ctx.fillStyle = "#fff"; ctx.fillText(I.name, RX + 66, 92);
   ctx.font = `500 20px ${F}`; ctx.fillStyle = wht(.78);
-  ctx.fillText("Lv. 90/90" + DOT + I.el + DOT + (I.seq < 0 ? "Not owned" : "S" + I.seq), RX + 68, 124);
+  ctx.fillText("Lv. " + I.lv + DOT + I.el + DOT + (I.seq < 0 ? "Not owned" : "S" + I.seq), RX + 68, 124);
   ctx.font = `700 15px ${F}`; ctx.fillStyle = wht(.6); spacing("3px"); right("WUWA COMPANION", W - 36, 58); spacing("0px");
 
   // ---- stats panel with the sequence nodes down its left side
@@ -5428,8 +5487,9 @@ async function drawBuild() {
     ctx.font = `700 15px ${F}`; ctx.fillStyle = on ? "#fff" : wht(.3); center(String(i + 1), RX + 44, cy + 5);
   }
   ctx.fillStyle = wht(.12); ctx.fillRect(RX + 88, SY + 22, 1, SH - 44);
-  // what they typed from the Attributes screen; otherwise what the echoes add (shown with a +)
-  const S = b.stats || {}, has = k => S[k] !== "" && S[k] != null, tot = {};
+  // what they typed from the Attributes screen; otherwise the worked-out stats (or, without base stats, what the echoes add, with a +)
+  const S0 = b.stats || {}, has0 = k => S0[k] !== "" && S0[k] != null, CS = calcStats(I.name, b, I.wr, I.el);
+  const S = Object.assign({}, Object.fromEntries(Object.entries(CS).filter(([, v]) => v !== "" && +v !== 0)), Object.fromEntries(Object.keys(S0).filter(has0).map(k => [k, S0[k]]))), has = k => S[k] !== "" && S[k] != null, tot = {};
   b.echoes.forEach(e => Object.entries(echoVec(e, I.el)).forEach(([k, v]) => { tot[k] = (tot[k] || 0) + v; }));
   const pct = v => (+v.toFixed(1)) + "%";
   const flatPct = (k) => {
