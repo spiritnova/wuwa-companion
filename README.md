@@ -1,0 +1,62 @@
+# WuWa Companion
+
+A free companion app for **Wuthering Waves** that runs on your own PC. It reads your Convene history straight from the game and gives you:
+
+- **Home**: the banners on now, your pity and chance, a to-do list (unused codes, Coral purchases, who to build next) and your account at a glance
+- **Pull Tracker**: every pull on every banner, pity, 50/50 record and luck stats
+- **Pull Planner**: your chance to get the featured 5-star with what you've saved, plus redemption codes
+- **Collection**: the resonators and weapons you own, with resonance chains and ranks
+- **Build editor**: echoes, weapon and skill tree for each character, with tips and a shareable build card picture
+- **Echoes and Teams**: echo checks, tuning simulator and the teams you can make right now
+
+Nothing is uploaded anywhere. Your pulls and settings stay on your PC.
+
+## Install
+
+1. Download **WuWa-Companion.zip** from the [latest release](https://github.com/spiritnova/wuwa-companion/releases/latest).
+2. Unzip it anywhere (for example your Desktop).
+3. In the game, open **Convene**, then **History**, and leave it open.
+4. Double-click **run-wuwa.bat**. Your pulls are fetched and the app opens in your browser.
+
+Run `run-wuwa.bat` again whenever you want your newest pulls.
+
+If Windows says "Windows protected your PC", click **More info**, then **Run anyway**. That shows up for any downloaded .bat file.
+
+Works on Windows 10 and 11. Chrome or Edge is recommended (needed for "Save to PC").
+
+## Update
+
+When a new version is out, the Home page tells you. Click **Update now**: the new version is downloaded and installed, and the page reloads by itself. Everything in the `wuwa-data` folder (your pulls, builds and settings) is kept.
+
+The first time, your browser asks whether to open WuWa Companion. Allow it, and tick "Always allow" so it doesn't ask again.
+
+If the button doesn't work, close the page and double-click **update-wuwa.bat**, which does the same. You can also download the new zip and copy its files over your old folder. Don't delete `wuwa-data`.
+
+## Your data
+
+- Pulls are saved in `wuwa-data\<UID>.json`. The game only keeps about 6 months of history, but everything fetched once stays saved here.
+- Builds, Collection edits, plans and settings are kept by the browser. Click **Save to PC** in the top bar to also keep them in `wuwa-data\saved.js`.
+- **Profiles** (top right) let several players share one PC. Each profile is linked to a UID.
+- **Profiles > Download backup** saves everything in one file, to move to another PC.
+- Used wuwatracker? Put its exported file (ending in `wuwatracker-pulls.json`) next to `run-wuwa.bat` and your older pulls are added on the next run.
+
+## If the game isn't found
+
+The game folder is found automatically and remembered. If it isn't found, open `run-wuwa.bat` in Notepad and add your game folder to the end of the PowerShell line, for example:
+
+```
+-GamePath "D:\Games\Wuthering Waves"
+```
+
+## Something wrong?
+
+[Open an issue](https://github.com/spiritnova/wuwa-companion/issues) and say what happened. It helps a lot to include:
+
+1. **Debug info**: click **Copy debug info** at the bottom of the page and paste it into the issue. It has the app version, your browser and any recent errors on the page. No UID or login links.
+2. **The log**: attach the newest file from the `wuwa-data\logs` folder. Every run of `run-wuwa.bat` is written there, one file per day. Old files delete themselves after 14 days. Your login link and Windows user name are left out, but your UID is in it.
+
+## Credits
+
+Data comes from the game's own Convene History, the [official Wuthering Waves site](https://wutheringwaves.kurogames.com/en/main/news/), [game8.co](https://game8.co/games/Wuthering-Waves), the [Wuthering Waves fandom wiki](https://wutheringwaves.fandom.com/), [encore.moe](https://encore.moe/) and [wuwatracker.com](https://wuwatracker.com/) (portraits). The page footer lists exactly what comes from where.
+
+WuWa Companion is a fan project and isn't affiliated with Kuro Games.

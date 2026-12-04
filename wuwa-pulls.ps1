@@ -1,0 +1,6430 @@
+<#
+  wuwa-pulls.ps1 - Fetch your Wuthering Waves convene (gacha) history locally.
+  No website needed. Saves full history, CSV export, and prints pity per banner.
+
+  BEFORE RUNNING: open the game -> Convene -> History once, so the game writes a fresh link to its log.
+
+  Usage (from the folder this script is in):
+    powershell -ExecutionPolicy Bypass -File .\wuwa-pulls.ps1
+    powershell -ExecutionPolicy Bypass -File .\wuwa-pulls.ps1 -Url "https://aki-gm-resources-oversea.aki-game.net/aki/gacha/index.html#/record?..."
+    powershell -ExecutionPolicy Bypass -File .\wuwa-pulls.ps1 -GamePath "D:\Wuthering Waves\Wuthering Waves Game"
+#>
+param(
+    [string]$Url,
+    [string]$GamePath,
+    [string]$OutDir,
+    [string]$Import,   # optional: path to a wuwatracker "...wuwatracker-pulls.json" export
+    [switch]$Update,   # download and install the newest release (update-wuwa.bat runs this)
+    [switch]$FromPage, # -Update started by the page's Update button: progress goes to the page, then the new version runs
+    [switch]$NoOpen    # don't open a new browser tab (the page is already open)
+)
+
+$ErrorActionPreference = "Stop"
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$ScriptDir = $PSScriptRoot
+if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
+if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
+
+# The app's version, and the public GitHub repository ("owner/name") its releases come from.
+# Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
+$AppVersion = "1.0.0"
+$UpdateRepo = "spiritnova/wuwa-companion"
+
+$UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
+
+$PoolNames = @{
+    1 = "Featured Resonator"
+    2 = "Featured Weapon"
+    3 = "Standard Resonator Convene"
+    4 = "Standard Weapon Convene"
+    5 = "Beginner"
+    6 = "Beginner's Choice"
+    7 = "Beginner's Choice (Giveback)"
+    10 = "Collab Resonator Convene"
+    12 = "Resonator Reverb Convene"
+    # Other types (8+) are newer/event banners; add their names here if you like.
+}
+# wuwatracker's banner names that differ from the in-game ones
+$BannerRenames = @{
+    "Permanent Resonator" = "Standard Resonator Convene"
+    "Permanent Weapon"    = "Standard Weapon Convene"
+}
+
+# ---------------------------------------------------------------- find the link
+
+function Get-GameFolders {
+    $gp = $GamePath
+    if (-not $gp) {   # the folder found on an earlier run
+        $f = [IO.Path]::Combine($OutDir, "game-path.txt")
+        if (Test-Path -LiteralPath $f) { $gp = ([string](Get-Content -LiteralPath $f -Raw)).Trim() }
+    }
+    if ($gp) {
+        $quick = @($gp, [IO.Path]::Combine($gp, "Wuthering Waves Game")) |
+            Where-Object { Test-Path -LiteralPath ([IO.Path]::Combine($_, "Client")) }
+        if ($quick) { return $quick }
+    }
+    $c = New-Object System.Collections.Generic.List[string]
+    if ($gp) { $c.Add($gp); $c.Add([IO.Path]::Combine($gp, "Wuthering Waves Game")) }
+
+    $regRoots = @(
+        "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
+        "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*",
+        "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*"
+    )
+    foreach ($r in $regRoots) {
+        Get-ItemProperty $r -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -like "*Wuthering*" -and $_.InstallLocation } |
+            ForEach-Object {
+                $c.Add($_.InstallLocation)
+                $c.Add([IO.Path]::Combine($_.InstallLocation, "Wuthering Waves Game"))
+            }
+    }
+
+    $rel = @(
+        "Wuthering Waves\Wuthering Waves Game",
+        "Program Files\Wuthering Waves\Wuthering Waves Game",
+        "Program Files (x86)\Wuthering Waves\Wuthering Waves Game",
+        "Games\Wuthering Waves\Wuthering Waves Game",
+        "Games\WutheringWavesj3oFh",
+        "Games\WutheringWavesj3oFh\Wuthering Waves Game",
+        "Epic Games\WutheringWavesj3oFh",
+        "Epic Games\WutheringWavesj3oFh\Wuthering Waves Game",
+        "Program Files\Epic Games\WutheringWavesj3oFh",
+        "Program Files\Epic Games\WutheringWavesj3oFh\Wuthering Waves Game",
+        "Program Files (x86)\Steam\steamapps\common\Wuthering Waves",
+        "Program Files (x86)\Steam\steamapps\common\Wuthering Waves\Wuthering Waves Game",
+        "SteamLibrary\steamapps\common\Wuthering Waves",
+        "SteamLibrary\steamapps\common\Wuthering Waves\Wuthering Waves Game"
+    )
+    foreach ($d in (Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue)) {
+        foreach ($p in $rel) { $c.Add([IO.Path]::Combine($d.Root, $p)) }
+        # Shallow scan: any folder with "Wuthering" in its name, up to 2 levels deep
+        try {
+            Get-ChildItem -LiteralPath $d.Root -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+                $lvl1 = $_
+                if ($lvl1.Name -like "*Wuthering*") {
+                    $c.Add($lvl1.FullName); $c.Add([IO.Path]::Combine($lvl1.FullName, "Wuthering Waves Game"))
+                }
+                Get-ChildItem -LiteralPath $lvl1.FullName -Directory -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Name -like "*Wuthering*" } | ForEach-Object {
+                        $c.Add($_.FullName); $c.Add([IO.Path]::Combine($_.FullName, "Wuthering Waves Game"))
+                    }
+            }
+        } catch { }
+    }
+
+    $c | Where-Object { $_ -and (Test-Path -LiteralPath ([IO.Path]::Combine($_, "Client")) -ErrorAction SilentlyContinue) } |
+        Select-Object -Unique
+}
+
+if (-not ('WuwaXor' -as [type])) {
+    Add-Type -TypeDefinition @"
+public static class WuwaXor {
+    // Client.log is obfuscated: odd bytes XOR 0xA5, even bytes XOR 0xEF
+    public static byte[] Decode(byte[] src) {
+        byte[] d = new byte[src.Length];
+        for (int i = 0; i < src.Length; i++) {
+            byte b = src[i];
+            d[i] = (byte)(b ^ (((b & 1) != 0) ? 0xA5 : 0xEF));
+        }
+        return d;
+    }
+}
+"@
+}
+
+function Read-LockedBytes([string]$path) {
+    # The game keeps the log open, so open it with shared read/write.
+    $fs = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
+    try {
+        $ms = New-Object IO.MemoryStream
+        $fs.CopyTo($ms)
+        return ,$ms.ToArray()
+    } finally { $fs.Dispose() }
+}
+
+function ConvertFrom-LogBytes([byte[]]$bytes) {
+    # UTF-16 (BOM or lots of zero bytes) vs UTF-8
+    $zeros = 0
+    $sample = [Math]::Min($bytes.Length, 4096)
+    for ($i = 0; $i -lt $sample; $i++) { if ($bytes[$i] -eq 0) { $zeros++ } }
+    if (($bytes.Length -ge 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) -or ($sample -gt 0 -and $zeros -gt $sample / 4)) {
+        $text = [Text.Encoding]::Unicode.GetString($bytes)
+    } else {
+        $text = [Text.Encoding]::UTF8.GetString($bytes)
+    }
+    return $text.Replace([string][char]0, '')
+}
+
+function Get-LogText([string]$path) {
+    $raw = Read-LockedBytes $path
+    # Plain text first, XOR-decoded text last, so links from the decoded log count as newest.
+    $t = (ConvertFrom-LogBytes $raw) + "`n" + (ConvertFrom-LogBytes ([WuwaXor]::Decode($raw)))
+    # undo common escaping so links written inside JSON etc. still match
+    return $t.Replace('\/', '/').Replace('&', '&').Replace('&amp;', '&')
+}
+
+function Hide-Key([string]$s) { return ($s -replace 'record_id=[^&\s"]+', 'record_id=***') }
+
+function Find-GachaUrls {
+    # Client.log only (newest link first). debug.log is a fallback because it usually holds old links.
+    $found = New-Object System.Collections.Generic.List[string]
+    $folders = @(Get-GameFolders)
+    $passes = @(
+        @($folders | ForEach-Object { [IO.Path]::Combine($_, "Client\Saved\Logs\Client.log") }),
+        @($folders | ForEach-Object { [IO.Path]::Combine($_, "Client\Binaries\Win64\ThirdParty\KrPcSdk_Global\KRSDKRes\KRSDKWebView\debug.log") })
+    )
+    foreach ($logs in $passes) {
+        foreach ($log in $logs) {
+            if (-not (Test-Path -LiteralPath $log)) { continue }
+            $m = [regex]::Matches((Get-LogText $log), $UrlPattern)
+            Write-Host ("Checked {0}: {1} link(s)" -f $log, $m.Count) -ForegroundColor DarkGray
+            if ($m.Count -and -not $GamePath) {   # remember where the game is for next time
+                try { [IO.File]::WriteAllText([IO.Path]::Combine($OutDir, "game-path.txt"), ($log -replace '\\Client\\.*$', '')) } catch { }
+            }
+            for ($i = $m.Count - 1; $i -ge 0; $i--) {
+                if (-not $found.Contains($m[$i].Value)) { $found.Add($m[$i].Value) }
+            }
+        }
+        if ($found.Count -gt 0) { break }
+    }
+    return $found
+}
+
+function Show-GachaLines {
+    # Diagnostic: show how the game writes gacha-related lines (key hidden)
+    foreach ($g in @(Get-GameFolders)) {
+        $f = [IO.Path]::Combine($g, "Client\Saved\Logs\Client.log")
+        if (-not (Test-Path -LiteralPath $f)) { continue }
+        $txt = Get-LogText $f
+        Write-Host ("Client.log size: {0:N0} bytes, decoded length: {1:N0} chars" -f (Get-Item -LiteralPath $f).Length, $txt.Length) -ForegroundColor Yellow
+        $lines = $txt -split "`n" | Where-Object { $_ -match 'gacha|record_id|aki-gm' }
+        Write-Host ""
+        Write-Host "Lines in Client.log mentioning gacha: $(@($lines).Count). Last 5:" -ForegroundColor Yellow
+        @($lines) | Select-Object -Last 5 | ForEach-Object {
+            $l = Hide-Key $_.Trim()
+            if ($l.Length -gt 300) { $l = $l.Substring(0, 300) + "..." }
+            Write-Host "  $l"
+        }
+    }
+}
+
+function ConvertTo-Escaped([string]$s) {
+    $sb = New-Object Text.StringBuilder
+    foreach ($ch in $s.ToCharArray()) {
+        if ([int]$ch -lt 128) { [void]$sb.Append($ch) } else { [void]$sb.Append(('\u{0:x4}' -f [int]$ch)) }
+    }
+    return $sb.ToString()
+}
+
+function ConvertFrom-GachaUrl([string]$u) {
+    $q = $u.Substring($u.IndexOf("?") + 1)
+    $p = @{}
+    foreach ($kv in $q.Split("&")) {
+        $i = $kv.IndexOf("=")
+        if ($i -gt 0) { $p[$kv.Substring(0, $i)] = [Uri]::UnescapeDataString($kv.Substring($i + 1)) }
+    }
+    foreach ($k in "player_id", "svr_id", "record_id", "resources_id") {
+        if (-not $p[$k]) { throw "The link is missing '$k'. Is it the full convene history URL?" }
+    }
+    if (-not $p["lang"]) { $p["lang"] = "en" }
+    return $p
+}
+
+# ---------------------------------------------------------------- API
+
+function Get-PoolRecords($p, [int]$type) {
+    $apiHost = "https://gmserver-api.aki-game2.net"
+    if ($p["svr_area"] -eq "cn") { $apiHost = "https://gmserver-api.aki-game2.com" }
+
+    $body = @{
+        playerId     = $p["player_id"]
+        cardPoolId   = $p["resources_id"]
+        cardPoolType = $type
+        serverId     = $p["svr_id"]
+        languageCode = $p["lang"]
+        recordId     = $p["record_id"]
+    } | ConvertTo-Json -Compress
+
+    $resp = Invoke-WebRequest -UseBasicParsing -Method Post `
+        -Uri "$apiHost/gacha/record/query" `
+        -ContentType "application/json;charset=UTF-8" `
+        -Headers @{ "User-Agent" = "Mozilla/5.0" } `
+        -Body ([Text.Encoding]::UTF8.GetBytes($body))
+
+    $text = [Text.Encoding]::UTF8.GetString($resp.RawContentStream.ToArray())
+    $json = $text | ConvertFrom-Json
+    if ($json.code -ne 0) { throw "API error $($json.code): $(ConvertTo-Escaped $json.message)" }
+
+    $list = @($json.data | Where-Object { $_ })
+    if ($list.Count -gt 1) { [array]::Reverse($list) }   # API is newest-first; we store oldest-first
+    return $list
+}
+
+# ---------------------------------------------------------------- HTML report
+
+function Sync-Images($outDir) {
+    # Full roster from wuwatracker's public lists, downloaded once into wuwa-data\icons.
+    #   icons = square 256px head icons, art = tall portraits. Maps are keyed by normalized name.
+    $iconDir = [IO.Path]::Combine($outDir, "icons")
+    New-Item -ItemType Directory -Force -Path $iconDir | Out-Null
+    $indexFile = [IO.Path]::Combine($iconDir, "roster.json")
+    $result = @{ icons = @{}; art = @{}; names = @{} }
+    if (Test-Path -LiteralPath $indexFile) {
+        try {
+            $old = Get-Content -LiteralPath $indexFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($kind in "icons", "art", "names") {
+                if ($old.$kind) { foreach ($pr in $old.$kind.PSObject.Properties) { $result[$kind][$pr.Name] = $pr.Value } }
+            }
+        } catch { }
+    }
+
+    $sets = @(
+        @{ kind = "icons"; collection = "character-icons" },
+        @{ kind = "icons"; collection = "weapon-icons" },
+        @{ kind = "art"; collection = "character-portraits" },
+        @{ kind = "art"; collection = "weapon-portraits" }
+    )
+    # Gather everything first (one entry per kind+name; prefer names without " Icon"/" Portrait")
+    $pick = @{}
+    foreach ($set in $sets) {
+        try {
+            $j = Invoke-RestMethod -UseBasicParsing -Headers @{ "User-Agent" = "Mozilla/5.0" } `
+                -Uri "https://wuwatracker.com/api/$($set.collection)`?limit=1000&depth=0"
+        } catch {
+            Write-Host "Couldn't load $($set.collection) (offline?) - using what's already downloaded." -ForegroundColor DarkGray
+            continue
+        }
+        foreach ($d in @($j.docs)) {
+            if (-not $d.filename) { continue }
+            $display = ([string]$d.alt) -replace '\s+(icon|portrait)\s*$', ''
+            $key = Get-NameKey $display
+            if (-not $key) { continue }
+            $plain = ([string]$d.alt) -notmatch '\s(icon|portrait)\s*$'
+            $pk = "$($set.kind)|$key"
+            if ($pick.ContainsKey($pk) -and -not $plain) { continue }
+            $pick[$pk] = (@{ kind = $set.kind; key = $key; display = $display; weapon = ($set.collection -like "weapon-*");
+                         url = "https://wuwatracker.com/api/$($set.collection)/file/$($d.filename)"; file = "$($set.collection)-$($d.filename)" })
+        }
+    }
+    $todo = @($pick.Values)
+
+    $new = 0; $i = 0
+    foreach ($t in $todo) {
+        $i++
+        $dest = [IO.Path]::Combine($iconDir, $t.file)
+        if (-not (Test-Path -LiteralPath $dest)) {
+            Write-Progress -Activity "Downloading roster images" -Status $t.display -PercentComplete ([int]($i / $todo.Count * 100))
+            if (($new % 5) -eq 0) { Set-Status "loading" "Downloading images $i/$($todo.Count)..." }
+            try { Invoke-WebRequest -UseBasicParsing -Headers @{ "User-Agent" = "Mozilla/5.0" } -Uri $t.url -OutFile $dest; $new++ }
+            catch { continue }
+        }
+        $result[$t.kind][$t.key] = "icons/" + $t.file
+        $result.names[$t.key] = @{ name = $t.display; weapon = $t.weapon }
+    }
+    Write-Progress -Activity "Downloading roster images" -Completed
+    if ($new -gt 0) { Write-Host "Downloaded $new new image(s)." -ForegroundColor DarkGray }
+    $result | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $indexFile -Encoding UTF8
+    return $result
+}
+
+function Get-NameKey([string]$s) { return ($s.ToLower() -replace '[^a-z0-9]', '') }
+
+function Write-JsFile([string]$path, [string]$content) {
+    # write to a temp file then swap, so the page never reads a half-written file
+    $tmp = "$path.tmp"
+    [IO.File]::WriteAllText($tmp, $content, (New-Object Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath $tmp -Destination $path -Force
+}
+
+function Set-Status([string]$state, [string]$msg, [string]$stamp = "") {
+    if (-not $script:PageDir) { return }
+    try {
+        $o = [pscustomobject]@{ state = $state; msg = $msg; t = $stamp }
+        Write-JsFile ([IO.Path]::Combine($script:PageDir, "status.js")) ("window.__wuwaStatus(" + ($o | ConvertTo-Json -Compress) + ");")
+    } catch { }
+}
+
+function Open-Page([string]$outDir) {
+    # Write the page (data comes from data.js) and open it right away
+    $script:PageDir = $outDir
+    $page = [IO.Path]::Combine($outDir, "report.html")
+    [IO.File]::WriteAllText($page, $ReportTemplate, (New-Object Text.UTF8Encoding($false)))
+    $savedFile = [IO.Path]::Combine($outDir, "saved.js")   # written by the page itself; only created empty here so it always exists
+    if (-not (Test-Path -LiteralPath $savedFile)) { [IO.File]::WriteAllText($savedFile, "window.__wuwaSaved = null;`r`n", (New-Object Text.UTF8Encoding($false))) }
+    $dataFile = [IO.Path]::Combine($outDir, "data.js")
+    if (-not (Test-Path -LiteralPath $dataFile)) {
+        # No data.js yet: build one from saved history so the page shows your old data while we fetch
+        $null = Write-JsFile $dataFile "window.__wuwaData(null);"
+        $saved = Get-ChildItem -LiteralPath $outDir -Filter *.json -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.BaseName -match '^\d+$' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($saved) {
+            try { $null = Write-Report $saved.BaseName (Read-History $saved.FullName) $outDir -Quick } catch { }
+        }
+    }
+    Set-Status "loading" "Starting..."
+    if (-not $NoOpen) { Start-Process $page }
+}
+
+function Get-CachedImages($outDir) {
+    # images already on disk (no downloading)
+    $result = @{ icons = @{}; art = @{}; names = @{} }
+    $indexFile = [IO.Path]::Combine($outDir, "icons\roster.json")
+    if (Test-Path -LiteralPath $indexFile) {
+        try {
+            $old = Get-Content -LiteralPath $indexFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($kind in "icons", "art", "names") {
+                if ($old.$kind) { foreach ($pr in $old.$kind.PSObject.Properties) { $result[$kind][$pr.Name] = $pr.Value } }
+            }
+        } catch { }
+    }
+    return $result
+}
+
+function Read-History([string]$file) {
+    $history = @{}
+    if (Test-Path -LiteralPath $file) {
+        $saved = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($prop in $saved.PSObject.Properties) { $history[[int]$prop.Name] = @($prop.Value) }
+    }
+    return $history
+}
+
+function Get-JsonValue($o, [string]$key) {
+    if ($null -eq $o) { return $null }
+    if ($o -is [System.Collections.IList]) {
+        $i = 0
+        if ([int]::TryParse($key, [ref]$i) -and $i -lt $o.Count) { return ,$o[$i] }
+        return $null
+    }
+    $pr = $o.PSObject.Properties[$key]
+    if ($pr) { return ,$pr.Value }
+    return $null
+}
+
+function Read-BannerCache([string]$cache) {
+    $h = @{}
+    if (Test-Path -LiteralPath $cache) {
+        try {
+            $c = Get-Content -LiteralPath $cache -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($pr in $c.PSObject.Properties) { $h[$pr.Name] = $pr.Value }
+        } catch { }
+    }
+    return $h
+}
+
+function Get-CurrentBanners([string]$outDir, [switch]$CacheOnly) {
+    # Current banners (featured 5*, banner name, end date) from wuwatracker's tracker page data.
+    $cache = [IO.Path]::Combine($outDir, "banners.json")
+    if ($CacheOnly) { return (Read-BannerCache $cache) }
+    # wuwatracker's banner type names, in the game's cardPoolType order (1..13)
+    $types = @("Featured Character", "Featured Weapon", "Permanent Character", "Permanent Weapon", "Beginner",
+               "Beginner Choice", "Selector Ticket", "New Voyage Resonator", "New Voyage Weapon",
+               "Collab Resonator Convene", "Collab Weapon Convene", "Reverb Resonator Convene", "Reverb Weapon Convene")
+    try {
+        $resp = Invoke-WebRequest -UseBasicParsing -Headers @{ "User-Agent" = "Mozilla/5.0" } -Uri "https://wuwatracker.com/tracker"
+        $html = [Text.Encoding]::UTF8.GetString($resp.RawContentStream.ToArray())
+
+        # Next.js streams page data as self.__next_f.push([1,"..."]) chunks
+        $sb = New-Object Text.StringBuilder
+        foreach ($m in [regex]::Matches($html, 'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)')) {
+            $lit = $m.Groups[1].Value
+            try { $str = [string]($lit | ConvertFrom-Json) } catch { $str = [regex]::Unescape($lit.Substring(1, $lit.Length - 2)) }
+            [void]$sb.Append($str)
+        }
+        $row = $null; $rowId = $null
+        foreach ($line in ($sb.ToString() -split "`n")) {
+            if ($line.Contains('"rawBanners"')) {
+                $i = $line.IndexOf(':'); $rowId = $line.Substring(0, $i); $row = $line.Substring($i + 1); break
+            }
+        }
+        if (-not $row) { throw "banner data not found on the page" }
+        $root = $row | ConvertFrom-Json
+        $props = $root
+        if ($root -is [System.Collections.IList]) { $props = $root[3] }   # React element: ["$", type, key, props]
+        $banners = @($props.rawBanners)
+
+        $ci = [Globalization.CultureInfo]::InvariantCulture
+        $now = [DateTime]::UtcNow.AddHours(8).ToString('yyyy-MM-dd HH:mm:ss', $ci)   # banner times are China time
+        $result = @{}
+        foreach ($b in $banners) {
+            $idx = [array]::IndexOf($types, [string]$b.cardPoolType)
+            if ($idx -lt 0 -or -not $b.time) { continue }
+            $start = [string]$b.time.startDate; $end = [string]$b.time.endDate
+            if ($start -gt $now) { continue }   # not started yet
+            # Prefer the banner running now; between patches (old one ended, next not listed yet)
+            # keep the most recent one, like wuwatracker itself does.
+            $active = ($now -le $end)
+            $type = "$($idx + 1)"
+            $prev = $result[$type]
+            if ($prev) {
+                if ($prev.active -and -not $active) { continue }
+                if ($prev.active -eq $active -and $prev.start -gt $start) { continue }
+            }
+
+            # first featured 5*; repeats are references like "$36:props:rawBanners:9:rateUp:5stars:0:value"
+            $feat = $null
+            $fives = Get-JsonValue $b.rateUp '5stars'
+            foreach ($x in @($fives)) {
+                $v = $x.value; $guard = 0
+                while ($v -is [string] -and $v.StartsWith('$') -and $guard -lt 5) {
+                    $guard++
+                    $parts = $v.Substring(1).Split(':')
+                    if ($parts[0] -ne $rowId -or $parts[1] -ne 'props') { $v = $null; break }
+                    $o = $props
+                    foreach ($k in $parts[2..($parts.Count - 1)]) { $o = Get-JsonValue $o $k }
+                    $v = $o
+                }
+                if ($v -and $v.name) { $feat = [string]$v.name; break }
+            }
+            $result[$type] = @{ name = [string]$b.name; title = [string]$b.alt; featured = $feat; start = $start; end = $end; active = $active }
+        }
+        if ($result.Count -gt 0) { $result | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $cache -Encoding UTF8 }
+        return $result
+    } catch {
+        Write-Host "Couldn't load current banners ($($_.Exception.Message)) - using cached ones." -ForegroundColor DarkGray
+        return (Read-BannerCache $cache)
+    }
+}
+
+# ---------------------------------------------------------------- official site (banner notices)
+# The official site's news comes from public JSON on Kuro's CDN. Every banner announcement lists the featured
+# 5-star/4-stars and the exact dates (server time); we cache each article, so later runs only fetch new ones.
+$OfficialBase = "https://hw-media-cdn-mingchao.kurogame.com/akiwebsite/website2.0/json/G152/en/"
+
+function Get-OfficialText([string]$url) {
+    $wc = New-Object Net.WebClient
+    $wc.Headers["User-Agent"] = "Mozilla/5.0"
+    return [Text.Encoding]::UTF8.GetString($wc.DownloadData($url))
+}
+function ConvertFrom-ArticleHtml([string]$html) {
+    $t = $html -replace '(?i)<br\s*/?>|</p>|</div>|</li>|</h\d>', "`n" -replace '<[^>]+>', ''
+    $t = [Net.WebUtility]::HtmlDecode($t) -replace ("[ `t" + [char]0xA0 + "]+"), ' ' -replace '\s*\n\s*', "`n"
+    return $t.Trim()
+}
+function ConvertTo-ServerDate([string]$s) {
+    $m = [regex]::Match($s, '(\d{4})[/-](\d{1,2})[/-](\d{1,2}) (\d{1,2}):(\d{2})')
+    if (-not $m.Success) { return $null }
+    return "{0}-{1:D2}-{2:D2} {3:D2}:{4}:00" -f $m.Groups[1].Value, [int]$m.Groups[2].Value, [int]$m.Groups[3].Value, [int]$m.Groups[4].Value, $m.Groups[5].Value
+}
+function Split-Names([string]$s) {
+    return @(($s -replace '[\[\]]', '') -split '\s*,\s*|\s+and\s+' | ForEach-Object { ($_ -replace '^\s*and\s+', '').Trim() } | Where-Object { $_ })
+}
+# One article can hold several banners; each starts with "During the event, ... 5-Star X, 4-Star A, B and C ..."
+function Read-BannerNotice([string]$text, [string]$published, [string]$title) {
+    $out = @()
+    $version = ([regex]::Match($title, 'Version (\d+\.\d+)')).Groups[1].Value
+    foreach ($blk in [regex]::Split($text, '(?=During the event)')) {
+        $m = [regex]::Match($blk, '(?is)5-star (resonator|weapon)s?\s*:?\s*(.+?),?\s*(?:and\s+)?4-star (?:resonator|weapon)s?\s*:?\s*(.+?)\s*(?:receive|!|\n)')
+        if (-not $m.Success) { continue }
+        $d = [regex]::Match($blk, '(?i)(\d{4}[/-]\d{1,2}[/-]\d{1,2} \d{1,2}:\d{2}|version [\d.]+ update)\s*[-~]\s*(\d{4}[/-]\d{1,2}[/-]\d{1,2} \d{1,2}:\d{2})')
+        if (-not $d.Success) { continue }
+        $k = [regex]::Match($blk, '(?i)(Featured|Anniversary|Collab|Reverb)\s+(Resonator|Weapon)\s+Convene')
+        $start = ConvertTo-ServerDate $d.Groups[1].Value
+        if (-not $start) { $start = $published }   # "Version 3.1 update - ..." starts when the article went up
+        $out += [pscustomobject]@{
+            kind    = $(if ($k.Success) { $k.Groups[1].Value.ToLower() } else { "featured" })
+            item    = $m.Groups[1].Value.ToLower()
+            five    = @(Split-Names $m.Groups[2].Value)
+            four    = @(Split-Names $m.Groups[3].Value)
+            start   = $start
+            end     = ConvertTo-ServerDate $d.Groups[2].Value
+            version = $version
+        }
+    }
+    return $out
+}
+# New 5-stars launch with the version update and are announced in the "Version X.Y Update Maintenance Notice",
+# not in the [Featured Convene] notice (that one lists the reruns). Returns version, item and name of each.
+function Read-NewFiveStars([string]$text, [string]$title) {
+    $version = ([regex]::Match($title, 'Version (\d+\.\d+)')).Groups[1].Value
+    $out = @()
+    foreach ($m in [regex]::Matches($text, '(?im)^\s*5-Star (Resonator|Weapon)\s*:\s*([^(\r\n]+)')) {
+        $after = $text.Substring($m.Index, [Math]::Min(1500, $text.Length - $m.Index))
+        # the next "N-Star ...:" heading ends this item's section
+        $next = [regex]::Match($after.Substring(1), '(?im)^\s*\d-Star (Resonator|Weapon)\s*:')
+        if ($next.Success) { $after = $after.Substring(0, $next.Index + 1) }
+        if ($after -notmatch '(?i)Featured (Resonator|Weapon) Convene') { continue }
+        $out += [pscustomobject]@{ version = $version; item = $m.Groups[1].Value.ToLower(); name = $m.Groups[2].Value.Trim() }
+    }
+    return $out
+}
+function Get-OfficialData([string]$outDir, [switch]$CacheOnly) {
+    $dir = Join-Path $outDir "official"
+    $cacheFile = Join-Path $dir "official.json"
+    $cached = $null
+    if (Test-Path -LiteralPath $cacheFile) { try { $cached = Get-Content -LiteralPath $cacheFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch {} }
+    if ($CacheOnly) { return $cached }
+    try {
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        $menu = Get-OfficialText ($OfficialBase + "ArticleMenu.json") | ConvertFrom-Json
+        $recent = (Get-Date).AddDays(-30).ToString("yyyy-MM-dd")
+        $banners = @(); $reviews = @{}; $newFive = @(); $upcoming = @()
+        $dash = [string][char]0x2014
+        foreach ($a in ($menu | Sort-Object startTime)) {
+            $title = [string]$a.articleTitle
+            if ($title -match '^Resonator Review') {
+                $n = ([regex]::Split($title, '\s*' + $dash + '\s*|\s+-\s+'))[-1].Trim()
+                if ($n -and $n -ne $title) { $reviews[$n] = [int]$a.articleId }
+                continue
+            }
+            $isMaint = $title -match 'Version \d+\.\d+ Update Maintenance Notice'
+            if (-not $isMaint -and ($title -notmatch 'Convene' -or $title -match 'Convene Details')) { continue }
+            $file = Join-Path $dir "$($a.articleId).txt"
+            if ((Test-Path -LiteralPath $file) -and ([string]$a.startTime) -lt $recent) {
+                $text = Get-Content -LiteralPath $file -Raw -Encoding UTF8
+            } else {
+                $j = Get-OfficialText ($OfficialBase + "article/$($a.articleId).json") | ConvertFrom-Json
+                $text = ConvertFrom-ArticleHtml ([string]$j.articleContent)
+                Set-Content -LiteralPath $file -Value $text -Encoding UTF8
+            }
+            if ($isMaint) { $newFive += Read-NewFiveStars $text $title; continue }
+            $banners += Read-BannerNotice $text ([string]$a.startTime) $title
+        }
+        # a new 5-star runs alongside that version's Phase I banners (same dates and 4-stars)
+        foreach ($nf in $newFive) {
+            if (@($banners | Where-Object { $_.item -eq $nf.item -and $_.version -eq $nf.version -and @($_.five) -contains $nf.name }).Count) { continue }
+            $ph = @($banners | Where-Object { $_.kind -eq 'featured' -and $_.item -eq $nf.item -and $_.version -eq $nf.version } | Sort-Object start)
+            if (-not $ph.Count) { $upcoming += $nf; continue }   # announced, banner dates not out yet
+            $banners += [pscustomobject]@{ kind = 'featured'; item = $nf.item; five = @($nf.name); four = @($ph[0].four); start = $ph[0].start; end = $ph[0].end; version = $nf.version }
+        }
+        # only new 5-stars of a version that has no banners yet (older notices whose banners weren't matched don't count)
+        $vn = { param($v) $m = [regex]::Matches([string]$v, '\d+'); $x = 0; for ($i = 0; $i -lt [Math]::Min(3, $m.Count); $i++) { $x += [int]$m[$i].Value * @(1000000, 1000, 1)[$i] }; $x }
+        $maxV = 0; foreach ($bn in $banners) { $maxV = [Math]::Max($maxV, (& $vn $bn.version)) }
+        $upcoming = @($upcoming | Where-Object { (& $vn $_.version) -gt $maxV })
+        $result =[pscustomobject]@{ banners = $banners; reviews = $reviews; upcoming = @($upcoming); fetched = (Get-Date -Format "yyyy-MM-dd HH:mm") }
+        $result | ConvertTo-Json -Depth 5 -Compress | Set-Content -LiteralPath $cacheFile -Encoding UTF8
+        return $result
+    } catch {
+        Write-Host "Couldn't load the official banner list ($($_.Exception.Message)) - using the saved copy." -ForegroundColor DarkGray
+        return $cached
+    }
+}
+
+# Smaller copies of the tall portraits for the Collection cards. The originals are ~700px wide but shown at ~200px,
+# and Chrome shrinks them with a cheap filter (jagged hair and outlines); a smooth Fant resample at 2x looks clean.
+function Write-Thumbs([string]$outDir, $art) {
+    Add-Type -AssemblyName PresentationCore, WindowsBase
+    $dir = [IO.Path]::Combine($outDir, "icons", "thumb")
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $map = @{}; $W = 440
+    foreach ($rel in @($art.Values | ForEach-Object { [string]$_ } | Where-Object { $_ } | Select-Object -Unique)) {
+        $full = [IO.Path]::Combine($outDir, $rel.Replace('/', '\'))
+        if (-not (Test-Path -LiteralPath $full)) { continue }
+        $name = [IO.Path]::GetFileNameWithoutExtension($full) + ".png"
+        $dest = [IO.Path]::Combine($dir, $name)
+        if (-not (Test-Path -LiteralPath $dest)) {
+            try {
+                $src = New-Object Windows.Media.Imaging.BitmapImage
+                $src.BeginInit(); $src.CacheOption = [Windows.Media.Imaging.BitmapCacheOption]::OnLoad; $src.UriSource = New-Object Uri($full); $src.EndInit()
+                if ($src.PixelWidth -le $W * 1.2) { continue }   # already small enough
+                $h = [int][Math]::Round($src.PixelHeight * $W / $src.PixelWidth)
+                $dv = New-Object Windows.Media.DrawingVisual
+                [Windows.Media.RenderOptions]::SetBitmapScalingMode($dv, [Windows.Media.BitmapScalingMode]::HighQuality)
+                $dc = $dv.RenderOpen(); $dc.DrawImage($src, (New-Object Windows.Rect 0, 0, $W, $h)); $dc.Close()
+                $rtb = New-Object Windows.Media.Imaging.RenderTargetBitmap $W, $h, 96, 96, ([Windows.Media.PixelFormats]::Pbgra32)
+                $rtb.Render($dv)
+                $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder
+                $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($rtb))
+                $fs = [IO.File]::Create($dest); try { $enc.Save($fs) } finally { $fs.Close() }
+            } catch { continue }
+        }
+        $map[$rel] = "icons/thumb/$name"
+    }
+    return $map
+}
+
+# ---------------------------------------------------------------- Sonata icons + pictures for the build card
+# Sonata set icons come from the Wuthering Waves fandom wiki (MediaWiki API); refreshed once a week.
+function Get-SonataIcons([string]$outDir, [switch]$CacheOnly) {
+    $iconDir = [IO.Path]::Combine($outDir, "icons")
+    $index = [IO.Path]::Combine($iconDir, "sonata.json")
+    $map = @{}; $fresh = $false
+    if (Test-Path -LiteralPath $index) {
+        try {
+            $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($p in $old.icons.PSObject.Properties) { $map[$p.Name] = $p.Value }
+            $fresh = [string]$old.fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd")
+        } catch { }
+    }
+    # Some sets' icons aren't in the wiki's icon category; their infobox image (saved by Get-SonataSets) fills the gap.
+    $images = @{}
+    $setsFile = [IO.Path]::Combine($outDir, "official", "sonata-sets.json")
+    if (Test-Path -LiteralPath $setsFile) {
+        try {
+            $sj = Get-Content -LiteralPath $setsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($sj.images) { foreach ($p in $sj.images.PSObject.Properties) { $images[$p.Name] = [string]$p.Value } }
+        } catch { }
+    }
+    $lacking = @($images.Keys | Where-Object { $k = Get-NameKey $_; $k -and -not $map.ContainsKey($k) })
+    if ($CacheOnly -or ($fresh -and -not $lacking.Count)) { return $map }
+    try {
+        New-Item -ItemType Directory -Force $iconDir | Out-Null
+        if (-not $fresh) {
+        $api = "https://wutheringwaves.fandom.com/api.php?action=query&generator=categorymembers&gcmtitle=Category:Sonata_Icons&gcmlimit=500&gcmtype=file&prop=imageinfo&iiprop=url&format=json"
+        $j = Get-OfficialText $api | ConvertFrom-Json
+        foreach ($pg in $j.query.pages.PSObject.Properties) {
+            $p = $pg.Value
+            $name = ([string]$p.title) -replace '^File:Icon ', '' -replace '\.\w+$', ''
+            if ($name -eq 'Sun-sinking Eclipse') { $name = 'Havoc Eclipse' }   # the wiki files Havoc Eclipse's icon under this name
+            $key = Get-NameKey $name
+            if (-not $key -or -not $p.imageinfo) { continue }
+            $file = "sonata-$key.png"
+            $dest = [IO.Path]::Combine($iconDir, $file)
+            if (-not (Test-Path -LiteralPath $dest)) {
+                $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = "Mozilla/5.0"
+                $wc.DownloadFile([string]@($p.imageinfo)[0].url, $dest)
+            }
+            $map[$key] = "icons/$file"
+        }
+        }
+        $lacking = @($images.Keys | Where-Object { $k = Get-NameKey $_; $k -and -not $map.ContainsKey($k) })
+        foreach ($set in $lacking) {
+            $img = $images[$set] -replace '^(File|Image):', ''
+            $api = "https://wutheringwaves.fandom.com/api.php?action=query&titles=" + [uri]::EscapeDataString("File:$img") + "&prop=imageinfo&iiprop=url&format=json"
+            $j = Get-OfficialText $api | ConvertFrom-Json
+            foreach ($pg in $j.query.pages.PSObject.Properties) {
+                if (-not $pg.Value.imageinfo) { continue }
+                $key = Get-NameKey $set
+                $file = "sonata-$key.png"
+                $dest = [IO.Path]::Combine($iconDir, $file)
+                if (-not (Test-Path -LiteralPath $dest)) {
+                    $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = "Mozilla/5.0"
+                    $wc.DownloadFile([string]@($pg.Value.imageinfo)[0].url, $dest)
+                }
+                $map[$key] = "icons/$file"
+            }
+        }
+        [pscustomobject]@{ icons = $map; fetched = (Get-Date -Format "yyyy-MM-dd") } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $index -Encoding UTF8
+    } catch { Write-Host "Couldn't load Sonata icons ($($_.Exception.Message)) - using the saved ones." -ForegroundColor DarkGray }
+    return $map
+}
+# What each Sonata set does at 1/2/3/5 pieces, from the "Sonata Infobox" of every set page on the fandom wiki.
+# Cached in official\sonata-sets.json as { sets: { name: { "2": text, "5": text } }, fetched }, refreshed weekly.
+function Get-SonataSets([string]$outDir, [switch]$CacheOnly) {
+    $dir = [IO.Path]::Combine($outDir, "official")
+    $index = [IO.Path]::Combine($dir, "sonata-sets.json")
+    $old = $null; $fetched = ""
+    if (Test-Path -LiteralPath $index) { try { $j = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json; $old = $j.sets; $fetched = [string]$j.fetched; if (-not $j.images) { $fetched = "" } } catch { $old = $null } }
+    if ($CacheOnly -or ($old -and $fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    try {
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        $api = "https://wutheringwaves.fandom.com/api.php?format=json&formatversion=2&action=query"
+        $titles = @((Get-OfficialText "$api&list=embeddedin&eititle=Template:Sonata_Infobox&eilimit=500&einamespace=0" | ConvertFrom-Json).query.embeddedin | ForEach-Object { [string]$_.title })
+        $sets = [ordered]@{}; $images = [ordered]@{}
+        for ($i = 0; $i -lt $titles.Count; $i += 40) {
+            $batch = ($titles[$i..([Math]::Min($i + 39, $titles.Count - 1))] | ForEach-Object { [uri]::EscapeDataString($_) }) -join '%7C'
+            $pages = (Get-OfficialText "$api&prop=revisions&rvprop=content&rvslots=main&titles=$batch" | ConvertFrom-Json).query.pages
+            foreach ($pg in $pages) {
+                $t = [string]$pg.revisions[0].slots.main.content
+                $fx = [ordered]@{}
+                foreach ($m in [regex]::Matches($t, '(?m)^\|\s*(\d)pc\s*=\s*(.+)$')) {
+                    $s = $m.Groups[2].Value
+                    $s = [regex]::Replace($s, '\{\{Color\|([^|}]+)(\|[^}]*)?\}\}', '$1')     # {{Color|Havoc DMG|nobold=1}} -> Havoc DMG
+                    $s = [regex]::Replace($s, '\[\[[^\]|]+\|([^\]]+)\]\]', '$1')              # [[Page|text]] -> text
+                    $s = [regex]::Replace($s, '\[\[([^\]]+)\]\]', '$1')                       # [[Page]] -> Page
+                    $s = [regex]::Replace($s, '\{\{[^}]*\}\}|<[^>]+>', '') -replace "'''?", '' -replace '\s+', ' '
+                    $fx[$m.Groups[1].Value] = $s.Trim()
+                }
+                if ($fx.Count) { $sets[[string]$pg.title] = $fx }
+                $img = [regex]::Match($t, '(?m)^\|\s*image\s*=\s*(.+)$').Groups[1].Value.Trim()
+                if ($img) { $images[[string]$pg.title] = $img }   # for icons missing from the wiki's icon category
+            }
+        }
+        if (-not $sets.Count) { throw "no sets found" }
+        [pscustomobject]@{ sets = $sets; images = $images; fetched = (Get-Date -Format "yyyy-MM-dd") } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $index -Encoding UTF8
+        return (Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json).sets
+    } catch {
+        Write-Host "Couldn't load Sonata set effects ($($_.Exception.Message)) - using the saved ones." -ForegroundColor DarkGray
+        return $old
+    }
+}
+# Every echo with its cost, the Sonata sets it can roll and its icon, read from the "Echo Infobox" of each
+# "<name>/Echo" page on the fandom wiki. Refreshed once a week; icons are only downloaded once.
+function Get-EchoList([string]$outDir, [switch]$CacheOnly) {
+    $dir = [IO.Path]::Combine($outDir, "official")
+    $iconDir = [IO.Path]::Combine($outDir, "icons")
+    $index = [IO.Path]::Combine($dir, "echoes.json")
+    $old = $null
+    if (Test-Path -LiteralPath $index) { try { $old = @((Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json).echoes); $fetched = [string](Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json).fetched } catch { $old = $null } }
+    if ($CacheOnly -or ($old -and $fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    try {
+        $api = "https://wutheringwaves.fandom.com/api.php?format=json&action=query"
+        # echoes have an "X/Echo" page, except some newer ones (e.g. Reminiscence: Kronaclaw) whose main page is the echo
+        $all = @((Get-OfficialText "$api&list=categorymembers&cmtitle=Category:Echoes&cmtype=page&cmlimit=500" | ConvertFrom-Json).query.categorymembers | ForEach-Object { [string]$_.title })
+        $subs = @{}; $all | Where-Object { $_ -like '*/Echo' } | ForEach-Object { $subs[$_ -replace '/Echo$', ''] = 1 }
+        $titles = @($all | Where-Object { $_ -like '*/Echo' -or ($_ -notlike '*/*' -and -not $subs.ContainsKey($_)) })
+        $list = New-Object System.Collections.ArrayList
+        for ($i = 0; $i -lt $titles.Count; $i += 40) {
+            $batch = ($titles[$i..([Math]::Min($i + 39, $titles.Count - 1))] | ForEach-Object { [uri]::EscapeDataString($_) }) -join '%7C'
+            $j = Get-OfficialText "$api&prop=revisions&rvprop=content&rvslots=main&titles=$batch" | ConvertFrom-Json
+            foreach ($p in $j.query.pages.PSObject.Properties.Value) {
+                if (-not $p.revisions) { continue }
+                $t = [string]@($p.revisions)[0].slots.main.'*'
+                $name = if ($t -match '\|\s*name\s*=\s*([^\r\n|]+)') { $Matches[1].Trim() } else { ([string]$p.title) -replace '/Echo$', '' }
+                if ($t -notmatch '\{\{Echo Infobox' -or $t -notmatch '\|\s*cost\s*=\s*(\d)') { continue }   # skips items and NPCs in the category
+                $cost = [int]$Matches[1]
+                $sets = @([regex]::Matches($t, '\|\s*sonata_eff\d*\s*=\s*([^\r\n|]*)') | ForEach-Object { $_.Groups[1].Value -split ',' } |
+                    ForEach-Object { $_.Trim() -replace '^Sun-sinking Eclipse$', 'Havoc Eclipse' } | Where-Object { $_ } | Select-Object -Unique)
+                $img = if ($t -match '\|\s*image\s*=[ \t]*([^\r\n|<]+\.(png|webp|jpg))') { $Matches[1].Trim() }
+                       elseif ($t -match '<gallery>\s*([^\r\n|]+\.(png|webp|jpg))') { $Matches[1].Trim() } else { "$name Icon.png" }
+                [void]$list.Add([pscustomobject]@{ n = $name; c = $cost; s = $sets; img = $img; i = "" })
+            }
+        }
+        if ($list.Count -lt 100) { throw "the wiki returned only $($list.Count) echoes" }
+        # icon URLs, then the pictures themselves (only the ones not saved yet)
+        New-Item -ItemType Directory -Force $iconDir, $dir | Out-Null
+        $urls = @{}
+        $files = @($list | ForEach-Object { "File:" + $_.img } | Select-Object -Unique)
+        for ($i = 0; $i -lt $files.Count; $i += 40) {
+            $batch = ($files[$i..([Math]::Min($i + 39, $files.Count - 1))] | ForEach-Object { [uri]::EscapeDataString($_) }) -join '%7C'
+            $j = Get-OfficialText "$api&prop=imageinfo&iiprop=url&titles=$batch" | ConvertFrom-Json
+            $norm = @{}; foreach ($n in @($j.query.normalized)) { if ($n) { $norm[[string]$n.to] = [string]$n.from } }
+            foreach ($p in $j.query.pages.PSObject.Properties.Value) {
+                if (-not $p.imageinfo) { continue }
+                $u = [string]@($p.imageinfo)[0].url
+                $urls[[string]$p.title] = $u
+                if ($norm.ContainsKey([string]$p.title)) { $urls[$norm[[string]$p.title]] = $u }
+            }
+        }
+        foreach ($e in $list) {
+            $u = $urls["File:" + $e.img]
+            if (-not $u) { continue }
+            $file = "echo-" + (Get-NameKey $e.n) + ".png"
+            $dest = [IO.Path]::Combine($iconDir, $file)
+            try {
+                if (-not (Test-Path -LiteralPath $dest)) { $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = "Mozilla/5.0"; $wc.DownloadFile($u, $dest) }
+                $e.i = "icons/$file"
+            } catch { }
+        }
+        $out = @($list | Sort-Object n | Select-Object n, c, s, i)
+        [pscustomobject]@{ echoes = $out; fetched = (Get-Date -Format "yyyy-MM-dd") } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $index -Encoding UTF8
+        return $out
+    } catch { Write-Host "Couldn't load the echo list ($($_.Exception.Message)) - using the saved one." -ForegroundColor DarkGray; return $old }
+}
+# Weapon type (Broadblade, Sword, Pistols, Gauntlets, Rectifier) of every weapon and resonator, from the fandom wiki's
+# categories, so a build only offers weapons the character can equip. Refreshed once a week.
+function Get-WeaponTypes([string]$outDir, [switch]$CacheOnly) {
+    $dir = [IO.Path]::Combine($outDir, "official")
+    $index = [IO.Path]::Combine($dir, "weapon-types.json")
+    $old = $null
+    if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
+    if ($CacheOnly -or ($old -and [string]$old.fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    try {
+        $members = {
+            param($cat)
+            $api = "https://wutheringwaves.fandom.com/api.php?action=query&list=categorymembers&cmtype=page&cmlimit=500&format=json&cmtitle=Category:" + [uri]::EscapeDataString($cat)
+            @((Get-OfficialText $api | ConvertFrom-Json).query.categorymembers | ForEach-Object { [string]$_.title })
+        }
+        $stars = @{}
+        foreach ($s in 3, 4, 5) { foreach ($t in (& $members "$s-star Weapons")) { $stars[$t] = $s } }
+        $weapons = [ordered]@{}; $res = [ordered]@{}
+        $types = @(@("Broadblade", "Broadblades", "Broadblade Resonators"), @("Sword", "Swords", "Sword Resonators"), @("Pistols", "Pistols", "Pistol Resonators"),
+                   @("Gauntlets", "Gauntlets", "Gauntlets Resonators"), @("Rectifier", "Rectifiers", "Rectifier Resonators"))
+        foreach ($p in $types) {
+            foreach ($t in (& $members $p[1])) { if ($stars.ContainsKey($t)) { $weapons[$t] = @($p[0], $stars[$t]) } }
+            foreach ($t in (& $members $p[2])) { $k = Get-NameKey $t; if ($k) { $res[$k] = $p[0] } }
+        }
+        if ($weapons.Count -lt 50 -or $res.Count -lt 30) { throw "the wiki returned too few ($($weapons.Count) weapons, $($res.Count) resonators)" }
+        $out = [pscustomobject]@{ weapons = $weapons; resonators = $res; fetched = (Get-Date -Format "yyyy-MM-dd") }
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        $out | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $index -Encoding UTF8
+        return $out
+    } catch { Write-Host "Couldn't load weapon types ($($_.Exception.Message)) - using the saved ones." -ForegroundColor DarkGray; return $old }
+}
+# Each resonator's 8 once-only stat nodes on the skill tree (the small nodes above Normal Attack, Resonance Skill,
+# Resonance Liberation and Intro Skill), from encore.moe's game data. Two stats per resonator: A sits on the Normal
+# Attack and Intro Skill columns, B on Resonance Skill and Liberation; the lower node gives the small value, the upper
+# one the big value. Cached in official\skill-trees.json as { trees: { key: [[label, stat, low, high] x2] }, fetched }.
+function Get-SkillTrees([string]$outDir, [switch]$CacheOnly) {
+    $dir = [IO.Path]::Combine($outDir, "official")
+    $index = [IO.Path]::Combine($dir, "skill-trees.json")
+    $old = $null
+    if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
+    if ($CacheOnly -or ($old -and [string]$old.fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    try {
+        $enc = "https://api-v2.encore.moe/api/en/character"
+        $out = [ordered]@{}
+        foreach ($c in @((Get-OfficialText $enc | ConvertFrom-Json).roleList)) {
+            $nm = ([string]$c.Name) -replace '^Rover:\s*(.+)$', 'Rover ($1)'
+            $k = Get-NameKey $nm
+            if (-not $k -or $out.Contains($k)) { continue }
+            try {
+                $d = Get-OfficialText "$enc/$($c.Id)" | ConvertFrom-Json
+                $nodes = @($d.SkillTree | ForEach-Object {
+                    [pscustomobject]@{ id = [int]$_.Id; t = ([string]$_.PropertyNodeTitle -replace '\s*(\+|Up)\s*$', '' -replace 'Crit\.', 'Crit').Trim()
+                                       v = [double]([regex]::Match([string]$_.PropertyNodeDescribe, '([\d.]+)%').Groups[1].Value) } })
+                if ($nodes.Count -ne 8) { continue }
+                $nodes = @($nodes | Sort-Object v, id)
+                $lo = @($nodes[0..3] | Sort-Object id); $hi = @($nodes[4..7] | Sort-Object id)
+                $pair = foreach ($i in 0, 1) {
+                    $t = $lo[$i].t
+                    $s = switch -regex ($t) { '^ATK' { 'atkP' } '^HP' { 'hpP' } '^DEF' { 'defP' } 'Crit Rate' { 'cr' } 'Crit DMG' { 'cd' }
+                                             'Healing' { 'heal' } 'Energy' { 'er' } 'DMG Bonus' { 'elem' } default { '' } }
+                    , @($t, $s, $lo[$i].v, $hi[$i].v)
+                }
+                $out[$k] = @($pair)
+            } catch { }
+            Start-Sleep -Milliseconds 150
+        }
+        if ($out.Count -lt 30) { throw "only $($out.Count) resonators came back" }
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        [pscustomobject]@{ trees = $out; fetched = (Get-Date -Format "yyyy-MM-dd") } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $index -Encoding UTF8
+        return (Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json)
+    } catch { Write-Host "Couldn't load skill trees ($($_.Exception.Message)) - using the saved ones." -ForegroundColor DarkGray; return $old }
+}
+# The redemption codes that work right now, from game8's Redeem Codes List: each code with its rewards. Livestream codes
+# only last a few days, so the list is checked once a day. Cached in official\codes.json as { codes: [{ c, r: [[item, n]], ast }], fetched }.
+function Get-RedeemCodes([string]$outDir, [switch]$CacheOnly) {
+    $dir = [IO.Path]::Combine($outDir, "official")
+    $index = [IO.Path]::Combine($dir, "codes.json")
+    $old = $null
+    if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
+    if ($CacheOnly -or ($old -and [string]$old.fetched -ge (Get-Date).ToString("yyyy-MM-dd"))) { return $old }
+    try {
+        $html = Get-OfficialText "https://game8.co/games/Wuthering-Waves/archives/453149"
+        $a = $html.IndexOf("id='hl_1'"); $b = $html.IndexOf("id='hl_2'", [Math]::Max(0, $a))
+        if ($a -lt 0 -or $b -lt 0) { throw "the active codes section wasn't found" }
+        $sec = $html.Substring($a, $b - $a)
+        $codes = @()
+        $parts = [regex]::Split($sec, "(?=<input[^>]*a-clipboard__textInput)")
+        foreach ($p in $parts) {
+            $m = [regex]::Match($p, "a-clipboard__textInput'?`"?[^>]*value='([^']+)'")
+            if (-not $m.Success) { continue }
+            $p = $p -replace '(?s)</td>.*$', ''
+            $r = @(); $ast = 0
+            foreach ($x in [regex]::Matches($p, "(?s)alt='([^']+)'[^>]*>\s*[^<]*</a>.*?<b class='a-bold'>\s*x?([\d,]+)\s*</b>")) {
+                $item = ($x.Groups[1].Value -replace '^Wuthering Waves-\s*', '' -replace '\s*Icon$', '').Trim()
+                $n = [int]($x.Groups[2].Value -replace ',', '')
+                $r += , @($item, $n)
+                if ($item -match '^Astrite$') { $ast += $n }
+            }
+            $codes += [pscustomobject]@{ c = $m.Groups[1].Value.Trim().ToUpper(); r = $r; ast = $ast }
+        }
+        if (-not $codes.Count) { throw "no codes found" }
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        [pscustomobject]@{ codes = $codes; fetched = (Get-Date -Format "yyyy-MM-dd") } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $index -Encoding UTF8
+        return (Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json)
+    } catch { Write-Host "Couldn't load redemption codes ($($_.Exception.Message)) - using the saved ones." -ForegroundColor DarkGray; return $old }
+}
+# The newest release of this app on GitHub ($UpdateRepo). Cached in official\update.json, checked twice a day.
+function Get-UpdateInfo([string]$outDir, [switch]$CacheOnly) {
+    if (-not $UpdateRepo) { return $null }
+    $dir = [IO.Path]::Combine($outDir, "official")
+    $index = [IO.Path]::Combine($dir, "update.json")
+    $old = $null
+    if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
+    if ($old -and [string]$old.repo -ne $UpdateRepo) { $old = $null }
+    $fresh = $false
+    if ($old) { try { $fresh = ((Get-Date) - [datetime][string]$old.checked).TotalHours -lt 12 } catch { } }
+    if ($CacheOnly -or $fresh) { return $old }
+    try {
+        $r = Invoke-RestMethod -Uri "https://api.github.com/repos/$UpdateRepo/releases/latest" -UseBasicParsing -TimeoutSec 15 -Headers @{ "User-Agent" = "WuWa-Companion"; "Accept" = "application/vnd.github+json" }
+        $zip = @($r.assets | Where-Object { $_.name -like "*.zip" } | Select-Object -First 1)
+        $notes = [string]$r.body; if ($notes.Length -gt 3000) { $notes = $notes.Substring(0, 3000) + "..." }
+        $pub = [string]$r.published_at; if ($pub.Length -ge 10) { $pub = $pub.Substring(0, 10) }
+        $o = [pscustomobject]@{ repo = $UpdateRepo; tag = [string]$r.tag_name; name = [string]$r.name; url = [string]$r.html_url
+            zip = $(if ($zip.Count) { [string]$zip[0].browser_download_url } else { [string]$r.zipball_url }); published = $pub; notes = $notes
+            checked = (Get-Date -Format "yyyy-MM-dd HH:mm") }
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        $o | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $index -Encoding UTF8
+        return $o
+    } catch { Write-Host "Couldn't check for updates ($($_.Exception.Message))." -ForegroundColor DarkGray; return $old }
+}
+# The page's "Update now" button is a wuwacompanion: link. This registers it for the current Windows user only (no admin needed):
+# opening it runs this script with -Update -FromPage. Nothing from the link itself is passed on. Re-done if the folder moves.
+function Register-UpdateLink {
+    if (-not $UpdateRepo) { return }
+    try {
+        $root = "HKCU:\Software\Classes\wuwacompanion"
+        $cmd = '"' + [IO.Path]::Combine($PSHOME, "powershell.exe") + '" -NoProfile -ExecutionPolicy Bypass -WindowStyle Minimized -File "' + [IO.Path]::Combine($ScriptDir, "wuwa-pulls.ps1") + '" -Update -FromPage'
+        $cur = (Get-ItemProperty -LiteralPath "$root\shell\open\command" -ErrorAction SilentlyContinue).'(default)'
+        if ($cur -eq $cmd) { return }
+        New-Item -Path "$root\shell\open\command" -Force | Out-Null
+        Set-Item -LiteralPath $root -Value "URL:WuWa Companion update"
+        New-ItemProperty -LiteralPath $root -Name "URL Protocol" -Value "" -Force | Out-Null
+        Set-Item -LiteralPath "$root\shell\open\command" -Value $cmd
+    } catch { Write-Host "Couldn't set up the page's Update button ($($_.Exception.Message))." -ForegroundColor DarkGray }
+}
+# "1.10.0" is newer than "v1.9.2"
+function Test-NewerVersion([string]$a, [string]$b) {
+    $pa = @([regex]::Matches($a, '\d+') | ForEach-Object { [int]$_.Value }); $pb = @([regex]::Matches($b, '\d+') | ForEach-Object { [int]$_.Value })
+    for ($i = 0; $i -lt [Math]::Max($pa.Count, $pb.Count); $i++) {
+        $x = $(if ($i -lt $pa.Count) { $pa[$i] } else { 0 }); $y = $(if ($i -lt $pb.Count) { $pb[$i] } else { 0 })
+        if ($x -ne $y) { return $x -gt $y }
+    }
+    return $false
+}
+# Downloads the newest release and puts its files next to this script. wuwa-data (pulls, builds, settings) is never touched;
+# the files being replaced are kept in wuwa-data\old-versions\<version> first.
+function Update-App {
+    if (-not $UpdateRepo) { Write-Host "Updates aren't set up in this copy (no GitHub repository given)." -ForegroundColor Yellow; return }
+    Write-Host "Checking for a new version..." -ForegroundColor Cyan
+    $u = Get-UpdateInfo $OutDir
+    if (-not $u -or -not $u.tag) { throw "couldn't get the newest version from GitHub (no internet, or no release published yet)" }
+    if (-not (Test-NewerVersion $u.tag $AppVersion)) { Write-Host "You already have the newest version ($AppVersion)." -ForegroundColor Green; return $false }
+    Write-Host "Updating $AppVersion -> $($u.tag)..." -ForegroundColor Cyan
+    $tmp = [IO.Path]::Combine([IO.Path]::GetTempPath(), "wuwa-update-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force $tmp | Out-Null
+    try {
+        $zipFile = [IO.Path]::Combine($tmp, "update.zip")
+        Invoke-WebRequest -Uri $u.zip -OutFile $zipFile -UseBasicParsing -TimeoutSec 180 -Headers @{ "User-Agent" = "WuWa-Companion" }
+        $ex = [IO.Path]::Combine($tmp, "x")
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($zipFile, $ex)
+        $ps = Get-ChildItem -LiteralPath $ex -Recurse -File -Filter "wuwa-pulls.ps1" | Select-Object -First 1
+        if (-not $ps) { throw "the download doesn't contain wuwa-pulls.ps1" }
+        $keep = [IO.Path]::Combine([IO.Path]::Combine($OutDir, "old-versions"), $AppVersion)
+        New-Item -ItemType Directory -Force $keep | Out-Null
+        foreach ($item in @(Get-ChildItem -LiteralPath $ps.DirectoryName)) {
+            if ($item.Name -eq "wuwa-data" -or $item.Name -like ".git*") { continue }
+            $dest = [IO.Path]::Combine($ScriptDir, $item.Name)
+            if (Test-Path -LiteralPath $dest) { Copy-Item -LiteralPath $dest -Destination $keep -Recurse -Force }
+            Copy-Item -LiteralPath $item.FullName -Destination $ScriptDir -Recurse -Force
+            Write-Host "  updated $($item.Name)" -ForegroundColor DarkGray
+        }
+        Write-Host ""
+        Write-Host "Updated to $($u.tag). Your pulls, builds and settings in wuwa-data were kept." -ForegroundColor Green
+        Write-Host "Run run-wuwa.bat as usual to open the new version." -ForegroundColor Green
+        return $true
+    } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+}
+# Every weapon's Lv 90 stats and passive, from the fandom wiki. Base ATK and the 2nd stat come from the data module
+# behind each page's "Ascensions and Stats" table (Lv 1 values; Lv 90 = x12.5 and x4.5, as that module computes them).
+# The passive text and its R1-R5 numbers come from each page's Weapon Infobox. Cached in official\weapon-stats.json
+# as { weapons: { name: { q, atk, st, sv, fx, v: [[r1..r5 of var1], ...] } }, fetched }, refreshed weekly.
+function Get-WeaponStats([string]$outDir, [switch]$CacheOnly) {
+    $dir = [IO.Path]::Combine($outDir, "official")
+    $index = [IO.Path]::Combine($dir, "weapon-stats.json")
+    $old = $null; $fetched = ""
+    if (Test-Path -LiteralPath $index) { try { $j = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json; $old = $j.weapons; $fetched = [string]$j.fetched; if ([int]$j.enc -lt 3) { $fetched = "" } } catch { $old = $null } }
+    if ($CacheOnly -or ($old -and $fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    try {
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        $api = "https://wutheringwaves.fandom.com/api.php?format=json&formatversion=2&action=query&prop=revisions&rvprop=content&rvslots=main&titles="
+        $mod = [string](Get-OfficialText ($api + [uri]::EscapeDataString("Module:Weapon Ascensions and Stats/data")) | ConvertFrom-Json).query.pages[0].revisions[0].slots.main.content
+        $out = [ordered]@{}
+        $re = "\['([^']+)'\]\s*=\s*\{(.*?)\n\s*\},"
+        foreach ($m in [regex]::Matches($mod, $re, 'Singleline')) {
+            $body = $m.Groups[2].Value
+            $q = [regex]::Match($body, "\['rarity'\]\s*=\s*(\d)").Groups[1].Value
+            $a = [regex]::Match($body, "\['base_atk'\]\s*=\s*([\d.]+)").Groups[1].Value
+            $st = [regex]::Match($body, "\['2nd_stat_type'\]\s*=\s*'([^']*)'").Groups[1].Value
+            $sv = [regex]::Match($body, "\['2nd_stat'\]\s*=\s*([\d.]+)").Groups[1].Value
+            if (-not $q -or -not $a) { continue }
+            $out[$m.Groups[1].Value] = [ordered]@{ q = [int]$q; atk = [Math]::Floor([double]$a * 12.5); st = $st
+                sv = $(if ($sv) { [Math]::Floor([double]$sv * 4.5 * 10) / 10 } else { 0 }); fx = ""; v = @() }
+        }
+        if ($out.Count -lt 50) { throw "the wiki returned only $($out.Count) weapons" }
+        # the wiki's stats table lags behind new weapons (e.g. Firstlight's Herald): take those from encore.moe's game data
+        try {
+            $enc = "https://api-v2.encore.moe/api/en/weapon"
+            foreach ($w in @((Get-OfficialText $enc | ConvertFrom-Json).weapons)) {
+                if ($out.Contains([string]$w.Name) -or [int]$w.QualityId -lt 3) { continue }
+                try {
+                    $d = Get-OfficialText "$enc/$($w.Id)" | ConvertFrom-Json
+                    $p = @($d.Properties); if ($p.Count -lt 2) { continue }
+                    $a = [double](($p[0].GrowthValues | Select-Object -Last 1).Value -replace '[^\d.]', '')
+                    $sv = [double](($p[1].GrowthValues | Select-Object -Last 1).Value -replace '[^\d.]', '')
+                    $cnt = [ref]0
+                    $fx = [regex]::Replace([string]$d.Desc, '<span[^>]*>[^<]*</span>', { param($m) $cnt.Value++; "(var$($cnt.Value))" + $(if ($m.Value -match '%') { '%' } else { '' }) })
+                    $fx = ($fx -replace '<[^>]+>', '' -replace '\s+', ' ').Trim()
+                    $vars = @(@($d.DescParams) | ForEach-Object { , @($_.ArrayString | ForEach-Object { $_ -replace '%', '' }) })
+                    $out[[string]$w.Name] = [ordered]@{ q = [int]$w.QualityId; atk = [Math]::Floor($a); st = [string]$p[1].Name
+                        sv = [Math]::Floor($sv * 10) / 10; fx = $fx; v = $vars }
+                } catch { }
+            }
+        } catch { }
+        $names = @($out.Keys)
+        for ($i = 0; $i -lt $names.Count; $i += 40) {
+            $batch = ($names[$i..([Math]::Min($i + 39, $names.Count - 1))] | ForEach-Object { [uri]::EscapeDataString($_) }) -join '%7C'
+            $pages = (Get-OfficialText ($api + $batch) | ConvertFrom-Json).query.pages
+            foreach ($pg in $pages) {
+                if (-not $pg.revisions -or -not $out.Contains([string]$pg.title)) { continue }
+                $t = [string]$pg.revisions[0].slots.main.content
+                $fx = [regex]::Match($t, '(?m)^\|\s*effect\s*=\s*(.+)$').Groups[1].Value.Trim()
+                $fx = [regex]::Replace($fx, '(?i)\{\{Color\|([^|}]+)(\|[^}]*)?\}\}', '$1')
+                $fx = [regex]::Replace($fx, '\[\[[^\]|]+\|([^\]]+)\]\]', '$1')
+                $fx = [regex]::Replace($fx, '\[\[([^\]]+)\]\]', '$1')
+                $fx = [regex]::Replace($fx, '\{\{[^}]*\}\}|<[^>]+>', ' ') -replace "'''?", '' -replace '\s+', ' '
+                $vars = @()
+                for ($n = 1; $n -le 9; $n++) {
+                    $r = @(1..5 | ForEach-Object { [regex]::Match($t, "(?m)^\|\s*eff_rank$($_)_var$n\s*=\s*(.+)$").Groups[1].Value.Trim() })
+                    if (-not $r[0]) { break }
+                    $vars += , $r
+                }
+                if ($fx.Trim()) { $out[[string]$pg.title].fx = $fx.Trim(); $out[[string]$pg.title].v = $vars }
+                # whose signature weapon it is ("|resonator = Suisui")
+                $out[[string]$pg.title].r = [regex]::Match($t, '(?m)^\|\s*resonator\s*=\s*([^|{}\r\n]+)$').Groups[1].Value.Trim()
+            }
+        }
+        [pscustomobject]@{ weapons = $out; fetched = (Get-Date -Format "yyyy-MM-dd"); enc = 3 } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $index -Encoding UTF8
+        return (Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json).weapons
+    } catch { Write-Host "Couldn't load weapon stats ($($_.Exception.Message)) - using the saved ones." -ForegroundColor DarkGray; return $old }
+}
+# game8.co's Wuthering Waves guides (the user's source for builds): the character tier list, and from each character's
+# build page their teams (members, roles, echo sets, stand-ins), the substat tuning priority and the weapon ranking.
+# Cached in official\game8.json, refreshed weekly. One page every ~0.4s, so a refresh takes about half a minute.
+function ConvertTo-G8Text([string]$html) {
+    $t = [regex]::Replace($html, '(?s)<script.*?</script>|<style.*?</style>', ' ')
+    $t = [regex]::Replace($t, '<img[^>]*?alt="([^"]*?) Icon"[^>]*>', ' [[$1]] ')
+    $t = [regex]::Replace($t, '<[^>]+>', ' ')
+    $t = [Net.WebUtility]::HtmlDecode($t) -replace [char]0xA0, ' '
+    return ([regex]::Replace($t, '\s+', ' '))
+}
+function Read-G8Character([string]$text, [string[]]$names, [string[]]$weapons, [string[]]$sets, [string[]]$echoes) {
+    $alt = ($names | Sort-Object { -$_.Length } | ForEach-Object { [regex]::Escape($_) }) -join '|'
+    $out = [ordered]@{ teams = @(); subs = @(); wpn = @(); er = 0; mains = @(); base = @(); skills = [ordered]@{} }
+    # the guide itself ends where the team tables start (those mention other resonators' goals, e.g. Brant's 250% ER)
+    $own = $text; $ti = $text.IndexOf(" Character / Role Echo Set "); if ($ti -gt 0) { $own = $text.Substring(0, $ti) }
+    # Energy Regen goal, from the first mention: "aim for 115-120% Energy Regen", "250% ER", "Energy Regen 120-125%" -> the upper value
+    $best = $null; $bestV = 0
+    foreach ($re in @('(\d{3})(?:\s*%?\s*(?:-|to|~)\s*(\d{3}))?\s*%\s*(?:Energy Regen|ER)\b', '\bEnergy Regen\s+(\d{3})(?:\s*%?\s*(?:-|to|~)\s*(\d{3}))?\s*%')) {
+        foreach ($m in [regex]::Matches($own, $re)) {
+            $v = [double]$(if ($m.Groups[2].Success) { $m.Groups[2].Value } else { $m.Groups[1].Value })
+            if ($v -le 100 -or $v -gt 400) { continue }   # 100% is everyone's base value
+            if (-not $best -or $m.Index -lt $best.Index) { $best = $m; $bestV = $v }
+        }
+    }
+    if ($best) { $out.er = $bestV }
+    # main stats: "Echo Main Stats Priority 4 COST 3 COST 1 COST Crit Rate or Crit DMG Electro DMG and ATK ATK% Echo Substats ..."
+    # -> one group per cost (4, 3, 1); "or" / "and" / "&" join options of the same cost, "-" is no advice
+    $i = $own.IndexOf("Echo Main Stats Priority")
+    if ($i -ge 0) {
+        $a = $own.IndexOf("1 COST", $i); $z = $own.IndexOf("Echo Substats", $i)
+        if ($a -gt 0 -and $z -gt $a) {
+            $seg = $own.Substring($a + 6, $z - $a - 6)
+            $tok = '(?i)(crit\.? rate|crit\.? dmg|healing bonus|energy regen|(?:glacio|fusion|electro|aero|spectro|havoc) dmg|atk\s?%?|hp\s?%?|def\s?%?|(?<=\s|^)-(?=\s|$))|\b(?:or|and)\b|&'
+            $groups = @(); $cur = $null; $join = $false
+            foreach ($m in [regex]::Matches($seg, $tok)) {
+                if (-not $m.Groups[1].Success) { $join = $true; continue }
+                $x = $m.Groups[1].Value.ToLower() -replace '\s', ''
+                $k = switch -regex ($x) { '^crit\.?rate' { 'cr'; break } '^crit\.?dmg' { 'cd'; break } '^healing' { 'heal'; break } '^energy' { 'er'; break } 'dmg$' { 'el'; break } '^atk' { 'atkP'; break } '^hp' { 'hpP'; break } '^def' { 'defP'; break } default { '' } }
+                if ($join -and $null -ne $cur) { $cur += $k } else { if ($null -ne $cur) { $groups += , @($cur | Where-Object { $_ }) }; $cur = @($k) }
+                $join = $false
+            }
+            if ($null -ne $cur) { $groups += , @($cur | Where-Object { $_ }) }
+            if ($groups.Count -eq 3) { $out.mains = $groups }
+        }
+    }
+    # substat tuning priority: "1. CRIT Rate *** 2. CRIT DMG *** 3. Resonance Skill DMG **"
+    $i = $text.IndexOf("Echo Substats Tuning Priority")
+    if ($i -ge 0) {
+        $seg = $text.Substring($i, [Math]::Min(500, $text.Length - $i))
+        foreach ($m in [regex]::Matches($seg, '\d\.\s+([A-Za-z%. ]+?)\s*(' + [char]0x2605 + '+)')) { $out.subs += , @($m.Groups[1].Value.Trim(), $m.Groups[2].Value.Length) }
+    }
+    # weapon ranking: "<Name> Ranked Weapon Skill 1 The Last Dance Silent Eulogy ... 2 Phasic Homogenizer ..."
+    $i = $text.IndexOf("Ranked Weapon")
+    if ($i -ge 0 -and $weapons.Count) {
+        $seg = $text.Substring($i, [Math]::Min(6000, $text.Length - $i))
+        $wre = ($weapons | Sort-Object { -$_.Length } | ForEach-Object { [regex]::Escape($_) }) -join '|'
+        $n = 1
+        foreach ($m in [regex]::Matches($seg, '\b(\d{1,2}) (' + $wre + ') ')) {
+            if ([int]$m.Groups[1].Value -ne $n) { if ($n -gt 1) { break } else { continue } }
+            $out.wpn += $m.Groups[2].Value; $n++
+        }
+    }
+    # newer guides have no ranked list, only the build box: "Best Weapon Blooming Jadehaven Alt. Weapons Lethean Elegy Stringmaster ... Sonata Effect"
+    $i = $text.IndexOf("Best Weapon ")
+    if (-not $out.wpn.Count -and $i -ge 0 -and $weapons.Count) {
+        $e = $text.IndexOf("Sonata Effect", $i); if ($e -lt 0 -or $e - $i -gt 400) { $e = [Math]::Min($text.Length, $i + 400) }
+        $wre = ($weapons | Sort-Object { -$_.Length } | ForEach-Object { [regex]::Escape($_) }) -join '|'
+        foreach ($m in [regex]::Matches($text.Substring($i, $e - $i), "(?<![\w'])($wre)(?![\w'])")) { if ($out.wpn -notcontains $m.Groups[1].Value) { $out.wpn += $m.Groups[1].Value } }
+    }
+    # their ratings on the guide: "Rankings Overall Role Endgame [[SS Rank]] Main DPS: [[SS Rank]] Sub-DPS: [[S Rank]] ToA: ..."
+    $out.roles = [ordered]@{}
+    $i = $text.IndexOf("Rankings Overall Role")
+    if ($i -ge 0) {
+        $seg = $text.Substring($i, [Math]::Min(400, $text.Length - $i))
+        $o = [regex]::Match($seg, '^Rankings Overall Role Endgame \[\[(SS|S\+|S|A|B|C) Rank\]\]'); if ($o.Success) { $out.roles.all = $o.Groups[1].Value }
+        foreach ($m in [regex]::Matches($seg, '(Main DPS|Sub-DPS|Support|Healer): \[\[(SS|S\+|S|A|B|C) Rank\]\]')) { $out.roles[$m.Groups[1].Value] = $m.Groups[2].Value }
+    }
+    # recommended Sonata sets, best first: "Dream of the Lost (3-pc) Havoc Eclipse (2-pc) *** - Best ... Recommended Main Echo: Nightmare: Hecate"
+    $out.sets = @()
+    $i = $text.IndexOf("Best Sonata Effects")
+    if ($i -ge 0 -and $sets.Count) {
+        $e = $text.IndexOf("List of All Echoes", $i); if ($e -lt 0) { $e = [Math]::Min($text.Length, $i + 8000) }
+        $seg = $text.Substring($i, $e - $i)
+        $sre = ($sets | Sort-Object { -$_.Length } | ForEach-Object { [regex]::Escape($_) }) -join '|'
+        $ere = ($echoes | Sort-Object { -$_.Length } | ForEach-Object { [regex]::Escape($_) }) -join '|'
+        $star = [string][char]0x2605; $hollow = [string][char]0x2606
+        foreach ($m in [regex]::Matches($seg, "((?:(?:$sre) \(\d-pc\)\s*)+)($star[$star$hollow]*)")) {
+            $pcs = @([regex]::Matches($m.Groups[1].Value, "($sre) \((\d)-pc\)") | ForEach-Object { , @($_.Groups[1].Value, [int]$_.Groups[2].Value) })
+            $rest = $seg.Substring($m.Index + $m.Length)
+            $nextSet = [regex]::Match($rest, "(?:$sre) \(\d-pc\)"); if ($nextSet.Success) { $rest = $rest.Substring(0, $nextSet.Index) }
+            $main = $(if ($ere) { [regex]::Match($rest, "Recommended Main Echo: ($ere)").Groups[1].Value } else { "" })
+            $out.sets += [ordered]@{ p = $pcs; r = ($m.Groups[2].Value -replace $hollow, '').Length; e = $main }
+        }
+    }
+    # teams: every "<Team name> Character / Role Echo Set" table
+    $mk = " Character / Role Echo Set "
+    $starts = @(); $p = $text.IndexOf($mk)
+    while ($p -ge 0) { $starts += $p; $p = $text.IndexOf($mk, $p + 1) }
+    for ($s = 0; $s -lt $starts.Count; $s++) {
+        $i = $starts[$s]; $next = $(if ($s + 1 -lt $starts.Count) { $starts[$s + 1] } else { [Math]::Min($text.Length, $i + 9000) })
+        # the team's name is the words just before its table, after the previous sentence ("... are left. Hsin F2P Team")
+        $name = $text.Substring([Math]::Max(0, $i - 120), [Math]::Min(120, $i))
+        $cut = [regex]::Matches($name, '(?:[.!?]|\b\d+|' + [char]0x25B2 + ') ')
+        if ($cut.Count) { $last = $cut[$cut.Count - 1]; $name = $name.Substring($last.Index + $last.Length) }
+        $name = $name -replace '^.*\bBest Teams? ', '' -replace '^Teams? ', ''
+        if ($name.Split(' ').Count -gt 7) { $name = ($name.Split(' ') | Select-Object -Last 6) -join ' ' }
+        $blk = $text.Substring($i + $mk.Length, [Math]::Max(0, $next - $i - $mk.Length))
+        $oi = $blk.IndexOf("Other Recommended Characters")
+        $head = $blk.Substring(0, [Math]::Min($blk.Length, $(if ($oi -ge 0) { [Math]::Min($oi, 1500) } else { 1500 })))
+        $mem = @(); $cur = $null
+        foreach ($m in [regex]::Matches($head, "([A-Z*][\w'.:&\- ]*?(?: \([A-Za-z]+\))?) \(([^)]+)\)")) {
+            $n = $m.Groups[1].Value -replace '^\*\s*', ''; $r = $m.Groups[2].Value
+            if ($r -match '\d-pc') { if ($cur) { $cur.s += "$($n.Trim()) $r" }; continue }
+            $nm = [regex]::Match($n.Trim(), "($alt)$")
+            if ($nm.Success -and $mem.Count -lt 3) { $cur = [ordered]@{ c = $nm.Groups[1].Value; r = $r; s = @() }; $mem += $cur }
+        }
+        $alts = @()
+        if ($oi -ge 0) {
+            $seg = $blk.Substring($oi, [Math]::Min(4000, $blk.Length - $oi))
+            foreach ($m in [regex]::Matches($seg, "($alt) (Main DPS|Sub-DPS|Support|Healer|DPS)[A-Za-z\- ]*? Replacement")) { $alts += , @($m.Groups[1].Value, $m.Groups[2].Value) }
+        }
+        if ($mem.Count -eq 3) { $out.teams += [ordered]@{ n = $name.Trim(); m = $mem; alt = $alts } }
+    }
+    # Lv 90 base stats: "Stats Lv. 1 Lv. 90 HP 831 10,387 ATK 37 462 DEF 90 1,099" or "Stats Lv. 90 HP 10300 ATK 462 DEF 1112"
+    $b = [regex]::Match($text, 'Stats Lv\. (?:1 Lv\. )?90 HP (?:[\d,]+ )?([\d,]+) ATK (?:[\d,]+ )?([\d,]+) DEF (?:[\d,]+ )?([\d,]+)')
+    if ($b.Success) { $out.base = @(1..3 | ForEach-Object { [int]($b.Groups[$_].Value -replace ',', '') }) }
+    # skill levelling priority: "Skill Priority Explanation Normal Attack *** .. Resonance Skill ***** .. Intro Skill * .." (filled stars out of 5)
+    $i = $text.IndexOf("Skill Priority Explanation")
+    if ($i -ge 0) {
+        $seg = $text.Substring($i, [Math]::Min(5000, $text.Length - $i))
+        $keys = @{ "Normal Attack" = "na"; "Basic Attack" = "na"; "Resonance Skill" = "skill"; "Forte Circuit" = "forte"; "Resonance Liberation" = "lib"; "Intro Skill" = "intro" }
+        foreach ($m in [regex]::Matches($seg, '(Normal Attack|Basic Attack|Resonance Skill|Forte Circuit|Resonance Liberation|Intro Skill)\s+(' + [char]0x2605 + '+)')) {
+            $k = $keys[$m.Groups[1].Value]; if (-not $out.skills.Contains($k)) { $out.skills[$k] = $m.Groups[2].Value.Length }
+        }
+    }
+    return $out
+}
+function Get-Game8([string]$outDir, $wstats, $setFx, $echoList, [switch]$CacheOnly) {
+    $dir = [IO.Path]::Combine($outDir, "official")
+    $index = [IO.Path]::Combine($dir, "game8.json")
+    $old = $null
+    if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
+    if ($CacheOnly -or ($old -and [string]$old.fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    try {
+        $base = "https://game8.co/games/Wuthering-Waves/archives/"
+        $get = { param($id) $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"; [Text.Encoding]::UTF8.GetString($wc.DownloadData($base + $id)) }
+        $tierHtml = & $get "454729"
+        $ids = [ordered]@{}
+        foreach ($m in [regex]::Matches($tierHtml, '<a[^>]+href="https://game8\.co/games/Wuthering-Waves/archives/(\d+)"[^>]*>\s*<img[^>]*alt="([^"]+?) Icon"')) {
+            if (-not $ids.Contains($m.Groups[2].Value)) { $ids[$m.Groups[2].Value] = $m.Groups[1].Value }
+        }
+        if ($ids.Count -lt 30) { throw "the tier list had only $($ids.Count) characters" }
+        # the first tier table is Overall (role ratings come from each character's own guide)
+        $tiers = [ordered]@{}
+        $tables = (ConvertTo-G8Text $tierHtml) -split ' Tier Characters '
+        $cols = @("all")
+        for ($t = 1; $t -lt [Math]::Min($tables.Count, 2); $t++) {
+            $tier = ""
+            foreach ($m in [regex]::Matches($tables[$t], '\[\[([^\]]+)\]\]')) {
+                $x = $m.Groups[1].Value
+                if ($x -match '^(SS|S\+|S|A|B|C) Rank$') { $tier = $Matches[1]; continue }
+                if (-not $tier -or -not $ids.Contains($x)) { continue }
+                if (-not $tiers.Contains($x)) { $tiers[$x] = [ordered]@{} }
+                if (-not $tiers[$x].Contains($cols[$t - 1])) { $tiers[$x][$cols[$t - 1]] = $tier }
+            }
+        }
+        $names = @($ids.Keys)
+        $weapons = @(); if ($wstats) { $weapons = @($wstats.PSObject.Properties.Name) }
+        $setNames = @(); if ($setFx) { $setNames = @($setFx.PSObject.Properties.Name) }
+        $echoNames = @($echoList | ForEach-Object { [string]$_.n } | Where-Object { $_ })
+        $chars = [ordered]@{}
+        foreach ($n in $names) {
+            try {
+                $c = Read-G8Character (ConvertTo-G8Text (& $get $ids[$n])) $names $weapons $setNames $echoNames
+                $c.id = $ids[$n]; $chars[$n] = $c
+            } catch { if ($old -and $old.chars.$n) { $chars[$n] = $old.chars.$n } }
+            Start-Sleep -Milliseconds 400
+        }
+        $out = [pscustomobject]@{ tiers = $tiers; chars = $chars; fetched = (Get-Date -Format "yyyy-MM-dd") }
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        $out | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $index -Encoding UTF8
+        return (Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json)
+    } catch { Write-Host "Couldn't load game8 guides ($($_.Exception.Message)) - using the saved ones." -ForegroundColor DarkGray; return $old }
+}
+# Every picture also saved as a tiny script holding it as a data URL. The page loads these to draw the build
+# card: browsers refuse to export a canvas that used pictures from file:// paths, but data URLs are fine.
+function Write-ImageData([string]$outDir) {
+    $iconDir = [IO.Path]::Combine($outDir, "icons")
+    if (-not (Test-Path -LiteralPath $iconDir)) { return }
+    $dataDir = [IO.Path]::Combine($iconDir, "data")
+    New-Item -ItemType Directory -Force $dataDir | Out-Null
+    $mime = @{ ".png" = "image/png"; ".webp" = "image/webp"; ".jpg" = "image/jpeg"; ".jpeg" = "image/jpeg"; ".gif" = "image/gif" }
+    foreach ($f in Get-ChildItem -LiteralPath $iconDir -File) {
+        $m = $mime[$f.Extension.ToLower()]
+        if (-not $m -or $f.Name -match '["\\]') { continue }
+        $dest = [IO.Path]::Combine($dataDir, $f.Name + ".js")
+        if ((Test-Path -LiteralPath $dest) -and (Get-Item -LiteralPath $dest).LastWriteTime -ge $f.LastWriteTime) { continue }
+        $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName))
+        [IO.File]::WriteAllText($dest, "window.__img&&window.__img(`"$($f.Name)`",`"data:$m;base64,$b64`");", (New-Object Text.UTF8Encoding($false)))
+    }
+}
+
+function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh) {
+    $imgs = Get-CachedImages $outDir
+    $sonata = Get-SonataIcons $outDir -CacheOnly
+    $wtypes = Get-WeaponTypes $outDir -CacheOnly
+    $echoes = Get-EchoList $outDir -CacheOnly
+    $setFx = Get-SonataSets $outDir -CacheOnly
+    $wstats = Get-WeaponStats $outDir -CacheOnly
+    $game8 = Get-Game8 $outDir $wstats $setFx $echoes -CacheOnly
+    $trees = Get-SkillTrees $outDir -CacheOnly
+    $codes = Get-RedeemCodes $outDir -CacheOnly
+    $upd = Get-UpdateInfo $outDir -CacheOnly
+    if (-not $Quick) {
+        try { $imgs = Sync-Images $outDir } catch { Write-Host "Images skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
+        $setFx = Get-SonataSets $outDir
+        $sonata = Get-SonataIcons $outDir
+        $wtypes = Get-WeaponTypes $outDir
+        $echoes = Get-EchoList $outDir
+        $wstats = Get-WeaponStats $outDir
+        $trees = Get-SkillTrees $outDir
+        $codes = Get-RedeemCodes $outDir
+        $upd = Get-UpdateInfo $outDir
+        $script:UpdateInfo = $upd
+        Set-Status "loading" "Checking game8 build guides..."
+        $game8 = Get-Game8 $outDir $wstats $setFx $echoes
+        Set-Status "loading" "Checking current banners..."
+        $banners = Get-CurrentBanners $outDir
+        Set-Status "loading" "Checking official banner notices..."
+        $official = Get-OfficialData $outDir
+        Set-Status "loading" "Building report..."
+    } else {
+        $banners = Get-CurrentBanners $outDir -CacheOnly
+        $official = Get-OfficialData $outDir -CacheOnly
+    }
+    $mkPools = {
+        param($h)
+        $pools = @()
+        foreach ($type in ($h.Keys | Sort-Object)) {
+            $name = $PoolNames[$type]
+            if ($banners["$type"] -and $banners["$type"].name) { $name = [string]$banners["$type"].name }
+            if ($BannerRenames[$name]) { $name = $BannerRenames[$name] }   # use the in-game name
+            if (-not $name) { $name = "Pool $type" }
+            $recs = @($h[$type] | ForEach-Object {
+                [pscustomobject]@{ t = $_.time; n = $_.name; q = [int]$_.qualityLevel; k = $_.resourceType }
+            })
+            $pools += [pscustomobject]@{ type = [int]$type; name = $name; records = $recs }
+        }
+        return , $pools
+    }
+    # every account fetched on this PC (one <uid>.json each); the page shows the one its profile is linked to
+    $accounts = [ordered]@{}
+    foreach ($hf in @(Get-ChildItem -LiteralPath $outDir -Filter *.json -File -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -match '^\d+$' })) {
+        $h = $(if ($hf.BaseName -eq [string]$player) { $history } else { try { Read-History $hf.FullName } catch { $null } })
+        if (-not $h) { continue }
+        $accounts[$hf.BaseName] = [pscustomobject]@{ pools = (& $mkPools $h); updated = $hf.LastWriteTime.ToString("yyyy-MM-dd HH:mm") }
+    }
+    if ($player -and -not $accounts.Contains([string]$player)) { $accounts[[string]$player] = [pscustomobject]@{ pools = (& $mkPools $history); updated = (Get-Date -Format "yyyy-MM-dd HH:mm") } }
+    try { Write-ImageData $outDir } catch { Write-Host "Build card pictures skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
+    $thumbs = @{}
+    try { $thumbs = Write-Thumbs $outDir $imgs.art } catch { Write-Host "Portrait thumbnails skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
+    $stamp = [string](Get-Date).Ticks
+    $data = [pscustomobject]@{ player = [string]$player; fresh = [bool]$Fresh; generated = (Get-Date -Format "yyyy-MM-dd HH:mm"); t = $stamp
+                               accounts = $accounts; icons = $imgs.icons; art = $imgs.art; roster = $imgs.names; banners = $banners; official = $official
+                               sonata = $sonata; wtypes = $wtypes; echoes = $echoes; thumbs = $thumbs; setFx = $setFx; wstats = $wstats; g8 = $game8; trees = $(if ($trees) { $trees.trees } else { $null })
+                               codes = $(if ($codes) { @($codes.codes) } else { @() })
+                               app = [pscustomobject]@{ version = $AppVersion; repo = $UpdateRepo }; update = $upd }
+    $json = ($data | ConvertTo-Json -Depth 8 -Compress).Replace('</', '<\/')
+    Write-JsFile ([IO.Path]::Combine($outDir, "data.js")) ("window.__wuwaData(" + $json + ");")
+    return $stamp
+}
+
+$ReportTemplate = @'
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WuWa Companion</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="saved.js"></script>
+<script>
+// Settings, Collection edits, builds and plans are kept in wuwa-data\saved.js on the PC. If the browser's copy is
+// missing (browsing data cleared) or older than that file, it's restored from the file before anything reads it.
+(function () { try {
+  var S = window.__wuwaSaved, ls = localStorage, stamp = +(ls.getItem("wuwa._stamp") || 0), k, i;
+  if (S && S.data && +S.at > stamp) {
+    for (i = ls.length - 1; i >= 0; i--) { k = ls.key(i); if (/^wuwa\.(?!_)/.test(k) && !(k in S.data)) ls.removeItem(k); }
+    for (k in S.data) ls.setItem(k, S.data[k]);
+    ls.setItem("wuwa._stamp", String(S.at));
+  }
+  // every later change is stamped, so the page knows the file needs writing
+  var P = Storage.prototype, set0 = P.setItem, rm0 = P.removeItem;
+  var touch = function (st, key) { if (st === localStorage && /^wuwa\.(?!_)/.test(key)) { set0.call(st, "wuwa._stamp", String(Date.now())); if (window.__wuwaDirty) window.__wuwaDirty(); } };
+  P.setItem = function (key, v) { var old = this.getItem(key); set0.call(this, key, v); if (old !== String(v)) touch(this, key); };
+  P.removeItem = function (key) { var had = this.getItem(key) !== null; rm0.call(this, key); if (had) touch(this, key); };
+  // Another tab of this page changed something. This tab's copy is out of date now: it saves nothing more and reloads,
+  // straight away if it's on screen, or when you come back to it. (Each run opens a new tab, and an old one left open
+  // used to save its older Collection, builds or plans over the newer ones.)
+  var stale = false, fresh = function () { if (stale && !document.hidden) { stale = false; location.reload(); } };
+  addEventListener("storage", function (e) {
+    if (e.storageArea !== localStorage || (e.key !== null && !/^wuwa\.(?!_)/.test(e.key))) return;
+    if (!stale) { stale = true; window.__wuwaLog && __wuwaLog("tabs", "changed in another tab, reloading this one"); }
+    setTimeout(fresh, 300);
+  });
+  document.addEventListener("visibilitychange", fresh);
+  var set1 = P.setItem, rm1 = P.removeItem;
+  P.setItem = function (key, v) { if (stale && this === localStorage && /^wuwa\.(?!_)/.test(key)) return; set1.call(this, key, v); };
+  P.removeItem = function (key) { if (stale && this === localStorage && /^wuwa\.(?!_)/.test(key)) return; rm1.call(this, key); };
+  // A small log of what went wrong on this page, for problem reports (Copy debug info in the footer):
+  // the newest 50 entries from the last 14 days. File paths are cut down to the file name.
+  window.__wuwaLog = function (kind, msg) {
+    try {
+      var L = JSON.parse(ls.getItem("wuwa._log") || "[]"), now = Date.now(), m = String(msg == null ? "" : msg).replace(/file:\/\/\/[^\s)]*\//g, "").slice(0, 800);
+      L = L.filter(function (x) { return now - x.t < 14 * 864e5; });
+      if (L.length && L[L.length - 1].k === kind && L[L.length - 1].m === m) L[L.length - 1].n = (L[L.length - 1].n || 1) + 1;
+      else L.push({ t: now, k: kind, m: m });
+      set0.call(ls, "wuwa._log", JSON.stringify(L.slice(-50)));
+    } catch (e) { }
+  };
+  addEventListener("error", function (e) {
+    if (!e.message) return;   // a picture that didn't load, not a script error
+    __wuwaLog("error", e.message + (e.filename ? " @ " + e.filename + ":" + e.lineno + ":" + e.colno : "") + (e.error && e.error.stack ? "\n" + e.error.stack : ""));
+  });
+  addEventListener("unhandledrejection", function (e) { var r = e.reason; __wuwaLog("error", (r && (r.stack || r.message)) || r); });
+} catch (e) { } })();
+</script>
+<script>try { var th = localStorage.getItem("wuwa.theme"); if (!/^(discord|navy|abyss|midnight|obsidian|graphite|tidal|twilight|aurora|light|paper|frost|blossom)$/.test(th || "")) th = "discord"; document.documentElement.dataset.theme = th; document.documentElement.classList.toggle("light", /^(light|paper|frost|blossom)$/.test(th)); } catch (e) { document.documentElement.dataset.theme = "discord"; }</script>
+<style>
+  :root{
+    color-scheme:dark;
+    --bg:oklch(14.08% .009 285.14);
+    --card:oklch(19.41% .012 285.23);
+    --header:oklch(19.74% .0103 285.16);
+    --accent:oklch(27.42% .0175 285.27);
+    --input:oklch(37.05% .021 285.07);
+    --fg:oklch(92.35% .0112 285.65);
+    --fg-75:color-mix(in oklab,var(--fg) 75%,transparent);
+    --fg-50:color-mix(in oklab,var(--fg) 50%,transparent);
+    --fg-10:color-mix(in oklab,var(--fg) 10%,transparent);
+    --primary:oklch(83.3% .1642 83.42); --on-primary:#1d1600;
+    --five:#ffd000; --five-soft:rgba(255,208,0,.12);
+    --four:#c883ec; --four-soft:rgba(200,131,236,.12);
+    --three:#7fa7ee;
+    --good:#2f9e63; --mid:#b08a12; --bad:#c0443f;
+    --good-t:#5fd394; --mid-t:#f0c85a; --bad-t:#ff7a74;
+    --r:6px;
+    --hl:inset 0 1px 0 rgba(255,255,255,.05),inset 0 0 0 1px rgba(255,255,255,.02),0 0 0 1px rgba(0,0,0,.15);
+    --hl-lg:inset 0 1px 0 rgba(255,255,255,.08),inset 0 0 0 1px rgba(255,255,255,.04),0 0 0 1px rgba(0,0,0,.2),0 8px 24px rgba(0,0,0,.25);
+  }
+  /* ---------- colour themes (picked in the top bar, saved as wuwa.theme); 5/4-star gold and purple stay the same */
+  :root[data-theme="discord"]{--bg:#1e1f22;--card:#2b2d31;--header:#232428;--accent:#3a3c42;--input:#4e5058;--fg:#dbdee1;--primary:#5865f2;--on-primary:#ffffff}
+  :root[data-theme="navy"]{--bg:#0a1528;--card:#111f38;--header:#0e1b32;--accent:#1c2e4e;--input:#2b4066;--fg:#e3eaf5;--primary:#f5c451;--on-primary:#1d1600}
+  :root[data-theme="abyss"]{--bg:#0a0e17;--card:#111827;--header:#0f1522;--accent:#1e2a3d;--input:#2e3d56;--fg:#e2e8f3;--primary:#6ea8ff;--on-primary:#071a38}
+  :root[data-theme="midnight"]{--bg:#05070c;--card:#0d1119;--header:#0a0d14;--accent:#182030;--input:#26324a;--fg:#dfe5f0;--primary:#8fb4ff;--on-primary:#0a1730}
+  :root[data-theme="obsidian"]{--bg:#000000;--card:#0e0e10;--header:#09090b;--accent:#1d1d21;--input:#2e2e34;--fg:#ececf0;--primary:#ffd000;--on-primary:#1d1600}
+  :root[data-theme="graphite"]{--bg:#111214;--card:#18191c;--header:#16171a;--accent:#26282c;--input:#3a3c42;--fg:#e8e8e8;--primary:#f1f1f1;--on-primary:#141414}
+  :root[data-theme="tidal"]{--bg:#0b1416;--card:#111d20;--header:#101c1f;--accent:#1c2c30;--input:#2b4146;--fg:#e3eef0;--primary:#4fd1c5;--on-primary:#06302c}
+  :root[data-theme="twilight"]{--bg:#100d18;--card:#181424;--header:#15111f;--accent:#2a2340;--input:#3d3459;--fg:#ece8f6;--primary:#a98bff;--on-primary:#1d0f45}
+  /* Aurora: colourful glows behind see-through cards, gradient accents */
+  /* light themes: same variables, plus darker 5/4-star, rating and highlight colours so they read on a pale background */
+  :root[data-theme="light"]{--bg:#f2f3f5;--card:#ffffff;--header:#ffffff;--accent:#e3e5e8;--input:#c7ccd1;--fg:#2e3338;--primary:#5865f2;--on-primary:#ffffff}
+  :root[data-theme="paper"]{--bg:#f3efe6;--card:#fbf8f2;--header:#fbf8f2;--accent:#e7e0d1;--input:#cdc3ae;--fg:#2d2820;--primary:#a86a12;--on-primary:#ffffff}
+  :root[data-theme="frost"]{--bg:#eaf0f6;--card:#f9fbfd;--header:#f9fbfd;--accent:#d9e3ee;--input:#b5c5d6;--fg:#1d2935;--primary:#2b78d0;--on-primary:#ffffff}
+  :root[data-theme="blossom"]{--bg:#f7eff3;--card:#fffafc;--header:#fffafc;--accent:#efdde6;--input:#d9bccb;--fg:#33242c;--primary:#c94f86;--on-primary:#ffffff}
+  :root.light{color-scheme:light;
+    --five:#b07d00;--five-soft:rgba(176,125,0,.12);--four:#9149c7;--four-soft:rgba(145,73,199,.1);--three:#3b6fd0;
+    --good-t:#1d8a50;--mid-t:#946a00;--bad-t:#c8332d;
+    /* secondary text needs more ink on a pale background than on a dark one (50% would be under 3:1) */
+    --fg-75:color-mix(in oklab,var(--fg) 86%,transparent);--fg-50:color-mix(in oklab,var(--fg) 68%,transparent);
+    --hl:inset 0 0 0 1px rgba(0,0,0,.06),0 1px 2px rgba(0,0,0,.05);
+    --hl-lg:inset 0 0 0 1px rgba(0,0,0,.07),0 8px 24px rgba(0,0,0,.1)}
+  :root.light .subbar{box-shadow:inset 0 1px 0 var(--fg-10),0 2px 4px rgba(0,0,0,.05)}
+  /* cards inside a panel sit on the page colour (in dark themes they use the lighter input colour) */
+  :root.light :is(.fc,.tc,.tm-pull,.adv-echo,.sim-row){background:var(--bg)}
+  /* text over character art gets a soft light halo instead of a dark shadow */
+  :root.light .bfoot{filter:drop-shadow(0 0 4px var(--card)) drop-shadow(0 0 2px var(--card))}
+  /* Collection art cards stay dark in every theme, like the game's own cards: the text on them uses the dark colours */
+  :root.light .cv{--bg:#17171d;--fg:#ebebf0;--fg-75:rgba(235,235,240,.78);--fg-50:rgba(235,235,240,.6);--fg-10:rgba(235,235,240,.12);
+                  --five:#ffd000;--four:#c883ec;--three:#7fa7ee;color:var(--fg);background-color:#17171d}
+  :root.light .cv-bd{background:var(--primary);color:var(--on-primary)}
+  :root[data-theme="aurora"]{--bg:#0d0b1e;--card:rgba(30,24,64,.6);--header:rgba(16,12,38,.72);--accent:rgba(140,120,240,.22);--input:#4a3f86;--fg:#f1edff;
+    --primary:#ff7ad9;--on-primary:#2a0630;--grad:linear-gradient(90deg,#7c5cff,#ff5fa2 55%,#ffb86b)}
+  :root[data-theme="aurora"] body{background:radial-gradient(55% 45% at 8% 0%,rgba(124,92,255,.38),transparent 70%),radial-gradient(45% 40% at 96% 8%,rgba(255,95,162,.3),transparent 70%),
+    radial-gradient(60% 45% at 50% 100%,rgba(40,200,230,.22),transparent 70%),#0d0b1e;background-attachment:fixed}
+  :root[data-theme="aurora"] .topbar{backdrop-filter:blur(14px)}
+  :root[data-theme="aurora"] .pill.on,:root[data-theme="aurora"] .btn-pri{background:var(--grad);border-color:transparent}
+  :root[data-theme="aurora"] .nav-ink,:root[data-theme="aurora"] .track i{background:var(--grad)}
+  :root[data-theme="aurora"] .dd-menu,:root[data-theme="aurora"] .modal-box,:root[data-theme="aurora"] #tip{background:#1b1638}
+  :root[data-theme="aurora"] .tile.hero .v{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+  /* switching themes fades the colours instead of snapping */
+  :root.theme-fade *,:root.theme-fade *::before,:root.theme-fade *::after{transition:background-color .35s ease,color .35s ease,border-color .35s ease,fill .35s ease!important}
+  .theme-dd .li-l img,.theme-dd .dd-btn img{border-radius:50%}
+  .theme-dd li[data-v="light"]{border-top:1px solid var(--accent);margin-top:4px}
+  *{box-sizing:border-box}
+  html{scrollbar-color:var(--input) var(--bg);scrollbar-width:thin;scrollbar-gutter:stable}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:var(--accent);border-radius:99px;border:3px solid transparent;background-clip:padding-box}
+  ::-webkit-scrollbar-thumb:hover{background:var(--input);background-clip:padding-box;border:3px solid transparent}
+  ::-webkit-scrollbar-corner{background:transparent}
+  body{margin:0;background:var(--bg);color:var(--fg);
+       font:14px/1.45 Inter,"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+  button{font:inherit;color:inherit}
+  svg{flex:none}
+
+  /* ---------- top bar */
+  .topbar{overflow-x:clip;position:sticky;top:0;z-index:40;background:var(--header);box-shadow:0 10px 15px -3px rgba(0,0,0,.1),0 4px 6px -4px rgba(0,0,0,.1)}
+  /* page container: same responsive widths as wuwatracker (grows with the window, max 1536px) */
+  .bar,.wrap{width:100%;margin-left:auto;margin-right:auto;padding-left:16px;padding-right:16px}
+  @media (min-width:640px){.bar,.wrap{max-width:640px;padding-left:0;padding-right:0}}
+  @media (min-width:768px){.bar,.wrap{max-width:calc(100vw - 32px);padding-left:16px;padding-right:16px}}
+  @media (min-width:1280px){.bar,.wrap{max-width:calc(100vw - 414px);padding-left:8px;padding-right:8px}}
+  @media (min-width:1536px){.bar,.wrap{max-width:min(100vw - 710px,1536px)}}
+  .bar{display:flex;align-items:center;gap:24px}
+  .subbar{box-shadow:inset 0 1px 0 var(--fg-10),0 2px 4px rgba(0,0,0,.15)}
+  .bar.main{height:56px}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15px;white-space:nowrap}
+  .brand .mark{width:24px;height:24px;color:var(--fg)}
+  .nav{display:flex;height:100%;margin-left:6px}
+  .nav a{position:relative;display:flex;align-items:center;gap:8px;height:100%;padding:0 12px;color:var(--fg);text-decoration:none;font-size:14px}
+  .nav a{color:var(--fg-75);transition:color .15s}
+  .nav a:hover,.nav a.on{color:var(--fg)}
+  .nav{position:relative}
+  .nav-ink{position:absolute;bottom:0;left:0;width:0;height:3px;border-radius:3px 3px 0 0;background:var(--primary);pointer-events:none;
+           transition:transform .4s var(--ease),width .4s var(--ease)}
+  .bar .spacer{flex:1}
+  .rc-sum{font-size:13px;color:var(--fg-75)}
+  .rc-sum b{color:var(--five)}
+  .rc-sum.done{color:var(--good-t)}
+  .rc-list{display:flex;flex-direction:column;gap:8px}
+  .rc-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:16px;padding:10px 14px;border-radius:10px;border:1px solid var(--accent);
+          background:color-mix(in oklab,var(--input) 30%,transparent);transition:opacity .25s,background .25s}
+  .rc-row.used{opacity:.55}
+  .rc-row.used .rc-code span{text-decoration:line-through;text-decoration-thickness:1.5px}
+  .rc-code{justify-self:start;display:inline-flex;align-items:center;gap:10px;height:34px;padding:0 10px 0 12px;border-radius:8px;border:1px dashed color-mix(in oklab,var(--primary) 55%,transparent);
+           background:color-mix(in oklab,var(--primary) 10%,transparent);color:var(--fg);font:inherit;font-size:14px;font-weight:700;letter-spacing:.06em;
+           font-variant-numeric:tabular-nums;cursor:pointer;transition:background .2s,border-color .2s,transform .15s}
+  .rc-code:hover{background:color-mix(in oklab,var(--primary) 18%,transparent);border-color:var(--primary)}
+  .rc-code:active{transform:scale(.97)}
+  .rc-code i{display:grid;place-items:center;width:16px;height:16px;color:var(--primary)}
+  .rc-code i svg{width:15px;height:15px}
+  .rc-code.ok{border-style:solid;border-color:var(--good-t);color:var(--good-t)}
+  .rc-code.ok i{color:var(--good-t)}
+  .rc-rew{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;color:var(--fg-50)}
+  .rc-rew b{color:var(--fg-75);font-weight:600}
+  .rc-rew .rc-ast,.rc-rew .rc-ast b{color:var(--five);font-weight:700}
+  .rc-row .sw{margin:0}
+  @media (max-width:640px){.rc-row{grid-template-columns:minmax(0,1fr) auto;gap:8px 12px}.rc-rew{grid-column:1/-1;grid-row:2}}
+  .bar.sub{height:32px;margin-top:0;justify-content:flex-end;gap:24px}   /* margin-top: not the page subtitle's .sub margin */
+  .disk{display:flex;align-items:center;gap:6px;height:24px;padding:0 8px;border-radius:99px;border:1px solid transparent;background:transparent;font:inherit;font-size:12px;font-weight:500;
+    letter-spacing:.3px;color:var(--fg-50);cursor:pointer;transition:color .2s var(--ease),background .2s var(--ease),border-color .2s var(--ease)}
+  .disk::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--c);flex:none}
+  .disk.ok{--c:var(--good);cursor:default}
+  .disk.warn{--c:var(--mid);color:var(--fg);border-color:color-mix(in oklab,var(--mid) 45%,transparent);background:color-mix(in oklab,var(--mid) 10%,transparent)}
+  .disk.warn::before{animation:diskPulse 1.6s ease-in-out infinite}
+  .disk.bad{--c:var(--bad);color:var(--fg-75)}
+  .disk.warn:hover,.disk.bad:hover{background:color-mix(in oklab,var(--fg) 8%,transparent)}
+  .disk svg{opacity:.85}
+  .disk.flip{animation:pop .35s var(--ease) both}
+  @keyframes diskPulse{50%{box-shadow:0 0 0 4px color-mix(in oklab,var(--mid) 30%,transparent)}}
+  @media (prefers-reduced-motion:reduce){.disk.warn::before,.disk.flip{animation:none}}
+  .reset{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;letter-spacing:.3px;color:var(--fg-75)}
+  .reset b{font-weight:500;color:var(--fg-50);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .reset svg{opacity:.85}
+
+  /* ---------- page */
+  .wrap{padding-top:32px;padding-bottom:60px}
+  .page-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:24px}
+  h1{margin:0;font-size:30px;font-weight:700;line-height:36px}
+  .sub{color:var(--fg-50);font-size:16px;line-height:24px;margin-top:8px}
+  .head-right{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+  .chip{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 13px;border-radius:var(--r);
+        border:1px solid var(--input);background:color-mix(in oklab,var(--input) 30%,transparent);font-size:13px;font-weight:500;white-space:nowrap}
+  .chip b{font-weight:700;font-variant-numeric:tabular-nums}
+  .chip small{color:var(--fg-50);font-size:13px;font-weight:500}
+  .chip.g b{color:var(--five)}
+
+  /* banner column = 3/12 of the container (4/12 on mid-size screens), like wuwatracker */
+  .layout{display:grid;grid-template-columns:25% minmax(0,1fr);gap:24px;align-items:start}
+  .col{display:flex;flex-direction:column;gap:24px;min-width:0}
+
+  /* ---------- banner rail */
+  /* ---------- banner rail (248px column, 16:9 cards, 24px gap, list fades out at the bottom) */
+  .rail{position:sticky;top:96px;min-width:0}
+  .rail-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .rail-scroll{position:relative;height:75vh;max-height:75lvh}
+  #banners{height:100%;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;padding-top:24px;margin-top:-16px;
+           -webkit-mask-image:linear-gradient(#000 90%,transparent);mask-image:linear-gradient(#000 90%,transparent)}
+  #banners::-webkit-scrollbar{display:none}
+  #banners .list{display:flex;flex-direction:column;gap:24px;padding-bottom:40px}
+  .more{position:absolute;left:0;right:0;bottom:16px;width:max-content;margin:0 auto;display:flex;flex-direction:column;align-items:center;
+        padding:3px 12px 2px;border-radius:12px;background:color-mix(in oklab,var(--card) 82%,transparent);box-shadow:var(--hl);backdrop-filter:blur(6px);
+        font-size:12px;color:color-mix(in oklab,var(--fg) 92%,var(--bg));pointer-events:none;animation:bounce 1s infinite;transition:opacity .2s}
+  .more.hide{opacity:0}
+  @keyframes bounce{0%,100%{transform:translateY(-25%);animation-timing-function:cubic-bezier(.8,0,1,1)}50%{transform:none;animation-timing-function:cubic-bezier(0,0,.2,1)}}
+  .bcard{position:relative;flex:none;aspect-ratio:16/9;width:100%;border-radius:var(--r);background:var(--card);border:0;box-shadow:var(--hl);
+         cursor:pointer;text-align:left;padding:16px;display:flex;flex-direction:column;justify-content:space-between;
+         transition:box-shadow .15s,background .15s}
+  .bcard:hover{box-shadow:var(--hl-lg)}
+  .bcard.on{background:var(--accent)}
+  .bcard .art{position:absolute;right:0;bottom:-8px;width:50%;height:auto;display:block;pointer-events:none;
+              -webkit-mask-image:linear-gradient(#000 90%,transparent);mask-image:linear-gradient(#000 90%,transparent);
+              transition:transform .15s}
+  .bcard .art.wp{bottom:0}
+  .bcard .art.m2{width:44%} .bcard .art.m2.i1{right:30%}
+  .bcard .art.m3{width:38%} .bcard .art.m3.i1{right:19%} .bcard .art.m3.i2{right:38%}
+  .bcard .art.i1,.bcard .art.i2{filter:brightness(.8)}
+  .bfoot{position:relative;z-index:10;display:flex;flex-direction:column;gap:2px;filter:drop-shadow(0 1px 6px rgba(0,0,0,.5))}
+  .bleft{font-size:12px;line-height:16px;font-weight:600;color:var(--fg-75);white-space:nowrap}
+  .bcard:hover .art.wp{transform:scale(1.1)}
+  .bcard .pity{position:relative;z-index:1}
+  .bcard .pity > div{margin-bottom:8px}
+  .big{font-size:20px;line-height:28px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;filter:drop-shadow(0 25px 25px rgba(0,0,0,.15))}
+  .lbl{font-size:12px;line-height:16px;font-weight:600;white-space:nowrap}
+  .g{color:var(--five)} .p{color:var(--four)}
+  .bname{position:relative;z-index:10;max-width:21ch;font-weight:600;font-size:14px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+         filter:drop-shadow(0 25px 25px rgba(0,0,0,.15))}
+
+  /* ---------- cards */
+  .panel{background:var(--card);border-radius:var(--r);box-shadow:var(--hl);padding:24px;transition:box-shadow .2s}
+  .panel:hover{box-shadow:var(--hl-lg)}
+  .panel h2{margin:0;font-size:20px;line-height:28px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .panel-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;min-height:28px;margin-bottom:32px}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+  /* overview card (256px tall, 16px rows) */
+  .panel.ov{padding:14px 16px;min-height:256px;display:flex;flex-direction:column}
+  .panel.ov .panel-head{margin-bottom:22px}
+  #overview{flex:1;display:flex;flex-direction:column;gap:8px}
+  .kv{display:flex;justify-content:space-between;align-items:baseline;font-size:16px;line-height:24px}
+  .kv b{font-weight:400;font-variant-numeric:tabular-nums}
+  .kv.g,.kv.g b{color:var(--five)} .kv.p,.kv.p b{color:var(--four)}
+  .ov-foot{margin-top:auto;padding-top:16px;align-self:flex-end;font-size:16px;line-height:24px;color:var(--fg-75)}
+  .ov-foot b{font-weight:500;color:var(--primary)}
+  /* luck card */
+  .panel.lk{padding:14px 24px 24px;min-height:256px}
+  .panel.lk h2{font-size:18px}
+  .panel.lk .panel-head{margin-bottom:24px}
+  .meter{display:grid;gap:4px;margin-bottom:12px}
+  .meter:last-child{margin-bottom:0}
+  .meter .top{display:flex;justify-content:space-between;font-size:14px;line-height:20px}
+  .meter .top b{font-weight:500;font-variant-numeric:tabular-nums}
+  .track{height:4px;background:var(--accent);border-radius:12px;overflow:hidden}
+  .track i{display:block;height:100%;border-radius:12px;background:var(--five);transition:width .7s var(--ease)}
+  .meter.p .track i{background:var(--four)}
+  .meter .cap{font-size:12px;line-height:16px;font-weight:600;color:var(--five)}
+  .meter.p .cap{color:var(--four)}
+  .meter .cap.muted{color:var(--fg-50);font-weight:500}
+  .arrows{display:flex;gap:2px}
+  .ibtn{width:28px;height:28px;border-radius:var(--r);border:0;background:transparent;color:var(--fg-50);cursor:pointer;
+        display:flex;align-items:center;justify-content:center;transition:background .15s,color .15s}
+  .ibtn:hover:not(:disabled){background:var(--accent);color:var(--fg)}
+  .ibtn:disabled{opacity:.35;cursor:default}
+
+  /* ---------- avatars (round, pity badge bottom-right, sparkle = won 50/50) */
+  .av{--s:64px;position:relative;width:var(--s);height:var(--s);flex:none}
+  .av .img{position:absolute;inset:0;border-radius:50%;overflow:hidden;background:color-mix(in oklab,var(--card),var(--accent))}
+  .av .img i{position:absolute;inset:0;background-repeat:no-repeat;background-size:cover;background-position:center}
+  .av.wp .img i{background-size:80%}
+  .av .img .ini{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--fg-50);font-size:calc(var(--s) * .3)}
+  .av .badge{position:absolute;right:-4px;bottom:-2px;min-width:24px;height:24px;padding:0 4px;border-radius:99px;
+             display:flex;align-items:center;justify-content:center;font-size:11.5px;font-weight:600;color:#fff;
+             box-shadow:0 0 0 2px var(--card);font-variant-numeric:tabular-nums}
+  .av .spark{position:absolute;left:-3px;top:-5px;width:24px;height:24px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
+  .av.sm{--s:28px}
+  .bg-good{background:#4a7d52} .bg-mid{background:#9a7414} .bg-bad{background:#c0392f}
+  .t-good{color:var(--good-t)} .t-mid{color:var(--mid-t)} .t-bad{color:var(--bad-t)}
+
+  .grid-av{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:16px;min-height:64px}
+  @media (min-width:1024px){.grid-av{grid-template-columns:repeat(auto-fill,minmax(64px,1fr))}}
+  .grid-av .cell{cursor:default}
+
+  /* ---------- toggles / buttons */
+  .pills{display:flex;gap:8px}
+  .pill{height:28px;padding:0 11px;border-radius:var(--r);border:1px solid var(--accent);background:var(--bg);
+        font-weight:600;font-size:14px;cursor:pointer;display:flex;align-items:center;gap:4px;color:var(--fg);
+        transition:background .15s,border-color .15s,color .15s;user-select:none}
+  .pill svg{width:13px;height:13px}
+  .pill:hover{background:var(--accent)}
+  .pill.on{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
+  /* Pull History rarity filters keep their rarity colours */
+  #histPills .pill.on.q5{background:var(--five);border-color:var(--five);color:#1d1600}
+  #histPills .pill.on.q4{background:var(--four);border-color:var(--four);color:#1e0d29}
+  .tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+
+  /* dropdown */
+  .dd{position:relative}
+  .dd-btn{height:36px;min-width:150px;padding:0 10px 0 12px;border-radius:var(--r);border:1px solid var(--input);
+          background:color-mix(in oklab,var(--input) 30%,transparent);display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;
+          font-weight:500;font-size:14px;transition:background .15s}
+  .dd-btn:hover,.dd.open .dd-btn{background:color-mix(in oklab,var(--input) 50%,transparent)}
+  .dd-btn svg{transition:transform .15s;opacity:.6}
+  .dd.open .dd-btn svg{transform:rotate(180deg)}
+  .dd-menu{position:absolute;z-index:20;top:calc(100% + 6px);left:0;min-width:100%;padding:4px;margin:0;list-style:none;
+           background:var(--card);border:1px solid var(--accent);border-radius:var(--r);box-shadow:0 16px 40px rgba(0,0,0,.5);
+           opacity:0;transform:translateY(-6px) scale(.98);transform-origin:top center;pointer-events:none;
+           transition:opacity .16s var(--ease),transform .22s var(--ease);max-height:320px;overflow:auto}
+  .dd.rt .dd-menu{left:auto;right:0;transform-origin:top right}
+  .dd.up .dd-menu{top:auto;bottom:calc(100% + 6px);transform-origin:bottom center;transform:translateY(6px) scale(.98)}
+  #histPool .dd-menu{left:auto;right:0}
+  .dd.open .dd-menu{opacity:1;transform:none;pointer-events:auto}
+  .dd-menu li{padding:6px 8px;border-radius:4px;cursor:pointer;white-space:nowrap;font-size:14px;color:var(--fg-75);
+              display:flex;align-items:center;justify-content:space-between;gap:16px}
+  .dd-menu li:hover{background:var(--accent);color:var(--fg)}
+  .dd-menu li.sel{color:var(--fg);font-weight:500}
+  .dd-menu li.sel::after{content:"\2713";font-size:12px;color:var(--primary)}
+  .li-l{display:inline-flex;align-items:center;gap:8px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .li-l img{width:20px;height:20px;flex:none;object-fit:contain}
+
+  /* search */
+  .search{position:relative;display:block}
+  .search svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);opacity:.5;pointer-events:none}
+  .search input{height:36px;width:240px;padding:4px 12px 4px 36px;border-radius:var(--r);border:1px solid var(--input);
+                background:color-mix(in oklab,var(--input) 20%,transparent);color:var(--fg);font:inherit;font-size:14px;font-weight:500;outline:none;
+                box-shadow:0 1px 2px rgba(0,0,0,.05);transition:box-shadow .15s}
+  .search input:focus{box-shadow:0 0 0 3px color-mix(in oklab,var(--primary) 30%,transparent)}
+  .search input::placeholder{color:var(--fg-50)}
+
+  /* table */
+  .tw{overflow-x:auto}
+  .tbl{width:100%;border-collapse:collapse}
+  .tbl th{height:40px;font-size:14px;font-weight:500;color:var(--fg-50);text-align:left;padding:0 16px 0 0;white-space:nowrap;
+          border-bottom:1px solid var(--accent)}
+  .tbl td{height:48px;padding:6px 16px 6px 0;border-bottom:1px solid var(--accent);font-size:14px;white-space:nowrap}
+  .tbl tbody tr{transition:background .1s}
+  .tbl tbody tr:hover{background:color-mix(in oklab,var(--accent) 50%,transparent)}
+  .tbl td.name .c{display:flex;align-items:center;gap:10px;font-weight:500}
+  .tbl tr.q5 td.name{color:var(--five)} .tbl tr.q4 td.name{color:var(--four)}
+  .tbl td.num,.tbl th.num{text-align:right}
+  .tbl td.num{font-weight:600;font-variant-numeric:tabular-nums}
+  .tbl td.muted{color:var(--fg-50)}
+  .tbl td.no{color:var(--fg-50);font-variant-numeric:tabular-nums;width:1%}
+  .tbl .dot{display:inline-block;width:28px;height:28px;border-radius:var(--r);background:var(--accent);flex:none}
+  .tag{display:inline-block;font-size:12px;font-weight:600;padding:1px 6px;border-radius:4px;margin-left:8px}
+  .tag.won{background:var(--five-soft);color:var(--five)}
+  .tag.lost{background:rgba(255,122,116,.12);color:var(--bad-t)}
+  .tag.guar{background:var(--four-soft);color:var(--four)}
+
+  /* pager */
+  .pager{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px;font-size:14px}
+  .pager .left{display:flex;align-items:center;gap:12px;color:var(--fg-75)}
+  .pager .left .dd-btn{min-width:64px;height:36px;background:var(--accent);border-color:var(--accent);font-weight:600;color:var(--fg)}
+  .pager .right{display:flex;align-items:center;gap:6px}
+  .pager .right .info{margin-right:16px;font-weight:600;font-variant-numeric:tabular-nums}
+  .pager .right .info span{color:var(--fg-75);font-weight:500}
+  .pbtn{width:36px;height:32px;border-radius:var(--r);border:1px solid var(--accent);background:var(--bg);cursor:pointer;
+        display:flex;align-items:center;justify-content:center;transition:background .15s}
+  .pbtn:hover:not(:disabled){background:var(--accent)}
+  .pbtn:disabled{opacity:.5;cursor:default}
+
+  .empty{color:var(--fg-50);font-size:12px;padding:26px 0 6px;text-align:right;width:100%;grid-column:1/-1;align-self:end}
+  .tbl .empty{text-align:center;font-size:14px}
+  footer{margin-top:48px;padding:24px 0 8px;border-top:1px solid var(--fg-10);color:var(--fg-50);font-size:12px}
+  footer .src-h{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--fg-75);margin-bottom:12px}
+  footer .src{display:grid;grid-template-columns:max-content 1fr;gap:6px 20px;margin:0 0 16px}
+  footer .src dt{font-weight:600;color:var(--fg-75)}
+  footer .src dd{margin:0;line-height:18px}
+  footer .src a{color:var(--fg-75);text-decoration:none;border-bottom:1px solid var(--fg-50);transition:color .15s,border-color .15s}
+  footer .src a:hover{color:var(--primary);border-color:var(--primary)}
+  footer .src-n{color:var(--fg-50)}
+  footer .src-n{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px}
+  footer .dbg{display:inline-flex;align-items:center;gap:6px}
+  footer .dbg .lnk{color:var(--fg-75)}
+  footer .dbg .lnk:hover{color:var(--primary)}
+  @media (max-width:640px){footer .src{grid-template-columns:1fr;gap:2px 0} footer .src dd{margin-bottom:8px}}
+
+  /* live status */
+  #statusMsg{overflow:hidden;text-overflow:ellipsis}
+  .status{min-width:0;flex-shrink:1;display:flex;align-items:center;gap:8px;height:30px;padding:0 12px;border-radius:var(--r);background:var(--accent);
+          font-size:12px;font-weight:500;color:var(--fg-75);transition:opacity .3s;white-space:nowrap}
+  .status.hidden{opacity:0;pointer-events:none}
+  .status .spin,.boot .spin,.hm-uping .spin,.hm-wait .spin{width:14px;height:14px;border-radius:50%;border:2px solid color-mix(in oklab,var(--primary) 20%,transparent);border-top-color:var(--primary);
+          animation:spin .8s linear infinite;flex:none}
+  .status:not(.busy) .spin{display:none}
+  .status.ok{color:var(--good-t)}
+  .status.ok::before{content:"\2713";font-weight:700}
+  .status.err{color:var(--bad-t)}
+  .status.err::before{content:"!";font-weight:800}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  #loadbar{position:fixed;top:0;left:0;right:0;height:2px;overflow:hidden;z-index:50;opacity:0;transition:opacity .3s;pointer-events:none}
+  #loadbar.on{opacity:1}
+  #loadbar::after{content:"";position:absolute;top:0;bottom:0;width:35%;background:linear-gradient(90deg,transparent,var(--primary),transparent);
+          animation:slide 1.3s ease-in-out infinite}
+  @keyframes slide{from{left:-35%}to{left:100%}}
+  .boot{display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;min-height:55vh;color:var(--fg-50);text-align:center}
+  .boot .spin{width:34px;height:34px;border-width:3px}
+  .boot b{color:var(--fg);font-size:18px;font-weight:600}
+  body.nodata .layout{display:none}
+  body.nodata .boot{display:flex}
+  body.nopulls .boot{display:none}
+  .boot-empty{display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;min-height:55vh;color:var(--fg-50);text-align:center}
+  body.nopulls .boot-empty{display:flex;animation:rise .5s var(--ease) backwards}
+  .boot-empty b{color:var(--fg);font-size:18px;font-weight:600;display:inline-flex;align-items:center;gap:6px}
+  .prof-dd .dd-btn{color:var(--fg-75);font-weight:600}
+  /* profile menu: top right of the navbar */
+  #profBox{flex:none;margin-left:-8px}
+  #profBox .prof-dd .dd-btn{height:32px;padding:0 10px;gap:8px;font-size:14px;border-radius:8px;color:var(--fg-75);transition:color .15s,background .15s}
+  #profBox .prof-dd .dd-btn:hover,#profBox .prof-dd.open .dd-btn{background:var(--fg-10);color:var(--fg)}
+  #profBox .prof-dd .dd-btn::before{width:16px;height:16px}
+  #profBox .prof-dd .dd-btn > span{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #profBox .dd-menu{left:auto;right:0;min-width:190px;transform-origin:top right}
+  .prof-dd .dd-btn::before{content:"";width:13px;height:13px;flex:none;background:currentColor;
+    -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M4 21c.8-4 4-6 8-6s7.2 2 8 6'/%3E%3C/svg%3E") center/contain no-repeat;
+            mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M4 21c.8-4 4-6 8-6s7.2 2 8 6'/%3E%3C/svg%3E") center/contain no-repeat}
+  .prof-dd .dd-menu{min-width:190px}
+  .prof-dd li[data-v="__manage"]{border-top:1px solid var(--accent);margin-top:4px;color:var(--fg-50)}
+  .pf-box{width:min(640px,100%)}
+  .pf-row{display:grid;grid-template-columns:minmax(0,1fr) 150px auto;gap:12px;align-items:end;padding:16px 0;border-bottom:1px solid var(--accent)}
+  .pf-row .pf-meta{grid-column:1/-1;margin-top:-4px;font-size:12px;color:var(--fg-50)}
+  .pf-row .pf-meta.bad{color:var(--bad-t)}
+  .pf-act{display:flex;gap:8px;align-items:center;height:36px}
+  .pf-on{font-size:12px;font-weight:600;color:var(--good-t, var(--fg-75));padding:0 6px}
+  .pf-add{margin-top:16px}
+  @media (max-width:560px){.pf-row{grid-template-columns:1fr 1fr}.pf-act{grid-column:1/-1}}
+
+  /* ---------- custom controls (never the browser's own) */
+  *{scrollbar-color:var(--accent) transparent;scrollbar-width:thin}
+  input[type=number]{-moz-appearance:textfield;appearance:textfield}
+  input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+  .cs{position:relative;min-width:0}
+  .cs .dd-btn{width:100%;min-width:0;background:color-mix(in oklab,var(--input) 20%,transparent);text-align:left}
+  .cs .dd-btn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cs.open .dd-btn{box-shadow:0 0 0 3px color-mix(in oklab,var(--primary) 30%,transparent)}
+  .cs .dd-menu{max-height:300px;overscroll-behavior:contain}
+  .cs .dd-menu li.hide{display:none}
+  .cs .dd-menu li.find{position:sticky;top:-4px;margin:-4px -4px 4px;padding:6px;background:var(--card);border-bottom:1px solid var(--accent);border-radius:0;cursor:default;z-index:1}
+  .cs .dd-menu li.find:hover{background:var(--card)}
+  .cs .dd-menu li.find .inp{height:32px}
+  .cs .dd-menu li.act{background:var(--accent);color:var(--fg)}
+  .cs .dd-menu li.none{color:var(--fg-50);cursor:default;background:none;font-size:13px}
+  .srv-dd .dd-btn{height:24px;min-width:0;width:auto;border:0;background:transparent;padding:0 2px;gap:4px;font-size:12px;color:var(--fg-50);box-shadow:none}
+  .srv-dd .dd-btn:hover,.srv-dd.open .dd-btn{background:transparent;color:var(--fg);box-shadow:none}
+  .srv-dd .dd-btn svg{width:12px;height:12px}
+  .srv-dd .dd-menu{min-width:130px}
+  .dd .dd-btn svg.lead,.dd.open .dd-btn svg.lead{flex:none;width:13px;height:13px;margin-right:2px;transform:none;opacity:.85}
+  #tip{position:fixed;z-index:100;left:0;top:0;pointer-events:none;max-width:300px;padding:6px 10px;border-radius:var(--r);background:var(--card);
+       border:1px solid var(--accent);box-shadow:0 8px 24px rgba(0,0,0,.45);font-size:12px;line-height:18px;font-weight:500;color:var(--fg);
+       white-space:pre-line;opacity:0;transform:translateY(2px);transition:opacity .12s,transform .12s}
+  #tip.on{opacity:1;transform:none}
+  /* "?" help icons: the explanation shows on hover / tap instead of sitting on the page */
+  .qi{flex:none;display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;border:1.5px solid currentColor;
+      color:var(--fg-50);font-style:normal;font-size:10px;line-height:1;font-weight:700;cursor:help;user-select:none;transition:color .12s}
+  .qi{position:relative}
+  .qi::before{content:"";position:absolute;inset:-9px}   /* bigger tap target than the 15px icon */
+  .qi:hover,.qi:focus-visible{color:var(--primary);outline:none}
+  .hq{display:flex;align-items:center;gap:8px}
+  .diff td > .qi{margin-left:8px;vertical-align:-2px}
+  .field > span.hq{gap:5px}
+  .field > span.hq b{font-weight:inherit;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .src-links{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:-4px 0 16px}
+  .src-links .lnk{display:inline-flex;align-items:center;gap:4px}
+  .lnk.warn{color:var(--bad-t)}
+
+  /* ---------- pages (Tracker / Planner / Collection / Echoes) */
+  .view{display:none}
+  .view.on{display:block}
+  /* ---------- motion: pages, cards, pop-ups, numbers and bars ease in; nothing replays while typing */
+  :root{--ease:cubic-bezier(.22,1,.36,1)}
+  @keyframes rise{from{opacity:0;transform:translateY(14px)}}
+  @keyframes pop{from{opacity:0;transform:translateY(10px) scale(.96)}}
+  @keyframes fadeIn{from{opacity:0}}
+  @keyframes fadeOut{to{opacity:0}}
+  @keyframes boxIn{from{opacity:0;transform:translateY(18px) scale(.96)}}
+  @keyframes boxOut{to{opacity:0;transform:translateY(10px) scale(.97)}}
+  @keyframes bump{40%{transform:scale(1.35)}}
+  @keyframes ping{from{box-shadow:0 0 0 0 color-mix(in oklab,var(--primary) 60%,transparent)}to{box-shadow:0 0 0 14px color-mix(in oklab,var(--primary) 0%,transparent)}}
+  .view.on > :not(.modal){animation:rise .5s var(--ease) backwards}
+  .view.on > :nth-child(2):not(.modal){animation-delay:.05s}
+  .view.on > :nth-child(3):not(.modal){animation-delay:.1s}
+  .view.on > :nth-child(4):not(.modal){animation-delay:.15s}
+  .view.on > :nth-child(n+5):not(.modal){animation-delay:.2s}
+  .pop-in{animation:pop .45s var(--ease) backwards;animation-delay:calc(var(--i,0) * 24ms)}
+  .bd-edit.swap > *{animation:rise .38s var(--ease) backwards}
+  .bd-edit.swap > :nth-child(2){animation-delay:.06s}
+  .bd-slot.ping{animation:ping .7s ease-out}
+  .step b.bump{display:inline-block;animation:bump .3s var(--ease)}
+  .modal:not([hidden]){animation:fadeIn .2s ease both;animation-delay:0s}
+  .modal:not([hidden]) .modal-box{animation:boxIn .34s var(--ease)}
+  .modal.closing{animation:fadeOut .18s ease forwards}
+  .modal.closing .modal-box{animation:boxOut .18s ease forwards}
+  .tile{transition:transform .22s var(--ease),box-shadow .22s}
+  .tile:hover{transform:translateY(-2px);box-shadow:var(--hl-lg)}
+  .chip{transition:transform .22s var(--ease)}
+  .chip:hover{transform:translateY(-1px)}
+  .ep-tile{transition:background .15s,color .15s,transform .2s var(--ease)}
+  .ep-tile:hover{transform:translateY(-2px)}
+  .ep-tile:disabled,.ep-tile:disabled:hover{opacity:.35;cursor:not-allowed;transform:none;background:none;color:inherit}
+  .ep-tile:disabled:hover .ep-pic{transform:none}
+  #epBody h3 .note{margin-left:8px;font-weight:500;text-transform:none;letter-spacing:0;color:var(--bad-t)}
+  .cost-tot{transition:color .2s}
+  .cost-tot.over{color:var(--bad-t);font-weight:700}
+  .ep-pic{transition:border-color .15s,transform .25s var(--ease)}
+  .ep-tile:hover .ep-pic{transform:scale(1.06)}
+  button:not(:disabled):active,.pill:active{transform:scale(.97)}
+  .bcard:active{transform:scale(.985)}
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation-duration:1ms!important;animation-delay:0s!important;transition-duration:1ms!important}
+  }
+  .stack{display:flex;flex-direction:column;gap:24px}
+
+  /* forms */
+  .form{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:16px}
+  .field{display:flex;flex-direction:column;gap:6px;min-width:0}
+  .field > span{font-size:12px;line-height:16px;font-weight:600;color:var(--fg-75);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .field small,.note{font-size:12px;line-height:18px;color:var(--fg-50)}
+  .inp{height:36px;width:100%;min-width:0;padding:0 10px;border-radius:var(--r);border:1px solid var(--input);background:color-mix(in oklab,var(--input) 20%,transparent);
+       color:var(--fg);font:inherit;font-size:14px;font-weight:500;outline:none;transition:box-shadow .15s}
+  .inp:focus{box-shadow:0 0 0 3px color-mix(in oklab,var(--primary) 30%,transparent)}
+  .lnk{background:none;border:0;padding:0;color:var(--primary);cursor:pointer;font-size:12px;font-weight:600;text-align:left}
+  .lnk:hover{text-decoration:underline}
+  .g8-btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px 0 5px;border-radius:99px;flex:none;
+          border:1px solid color-mix(in oklab,var(--primary) 50%,transparent);background:color-mix(in oklab,var(--primary) 14%,transparent);
+          color:var(--fg);font-size:13px;font-weight:600;text-decoration:none;white-space:nowrap;
+          transition:background .2s,border-color .2s,transform .2s var(--ease),box-shadow .2s}
+  .g8-btn:hover{background:color-mix(in oklab,var(--primary) 24%,transparent);border-color:var(--primary);transform:translateY(-1px);
+                box-shadow:0 4px 14px color-mix(in oklab,var(--primary) 25%,transparent)}
+  .g8-btn img{width:22px;height:22px;border-radius:6px;flex:none;transition:transform .25s var(--ease)}
+  .g8-btn:hover img{transform:rotate(-8deg) scale(1.08)}
+  .g8-btn svg{width:12px;height:12px;opacity:.6}
+  /* the official one in the game's gold */
+  .ww-btn{border-color:color-mix(in oklab,var(--five) 55%,transparent);background:color-mix(in oklab,var(--five) 13%,transparent)}
+  .ww-btn:hover{border-color:var(--five);background:color-mix(in oklab,var(--five) 22%,transparent);box-shadow:0 4px 14px color-mix(in oklab,var(--five) 25%,transparent)}
+  .ww-btn img{border-radius:50%}
+  .btn-sm{height:28px;padding:0 12px;border-radius:var(--r);border:1px solid var(--accent);background:var(--bg);color:var(--fg-75);
+          font:inherit;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background .12s,color .12s,border-color .12s}
+  .btn-sm:hover{background:var(--accent);color:var(--fg)}
+  .btn-sm.warn{border-color:var(--bad-t);color:var(--bad-t)}
+  .btn-sm.warn:hover{background:transparent}
+  #undoBar{position:fixed;left:50%;bottom:24px;z-index:70;display:flex;align-items:center;gap:16px;padding:10px 10px 10px 16px;overflow:hidden;
+           border-radius:10px;background:var(--card);border:1px solid var(--accent);box-shadow:var(--hl-lg);color:var(--fg);font-size:13.5px;font-weight:500;
+           transform:translate(-50%,calc(100% + 40px));opacity:0;pointer-events:none;transition:transform .35s var(--ease),opacity .25s}
+  #undoBar.in{transform:translate(-50%,0);opacity:1;pointer-events:auto}
+  #undoBar.out{transform:translate(-50%,calc(100% + 40px));opacity:0}
+  .undo-btn{height:28px;padding:0 12px;border-radius:var(--r);border:0;background:var(--primary);color:var(--on-primary);font:inherit;font-weight:600;cursor:pointer;transition:filter .15s}
+  .undo-btn:hover{filter:brightness(1.1)}
+  .undo-time{position:absolute;left:0;bottom:0;height:2px;width:100%;background:var(--primary);opacity:.6;transform-origin:left}
+  #undoBar.in .undo-time{animation:undoTime 6s linear forwards}
+  @keyframes undoTime{to{transform:scaleX(0)}}
+  .btn-pri{height:32px;padding:0 16px;border-radius:var(--r);border:0;background:var(--primary);color:var(--on-primary);font:inherit;font-size:13px;font-weight:700;
+           cursor:pointer;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+  .btn-pri:hover{filter:brightness(1.08)}
+  .btn-danger{height:32px;padding:0 16px;border-radius:var(--r);border:0;background:var(--bad);color:#fff;font:inherit;font-size:13px;font-weight:700;cursor:pointer;transition:filter .15s}
+  .btn-danger:hover{filter:brightness(1.1)}
+  .cf-box{width:min(440px,100%)}
+  #cfText{margin:6px 0 0;color:var(--fg-75);font-size:14px;line-height:21px}
+  .cf-btns{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}
+  .cf-btns .btn-sm{height:32px}
+  .btn-pri svg{width:15px;height:15px}
+  /* ---------- build page */
+  .back{display:inline-flex;align-items:center;gap:4px;margin-bottom:10px;font-size:13px;text-decoration:none}
+  .bd-prev{padding:16px}
+  .bd-prev canvas{display:block;width:100%;height:auto;border-radius:var(--r);background:#0b0b10}
+  .bd-prev .note{margin:10px 4px 0}
+  /* echo checker: set bonuses the swap breaks or completes */
+  .diff tr.dim td{opacity:.45}
+  .diff.types .share{height:3px;margin-top:5px;border-radius:3px;background:var(--accent);max-width:160px;overflow:hidden}
+  .diff.types .share i{display:block;height:100%;background:var(--primary);border-radius:3px;transition:width .7s var(--ease)}
+  .ec-from{gap:12px;justify-content:flex-start;margin:4px 0 18px}
+  .ec-from .bd-slot{width:52px;height:52px}
+  .ec-from .bd-slot .set{width:22px;height:22px;padding:2px;right:-4px;bottom:-4px}
+  .ec-from .bd-slot .cost{width:19px;height:19px;font-size:10px;left:-4px;top:-4px}
+  .ec-from .bd-slot .plus{font-size:16px;font-weight:600}
+  .ec-from .bd-slotw{font-size:11px;gap:6px}
+  .set-chg{display:grid;gap:8px;margin:14px 0 10px}
+  .sc{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:var(--r);background:var(--bg);box-shadow:var(--hl);border-left:3px solid var(--bad-t)}
+  .sc.on{border-left-color:var(--good-t)}
+  .sc img{width:28px;height:28px;flex:none}
+  .sc b{display:block;font-size:13px;font-weight:600;color:var(--bad-t)}
+  .sc.on b{color:var(--good-t)}
+  .sc span{font-size:12px;line-height:17px;color:var(--fg-75)}
+  .bd-echoes{margin-top:24px}
+  /* ---------- Teams page */
+  .fc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px}
+  .fc{position:relative;display:grid;grid-template-columns:56px minmax(0,1fr);gap:14px;padding:14px 16px 14px 14px;border-radius:12px;background:var(--input);border:1px solid var(--accent);
+    color:inherit;text-decoration:none;transition:border-color .2s var(--ease),transform .2s var(--ease)}
+  .fc:hover{border-color:color-mix(in oklab,var(--primary) 55%,var(--accent));transform:translateY(-2px)}
+  .fc-n{position:absolute;top:10px;right:12px;font-size:12px;font-weight:800;color:var(--fg-50);font-variant-numeric:tabular-nums}
+  .fc-pic,.tm-pic{width:56px;height:56px;border-radius:50%;overflow:hidden;background:var(--card);border:2px solid var(--accent);flex:none}
+  .fc-pic img,.tm-pic img{width:100%;height:100%;object-fit:cover;display:block}
+  .fc-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-right:22px}
+  .fc-top b{font-size:15px;font-weight:700;margin-right:2px}
+  .fc-bar{height:4px;margin:9px 0 2px;border-radius:4px;background:var(--fg-10);overflow:hidden}
+  .fc-bar i{display:block;height:100%;border-radius:4px;background:var(--primary);transition:width .7s var(--ease)}
+  :root[data-theme="aurora"] .fc-bar i{background:var(--grad)}
+  .fc-why{margin:8px 0 0;padding-left:16px;font-size:12.5px;line-height:19px;color:var(--fg-75)}
+  .fc-why b{color:var(--fg);font-weight:600}
+  .tm-chip{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:99px;font-size:11px;font-weight:800;color:var(--fg-75);background:var(--fg-10)}
+  .tm-chip.tier.tSS{color:var(--five);background:var(--five-soft)} .tm-chip.tier.tSp{color:var(--four);background:var(--four-soft)}
+  .tm-chip.tier.tS{color:var(--three);background:color-mix(in oklab,var(--three) 14%,transparent)}
+  .tm-chip.lim{color:var(--primary);background:color-mix(in oklab,var(--primary) 14%,transparent)}
+  .tm-chip.ok{color:var(--good-t);background:color-mix(in oklab,var(--good) 16%,transparent)}
+  .tc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:12px}
+  .tc{padding:14px 16px;border-radius:12px;background:var(--input);border:1px solid var(--accent)}
+  .tc-head{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+  .tc-head b{font-size:14px;font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tc-link{margin-left:auto;display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--fg-50);text-decoration:none;flex:none;transition:color .2s var(--ease)}
+  .tc-link:hover{color:var(--fg)}
+  .tc-mems{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .tm-mem{display:flex;flex-direction:column;align-items:center;text-align:center;gap:3px;padding:8px 4px;border-radius:10px;color:inherit;text-decoration:none;transition:background .2s var(--ease)}
+  a.tm-mem:hover{background:var(--fg-10)}
+  .tm-mem .tm-pic{width:52px;height:52px;margin-bottom:4px}
+  .tm-pic.miss{opacity:.35;filter:grayscale(1)}
+  .tm-name{font-size:13px;font-weight:600;line-height:17px}
+  .tm-role{font-size:11px;color:var(--fg-50)}
+  .tm-sub{font-size:11px;color:var(--mid-t)}
+  .tm-sets{display:flex;gap:6px;justify-content:center;margin-top:3px}
+  .tm-sets span{display:inline-flex;align-items:center;gap:2px;font-size:11px;font-weight:700;color:var(--fg-50)}
+  .tm-sets img{width:18px;height:18px}
+  .tm-pulls{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;margin-top:14px}
+  .tm-pull{display:flex;gap:12px;align-items:center;padding:10px 12px;border-radius:12px;background:var(--input);border:1px solid var(--accent)}
+  .tm-pull .tm-pic{width:44px;height:44px}
+  .tm-pull .note{display:block;margin-top:3px}
+  .dd-menu li .rec{margin-left:10px;font-style:normal;font-size:11px;font-weight:700;color:var(--primary);float:right}
+  .ep-rec h3{color:var(--primary)}
+  /* ---------- Build page recommendations */
+  #bdAdvice{margin-top:24px}
+  .adv-lead{margin:0 0 12px;font-size:14px;line-height:21px;color:var(--fg-75)}
+  .adv-lead b{font-weight:700}
+  .adv-echoes{display:flex;flex-direction:column;gap:10px;margin-top:14px}
+  .adv-echo{display:grid;grid-template-columns:auto minmax(0,1fr) 52px;gap:16px;align-items:center;padding:12px 16px 12px 12px;border-radius:12px;background:var(--input);border:1px solid var(--accent);transition:border-color .25s var(--ease)}
+  .adv-echo.worst{border-color:color-mix(in oklab,var(--primary) 45%,var(--accent))}
+  .adv-echo .bd-slot{width:56px;height:56px}
+  .adv-top{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+  .adv-top b{font-size:14px;font-weight:600}
+  .adv-num{margin-left:auto}
+  .adv-tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;margin-right:6px;border-radius:99px;font-size:11px;font-weight:700;color:var(--primary);background:color-mix(in oklab,var(--primary) 14%,transparent)}
+  .adv-tag.bad{color:var(--bad-t);background:color-mix(in oklab,var(--bad) 16%,transparent)}
+  .sk-rows{display:flex;flex-direction:column;gap:6px}
+  .sk-row{display:grid;grid-template-columns:minmax(0,1fr) auto 64px 104px;gap:14px;align-items:center;padding:9px 14px;border-radius:10px;background:color-mix(in oklab,var(--input) 30%,transparent);border:1px solid var(--accent)}
+  .sk-name{font-size:14px;font-weight:600}
+  .sk-stars{color:var(--five);font-size:13px;letter-spacing:1px;white-space:nowrap}
+  .sk-stars i{font-style:normal;color:color-mix(in oklab,var(--fg) 24%,transparent)}
+  :root.light .sk-stars i{color:color-mix(in oklab,var(--fg) 32%,transparent)}
+  .sk-lv{font-size:14px;font-weight:700;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .sk-lv small{font-weight:500;color:var(--fg-50)}
+  .sk-lv.max{color:var(--fg-50)}
+  .sk-row > span:last-child{text-align:right}
+  @media (max-width:640px){.sk-row{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"n s" "t l";gap:6px 10px}.sk-name{grid-area:n}.sk-stars{grid-area:s;text-align:right}.sk-lv{grid-area:l}.sk-row > span:last-child{grid-area:t;text-align:left}}
+  .adv-tag.dim{color:var(--fg-50);background:var(--fg-10)}
+  .adv-bar{height:6px;margin-top:9px;border-radius:6px;background:var(--fg-10);overflow:hidden}
+  .adv-bar i{display:block;height:100%;border-radius:6px;background:var(--c);transition:width .7s var(--ease)}
+  .adv-bar.good{--c:var(--good)} .adv-bar.mid{--c:var(--mid)} .adv-bar.bad{--c:var(--bad)}
+  .adv-score{font-size:18px;font-weight:800;text-align:right;font-variant-numeric:tabular-nums}
+  .adv-list{margin:10px 0 0;padding-left:18px;font-size:13px;line-height:20px;color:var(--fg-75)}
+  .adv-list li{margin-top:3px}
+  .adv-list b{color:var(--fg);font-weight:600}
+  .adv-w{display:inline-flex;align-items:center;gap:10px}
+  .adv-w img{width:32px;height:32px;border-radius:8px;object-fit:cover;background:var(--input)}
+  .adv-w .qi{margin-left:8px}
+  .wl{display:flex;flex-direction:column;gap:6px}
+  .wl-row,.wl-head{display:grid;grid-template-columns:28px 40px minmax(0,1fr) auto 84px;align-items:center;gap:12px}
+  .wl.norank .wl-row{grid-template-columns:40px minmax(0,1fr) auto 84px}
+  .wl-head{grid-template-columns:minmax(0,1fr) auto 84px;padding:0 14px;font-size:12px;font-weight:600;color:var(--fg-50);white-space:nowrap}
+  .wl-head.sub{margin-top:14px}
+  .wl-row{padding:8px 14px;border-radius:10px;border:1px solid var(--accent);background:color-mix(in oklab,var(--input) 30%,transparent);transition:background .2s,border-color .2s}
+  .wl-row:hover{border-color:color-mix(in oklab,var(--primary) 40%,var(--accent))}
+  .wl-row.cur{border-color:color-mix(in oklab,var(--primary) 55%,transparent);background:color-mix(in oklab,var(--primary) 8%,transparent)}
+  .wl-rank{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;font-size:13px;font-weight:700;color:var(--fg-75);background:var(--fg-10);font-variant-numeric:tabular-nums}
+  .wl-rank:empty{background:none}
+  .wl-rank.top{color:var(--bg);background:var(--five)}
+  :root.light .wl-rank.top{color:#fff}
+  .wl-ic{width:40px;height:40px;border-radius:9px;overflow:hidden;background:var(--input);border:2px solid transparent}
+  .wl-ic.q5{border-color:var(--five)}.wl-ic.q4{border-color:var(--four)}.wl-ic.q3{border-color:var(--three)}
+  .wl-ic img{width:100%;height:100%;object-fit:cover;display:block}
+  .wl-main{display:flex;flex-direction:column;gap:4px;min-width:0}
+  .wl-name{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;white-space:nowrap}
+  .wl-name .qi{flex:none}
+  .wl-tags{display:flex;flex-wrap:wrap;gap:4px}
+  .wl-tags .adv-tag{margin:0;height:18px;font-size:10.5px}
+  .wl-stat{font-size:13px;color:var(--fg-75);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .wl-gain{font-size:13px;font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
+  .wl-gain .muted{color:var(--fg-50);font-weight:600}
+  .wl-row.off .wl-ic img{filter:grayscale(.5);opacity:.55}
+  .wl-row.off .wl-name{color:var(--fg-50)}
+  .wl-row.off .wl-stat{color:var(--fg-50)}
+  @media (max-width:640px){
+    .wl-row{grid-template-columns:24px 36px minmax(0,1fr) auto;gap:4px 10px;padding:8px 10px}
+    .wl.norank .wl-row{grid-template-columns:36px minmax(0,1fr) auto}
+    .wl-row > .wl-rank,.wl-row > .wl-ic,.wl-row > .wl-gain{grid-row:1/3}
+    .wl-row > .wl-stat{grid-row:2;grid-column:3;text-align:left;font-size:12px}
+    .wl.norank .wl-row > .wl-stat{grid-column:2}
+    .wl-row > .wl-gain{grid-column:4}.wl.norank .wl-row > .wl-gain{grid-column:3}
+    .wl-ic{width:36px;height:36px}.wl-rank{width:22px;height:22px;font-size:12px}
+    .wl-head .wl-stat{display:none}.wl-head{grid-template-columns:minmax(0,1fr) auto;padding:0 10px}
+  }
+  /* echo slots (round, like the in-game echo bar) + the editor of the selected one */
+  .bd-slots{display:flex;gap:18px;flex-wrap:wrap;justify-content:center;margin-bottom:28px}
+  .bd-slotw{display:flex;flex-direction:column;align-items:center;gap:8px;font-size:12px;color:var(--fg-50);font-variant-numeric:tabular-nums}
+  .bd-slot{position:relative;width:76px;height:76px;border-radius:50%;border:2px dashed var(--input);padding:0;cursor:pointer;
+           background:color-mix(in oklab,var(--input) 25%,transparent);display:flex;align-items:center;justify-content:center;transition:border-color .15s,transform .15s}
+  .bd-slot:hover{transform:translateY(-2px)}
+  .bd-slot.has{border-style:solid;border-color:var(--accent)}
+  .bd-slot.on{border:2px solid var(--primary)}
+  .bd-slot .pic{width:100%;height:100%;border-radius:50%;object-fit:cover}
+  .bd-slot .plus,.bd-pick .plus{font-size:30px;line-height:1;font-weight:300;color:var(--fg-50)}
+  .bd-slot .set{position:absolute;right:-5px;bottom:-5px;width:28px;height:28px;border-radius:50%;padding:3px;background:var(--card);border:1px solid var(--accent)}
+  .bd-slot .cost{position:absolute;left:-5px;top:-5px;width:24px;height:24px;border-radius:50%;background:var(--card);border:1px solid var(--accent);
+                 font-size:11px;font-weight:800;color:var(--fg-75);display:flex;align-items:center;justify-content:center}
+  .bd-slot .todo{position:absolute;right:0;top:2px;width:10px;height:10px;border-radius:50%;background:var(--primary);box-shadow:0 0 0 2px var(--card)}
+  .bd-slotw.on{color:var(--primary)}
+  .bd-edit{display:grid;grid-template-columns:240px minmax(0,1fr);gap:40px;align-items:start;padding-top:24px;border-top:1px solid var(--accent)}
+  .bd-left{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}
+  .bd-left .field{width:100%;text-align:left;margin-top:8px}
+  .bd-pick{width:128px;height:128px;border-radius:50%;border:2px dashed var(--input);padding:0;cursor:pointer;overflow:hidden;
+           background:radial-gradient(circle at 50% 45%,oklch(40% .03 285 / .55),transparent 70%);display:flex;align-items:center;justify-content:center;transition:border-color .15s}
+  .bd-pick.has{border-style:solid;border-color:var(--accent)}
+  .bd-pick:hover{border-color:var(--primary)}
+  .bd-pick img{width:100%;height:100%;object-fit:cover}
+  .bd-pick .plus{font-size:44px}
+  .bd-ename{font-weight:700;font-size:16px;line-height:22px}
+  @media (max-width:767px){ .bd-edit{grid-template-columns:minmax(0,1fr);gap:24px} .bd-slots{gap:8px;flex-wrap:nowrap} .bd-slotw{font-size:11px} .bd-slot{width:50px;height:50px}
+    .bd-slot .set{width:22px;height:22px;padding:2px} .bd-slot .cost{width:20px;height:20px;font-size:10px} }
+  /* echo picker */
+  .modal{position:fixed;inset:0;z-index:60;background:rgba(5,5,8,.72);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:24px}
+  .modal[hidden]{display:none}
+  .modal-box{width:min(780px,100%);max-height:min(86vh,840px);display:flex;flex-direction:column;background:var(--card);border:1px solid var(--accent);
+             border-radius:12px;box-shadow:0 24px 64px rgba(0,0,0,.6)}
+  .modal-head{display:flex;align-items:center;justify-content:space-between;padding:18px 20px 0}
+  .modal-head h2{margin:0;font-size:18px;font-weight:600}
+  .modal-x{width:32px;height:32px;border-radius:var(--r);border:1px solid var(--accent);background:var(--bg);color:var(--fg-75);font-size:20px;line-height:1;cursor:pointer}
+  .modal-x:hover{color:var(--fg);border-color:var(--input)}
+  .modal-tools{display:flex;gap:12px;flex-wrap:wrap;padding:16px 20px;border-bottom:1px solid var(--accent)}
+  .modal-tools .inp{flex:1 1 220px;width:auto}
+  .modal-tools .dd-btn{min-width:250px}
+  .modal-body{overflow:auto;padding:4px 20px 20px}
+  .modal-body h3{margin:18px 0 10px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-50)}
+  .ep-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:10px 6px}
+  .ep-tile{display:flex;flex-direction:column;align-items:center;gap:6px;background:none;border:0;padding:8px 2px;border-radius:var(--r);cursor:pointer;
+           color:var(--fg-75);font:inherit;font-size:12px;line-height:15px;text-align:center}
+  .ep-tile:hover{background:var(--accent);color:var(--fg)}
+  .ep-pic{display:block;width:64px;height:64px;border-radius:50%;overflow:hidden;border:2px solid var(--accent);background:oklch(37% .03 285 / .35)}
+  .ep-pic img{width:100%;height:100%;object-fit:cover;display:block}
+  .ep-tile.on .ep-pic{border-color:var(--primary)}
+  .ep-tile.on{color:var(--primary)}
+  body.noscroll{overflow:hidden}
+  /* -/+ stepper (skill levels) */
+  .step{display:flex;align-items:center;justify-content:space-between;height:36px;padding:0 4px;border-radius:var(--r);border:1px solid var(--input);
+        background:color-mix(in oklab,var(--input) 30%,transparent)}
+  .step b{font-size:15px;font-variant-numeric:tabular-nums}
+  .step button{width:28px;height:28px;border-radius:6px;border:0;background:none;color:var(--fg-75);font-size:17px;line-height:1;cursor:pointer}
+  .step button:hover:not(:disabled){background:var(--accent);color:var(--fg)}
+  .step button:disabled{opacity:.3;cursor:default}
+  .erow.two{grid-template-columns:max-content minmax(0,1fr)}
+  .bd-eico{width:32px;height:32px;border-radius:8px;background:var(--accent);object-fit:contain;margin-right:4px}
+  .bd-echoes .panel-head{margin-bottom:20px}
+  .bd-echoes h2{font-size:17px}
+  .skills{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:16px}
+  .stree{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;align-items:end;padding-top:6px}
+  .st-col{display:flex;flex-direction:column;align-items:center;min-width:0}
+  .st-lk{width:2px;height:var(--lk);min-height:6px;margin:5px 0;border-radius:1px;background:var(--fg-10)}
+  .st-node{display:flex;flex-direction:column;align-items:center;max-width:100%;padding:0;border:0;background:none;color:var(--fg-50);font:inherit;cursor:pointer;transition:color .2s}
+  .st-node i{display:grid;place-items:center;width:40px;height:40px;margin-bottom:6px;border-radius:50%;border:2px dashed color-mix(in oklab,var(--fg) 28%,transparent);
+             transition:border-color .2s,background .2s,box-shadow .2s}
+  .st-node i::before{content:"";width:9px;height:9px;transform:rotate(45deg);border:1.5px solid currentColor;border-radius:1px;transition:background .2s,border-color .2s}
+  .st-node.dia i{width:32px;height:32px;margin:4px 0 10px;border-radius:7px;transform:rotate(45deg)}
+  .st-node.dia i::before{transform:none}
+  .st-node span{max-width:100%;font-size:11px;line-height:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .st-node b{font-size:12px;line-height:16px;font-weight:700;font-variant-numeric:tabular-nums}
+  .st-node:hover{color:var(--fg-75)}
+  .st-node:hover i{border-color:var(--primary)}
+  .st-node.on{color:var(--fg-75)}
+  .st-node.on i{border:2px solid var(--primary);background:color-mix(in oklab,var(--primary) 18%,transparent);box-shadow:0 0 14px color-mix(in oklab,var(--primary) 30%,transparent)}
+  .st-node.on i::before{background:var(--fg);border-color:var(--fg)}
+  .st-node.bump{animation:bump .3s var(--ease)}
+  .st-skill{display:flex;flex-direction:column;gap:6px;width:100%;text-align:center}
+  .st-name{font-size:13px;line-height:18px;font-weight:600;color:var(--fg-75);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .st-name .lg{display:none}
+  .st-wrap{container-type:inline-size}
+  @container (min-width:700px){.st-name .lg{display:inline}.st-name .sm{display:none}}
+  @container (max-width:520px){.stree{gap:6px}.st-skill .step{padding:0 1px}.st-skill .step button{width:22px}}
+  .cv[data-build]{cursor:pointer;transition:transform .15s,box-shadow .15s}
+  .cv[data-build]:hover{transform:translateY(-3px);box-shadow:var(--hl-lg)}
+  .cv-bd{position:absolute;top:10px;left:10px;z-index:1;font-size:11px;line-height:18px;font-weight:700;padding:1px 8px;border-radius:99px;
+         background:rgba(10,10,14,.7);color:var(--primary)}
+  h3{margin:0 0 12px;font-size:14px;line-height:20px;font-weight:600;color:var(--fg-75)}
+  .warn{color:var(--mid-t)}
+  .flag{display:inline-block;font-size:11px;font-weight:600;padding:1px 6px;border-radius:4px;background:rgba(240,200,90,.12);color:var(--mid-t)}
+
+  /* result tiles */
+  .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:16px;margin-bottom:28px}
+  .tile{background:var(--bg);border-radius:var(--r);box-shadow:var(--hl);padding:14px 16px;display:flex;flex-direction:column;gap:2px;min-width:0}
+  .tile .l{font-size:12px;line-height:16px;font-weight:600;color:var(--fg-50)}
+  .tile .v{font-size:24px;line-height:32px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .tile .s{font-size:12px;line-height:16px;color:var(--fg-75)}
+  .tile.hero .v{font-size:36px;line-height:44px}
+
+  /* collection */
+  .coll{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:16px}
+  .coll-sec{margin-bottom:32px}
+  .coll-sec:last-child{margin-bottom:0}
+  .ci{position:relative;display:flex;flex-direction:column;align-items:center;gap:8px;padding:16px 8px 10px;border-radius:var(--r);background:var(--bg);box-shadow:var(--hl);min-width:0}
+  .ci.off{opacity:.4}
+  .ci.off:hover{opacity:.75}
+  .ci .nm{font-size:13px;font-weight:600;line-height:18px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ci.q5 .nm{color:var(--five)} .ci.q4 .nm{color:var(--four)}
+  .ci .rk{position:absolute;top:8px;right:8px;font-size:12px;font-weight:700;padding:1px 6px;border-radius:4px;background:var(--accent)}
+  .ci .rk.max{background:var(--five-soft);color:var(--five)}
+  .ci .adj,.wb-row .adj{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--fg-50);font-variant-numeric:tabular-nums}
+  .ci .adj.ed span,.wb-row .adj span{color:var(--primary)}
+  .ci .adj button,.wb-row .adj button{width:22px;height:22px;border-radius:4px;border:1px solid var(--accent);background:var(--card);cursor:pointer;padding:0;
+                  display:flex;align-items:center;justify-content:center;font-weight:700;line-height:1;color:var(--fg)}
+  .ci .adj button:hover,.wb-row .adj button:hover{background:var(--accent)}
+  .ci .adj button:disabled{opacity:.35;cursor:default;background:var(--card)}
+  .ci .rk-adj{margin-top:-2px}
+  /* edit mode cards: roomier, so names and the steppers fit */
+  .ci{gap:10px;padding:22px 10px 14px}
+  .ci .av{--s:84px}
+  .ci .nm{font-size:14px;line-height:20px}
+  .ci .adj{font-size:13px;gap:8px}
+  .ci .adj button{width:26px;height:26px}
+  .ci .rk{font-size:13px;padding:2px 7px}
+  .wb-list{display:flex;flex-direction:column;gap:8px;margin-bottom:16px}
+  .wb-row{display:flex;align-items:center;gap:12px;padding:8px 12px;border-radius:var(--r);background:var(--bg);box-shadow:var(--hl)}
+  .wb-row .av{--s:36px}
+  .wb-row .nm{flex:1;min-width:0;font-size:13px;font-weight:600;color:var(--five);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tiles.t3{grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:16px}
+  @media (max-width:560px){.tiles.t3{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .sw{display:flex;align-items:center;gap:10px;background:none;border:0;padding:0;margin-top:4px;cursor:pointer;text-align:left;font:inherit;color:var(--fg-75);font-size:12px;font-weight:600;line-height:16px}
+  .sw i{flex:none;position:relative;width:34px;height:20px;border-radius:99px;background:var(--accent);transition:background .15s}
+  .sw i::after{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--fg-50);transition:transform .15s,background .15s}
+  .sw[aria-checked="true"] i{background:var(--primary)}
+  .sw[aria-checked="true"] i::after{transform:translateX(14px);background:#fff}
+  .sw small{display:block;font-weight:400;color:var(--fg-50)}
+  .sw:focus-visible i{outline:2px solid var(--primary);outline-offset:2px}
+  /* view mode: big portrait cards */
+  .coll.big{grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:16px}
+  .cv{position:relative;aspect-ratio:3/4;border-radius:var(--r);overflow:hidden;box-shadow:var(--hl);min-width:0;
+      background:radial-gradient(120% 80% at 50% 25%,oklch(27% .03 285),var(--bg) 75%);transition:transform .15s,box-shadow .15s}
+  .cv.q5{background:radial-gradient(120% 80% at 50% 25%,oklch(32% .06 80 / .9),var(--bg) 75%)}
+  .cv.q4{background:radial-gradient(120% 80% at 50% 25%,oklch(30% .07 310 / .9),var(--bg) 75%)}
+  .cv:hover{box-shadow:var(--hl-lg);transform:translateY(-2px)}
+  .cv::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--fg-10)}
+  .cv.q5::after{background:var(--five)} .cv.q4::after{background:var(--four)}
+  .cv .pic{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 12%}
+  .cv .pic.wp{object-fit:contain;object-position:center 40%;padding:14% 14% 30%}
+  .cv .pic.ic{inset:12% 15% auto;width:70%;height:auto;aspect-ratio:1;border-radius:50%}
+  .cv .ini{position:absolute;inset:0 0 25%;display:flex;align-items:center;justify-content:center;font-size:40px;font-weight:800;color:var(--fg-10)}
+  .cv-rank{position:absolute;top:10px;right:10px;font-size:20px;line-height:28px;font-weight:800;padding:0 10px;border-radius:var(--r);
+           background:rgba(12,12,16,.72);backdrop-filter:blur(4px);font-variant-numeric:tabular-nums}
+  .cv-rank.max{color:var(--five)}
+  .cv-foot{position:absolute;left:0;right:0;bottom:0;padding:48px 12px 14px;background:linear-gradient(transparent,rgba(12,12,16,.94) 55%)}
+  .cv-name{font-weight:700;font-size:15px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .cv.q5 .cv-name{color:var(--five)} .cv.q4 .cv-name{color:var(--four)}
+  .pips{display:flex;gap:4px;margin-top:8px}
+  .pips i{flex:1;height:4px;border-radius:2px;background:rgba(255,255,255,.14)}
+  .cv.q5 .pips i.on{background:var(--five)} .cv.q4 .pips i.on{background:var(--four)}
+  .cv-x{font-size:11px;font-weight:600;color:var(--fg-50);margin-top:4px}
+  .cv.off .pic,.cv.off .ini{filter:grayscale(1);opacity:.35}
+  .cv.off .cv-name{color:var(--fg-50)}
+
+  /* echo checker */
+  .erow{display:grid;grid-template-columns:minmax(0,1fr) 112px;gap:8px;margin-bottom:8px}
+  .erow.three{grid-template-columns:max-content minmax(0,1fr) 112px}
+  .erow.sets{grid-template-columns:minmax(0,1fr) 136px}   /* fits "5 echoes" */
+  .erow .fixed{display:flex;align-items:center;height:36px;padding:0 10px;font-size:14px;color:var(--fg-75)}
+  .verdict{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:20px}
+  /* ---------- echo tuning simulator */
+  .sim{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:28px;align-items:start}
+  @media (max-width:900px){.sim{grid-template-columns:1fr}}
+  .sim-echo{display:flex;flex-direction:column;gap:8px}
+  .sim-row{--t:var(--fg-50);position:relative;overflow:hidden;display:grid;grid-template-columns:34px minmax(0,1fr) auto 70px;align-items:center;gap:12px;height:42px;padding:0 14px;
+    border-radius:var(--r);background:var(--input);border:1px solid var(--accent);transition:border-color .3s var(--ease),box-shadow .3s var(--ease)}
+  .sim-row .lv{font-size:11px;font-weight:700;color:var(--fg-50);font-variant-numeric:tabular-nums}
+  .sim-row .k{font-size:14px;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sim-row .v{font-size:15px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--t);text-align:right}
+  .sim-row .pips{display:flex;gap:3px;justify-content:flex-end}
+  .sim-row .pips i{width:6px;height:6px;border-radius:2px;background:var(--fg-10);transition:background .3s var(--ease)}
+  .sim-row .pips i.on{background:var(--t)}
+  .sim-row.empty .k{color:var(--fg-50)}
+  .sim-row.spin .k{color:var(--fg-50);filter:blur(.4px)}
+  .sim-row.t0{--t:var(--good)} .sim-row.t1{--t:var(--three)} .sim-row.t2{--t:var(--four)} .sim-row.t3{--t:var(--five)}
+  .sim-row.crit .k{font-weight:700}
+  .sim-row.t3{border-color:color-mix(in oklab,var(--five) 55%,var(--accent))}
+  .sim-row.hit{animation:simHit .5s var(--ease) both}
+  .sim-row.hit::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,transparent,color-mix(in oklab,var(--t) 30%,transparent),transparent);transform:translateX(-100%);animation:simSweep .8s var(--ease) both}
+  .sim-row.t3.hit{box-shadow:0 0 22px color-mix(in oklab,var(--five) 30%,transparent)}
+  @keyframes simHit{0%{transform:scale(.97)}45%{transform:scale(1.015)}100%{transform:none}}
+  @keyframes simSweep{to{transform:translateX(100%)}}
+  .sim-side{display:flex;flex-direction:column;gap:10px}
+  .sim-cv{display:flex;align-items:baseline;gap:10px;margin-bottom:6px}
+  .sim-cv .num{font-size:40px;line-height:48px;font-weight:800;font-variant-numeric:tabular-nums}
+  .sim-cv .what{font-size:13px;color:var(--fg-50)}
+  .sim-grade{display:inline-flex;align-items:center;height:26px;padding:0 10px;border-radius:99px;font-size:12px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;
+    color:var(--g);background:color-mix(in oklab,var(--g) 14%,transparent);border:1px solid color-mix(in oklab,var(--g) 40%,transparent)}
+  .sim-grade.pop{animation:pop .45s var(--ease) both}
+  .sim-side .kv{font-size:14px;line-height:22px;color:var(--fg-75)}
+  .sim-side .kv b{color:var(--fg)}
+  .sim-btns{display:flex;gap:8px;align-items:center}
+  .sim-btns .btn-pri{min-width:120px}
+  .sim-btns .btn-pri:disabled{opacity:.6;cursor:default}
+  @media (prefers-reduced-motion:reduce){.sim-row.hit,.sim-row.hit::after,.sim-grade.pop{animation:none}}
+  .verdict .num{font-size:40px;line-height:48px;font-weight:800;font-variant-numeric:tabular-nums}
+  .verdict .what{font-size:18px;font-weight:600}
+  .diff{width:100%;border-collapse:collapse;font-size:14px;margin-bottom:16px}
+  .diff td{height:36px;border-bottom:1px solid var(--accent);white-space:nowrap}
+  .diff td.num{text-align:right;font-variant-numeric:tabular-nums;padding-left:16px}
+  .diff td.muted{color:var(--fg-50)}
+
+  @media (max-width:1279px){ .layout{grid-template-columns:33.3333% minmax(0,1fr)} }
+  @media (max-width:1023px){ .row2{grid-template-columns:1fr} }
+  @media (max-width:767px){
+    .layout{grid-template-columns:minmax(0,1fr)}
+    .rail{position:relative;top:0}
+    .rail-scroll{height:16rem;max-height:20rem}
+  }
+  @media (max-width:640px){
+    .brand span{display:none}
+    .nav{margin-left:0}
+    .nav a{padding:0 7px;font-size:13px}
+    .nav a svg{display:none}
+    .bar.main{gap:8px}
+    .bar.main .spacer{display:none}
+    .nav{flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
+    .nav::-webkit-scrollbar{display:none}
+    .nav a{flex:none}
+    .bar.main .status{flex:none;padding:0 8px}
+    .bar.main .status.hidden{display:none}
+    .bar.main #statusMsg{display:none}
+    #profBox{margin-left:0}
+    #profBox .prof-dd .dd-btn{padding:0 6px}
+    #profBox .prof-dd .dd-btn > span,#profBox .prof-dd .dd-btn > svg{display:none}
+    .coll.big{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+    .cv-rank{font-size:16px;line-height:24px;padding:0 8px}
+    .bar.sub{justify-content:flex-start;gap:4px 16px;flex-wrap:wrap;height:auto;min-height:32px;padding-top:4px;padding-bottom:4px}
+    .reset .lbl-long{display:none}
+    h1{font-size:26px}
+    .search input{width:100%}
+    .search{flex:1 1 100%}
+  }
+  /* ---------- Home */
+  .hm-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:24px;margin-bottom:24px;align-items:start}
+  .hm-grid .panel-head,#hmAcct .panel-head{margin-bottom:18px}
+  .hm-sec{margin:24px 0 12px;font-size:14px;line-height:20px;font-weight:600;color:var(--fg-75)}
+  .hn-list,.td-list{display:grid;gap:8px}
+  .hn-ban,.hn-up,.td{display:grid;align-items:center;gap:14px;padding:10px 14px;border-radius:12px;background:var(--input);border:1px solid var(--accent);color:inherit;text-decoration:none;min-width:0;
+    transition:border-color .2s,transform .22s var(--ease),background-color .2s}
+  :root.light .hn-ban,:root.light .hn-up,:root.light .td{background:var(--bg)}
+  .hn-ban{grid-template-columns:auto minmax(0,1fr) auto auto;gap:12px}
+  .hn-up{grid-template-columns:auto minmax(0,1fr) auto;background:transparent;border-style:dashed}
+  :root.light .hn-up{background:transparent}
+  .hn-ban:hover,.td:hover{border-color:color-mix(in oklab,var(--primary) 55%,var(--accent))}
+  .hn-ban:hover{transform:translateY(-2px)}
+  .td:hover{transform:translateX(3px)}
+  .hn-pics{display:flex;min-width:40px}
+  .hn-pics img{width:40px;height:40px;border-radius:50%;object-fit:cover;border:2px solid var(--card);background:var(--card);flex:none}
+  .hn-pics img+img{margin-left:-14px}
+  .hn-mid,.hn-cm,.td-b,.hn-when{display:flex;flex-direction:column;gap:1px;min-width:0}
+  .hn-mid b,.hn-cm b,.td-t{font-size:14px;line-height:20px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hn-mid span,.hn-cm span,.td-s,.hn-when span{font-size:12.5px;line-height:18px;color:var(--fg-75);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hn-when{align-items:flex-end;text-align:right}
+  .hn-when b{font-size:13px;font-weight:600;white-space:nowrap}
+  .hn-pity{display:flex;flex-direction:column;align-items:flex-end;line-height:1.15}
+  .hn-pity b{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--five)}
+  .hn-pity b small{font-size:12px;font-weight:600;color:var(--fg-50)}
+  .hn-pity span{font-size:11px;font-weight:600;color:var(--fg-50)}
+  .hn-side{display:flex;flex-direction:column;align-items:flex-end;gap:4px;min-width:84px}
+  .hn-left{font-size:12px;color:var(--fg-75);white-space:nowrap}
+  .hn-chance{display:flex;align-items:center;gap:16px;margin-top:12px;padding:14px 16px;border-radius:12px;background:var(--bg);box-shadow:var(--hl);color:inherit;text-decoration:none;
+    transition:transform .22s var(--ease),box-shadow .22s}
+  :root.light .hn-chance{background:color-mix(in oklab,var(--primary) 6%,var(--card));box-shadow:inset 0 0 0 1px var(--accent)}
+  .hn-chance:hover{transform:translateY(-2px);box-shadow:var(--hl-lg)}
+  .hn-chance .v{font-size:28px;line-height:34px;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .hn-chance .td-go{margin-left:auto}
+  .hn-meta{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:14px;font-size:12.5px;line-height:18px;color:var(--fg-75)}
+  .hn-meta b{color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums}
+  .hn-meta svg{vertical-align:-2px;margin-right:6px;opacity:.85}
+  .hn-none{font-size:13px;line-height:20px;color:var(--fg-75);padding:12px 14px;border-radius:12px;border:1px dashed var(--accent)}
+  .td{grid-template-columns:36px minmax(0,1fr) auto;gap:12px}
+  .td-ic{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;overflow:hidden;color:var(--primary);background:color-mix(in oklab,var(--primary) 15%,transparent)}
+  .td-ic.pic{border-radius:50%;background:var(--card);border:2px solid var(--accent)}
+  .td-ic img{width:100%;height:100%;object-fit:cover;display:block}
+  .td-go{display:grid;place-items:center;color:var(--fg-50);transition:transform .2s,color .2s}
+  .td:hover .td-go,.hn-chance:hover .td-go{color:var(--primary);transform:translateX(2px)}
+  .td-done{display:flex;align-items:center;gap:10px;padding:16px;border-radius:12px;font-weight:600;color:var(--good-t);background:color-mix(in oklab,var(--good) 12%,transparent)}
+  .td-done svg{width:18px;height:18px}
+  .hm-tiles{margin-bottom:0}
+  .tile .s.t-good{color:var(--good-t)} .tile .s.t-mid{color:var(--mid-t)} .tile .s.t-bad{color:var(--bad-t)}
+  .hm-tiles .tile .l{display:flex;align-items:center;gap:6px}
+  .hm-last{display:flex;flex-wrap:wrap;gap:14px}
+  .hm-l{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:11.5px;color:var(--fg-75)}
+  .hm-l .av{--s:56px}
+  .hm-wait{display:flex;align-items:center;gap:10px;color:var(--fg-75)}
+  /* first-visit card */
+  .hm-wel{position:relative;margin-bottom:24px;padding:24px;border-radius:var(--r);box-shadow:var(--hl);
+    background:linear-gradient(135deg,color-mix(in oklab,var(--primary) 18%,var(--card)),var(--card) 62%)}
+  .hm-wel h2{margin:0 44px 18px 0;font-size:20px;line-height:28px;font-weight:700}
+  .hm-x{position:absolute;top:18px;right:18px}
+  .hm-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(164px,1fr));gap:12px}
+  .hm-step{display:flex;flex-direction:column;gap:8px;padding:14px;border-radius:12px;background:var(--bg);box-shadow:var(--hl);transition:box-shadow .25s}
+  :root.light .hm-step{background:var(--card);box-shadow:inset 0 0 0 1px var(--accent)}
+  .hm-step b{font-size:14px;line-height:20px}
+  .hm-step p{margin:0;font-size:12.5px;line-height:18px;color:var(--fg-75)}
+  .hm-step code{font-size:12px;padding:1px 5px;border-radius:4px;background:var(--fg-10);color:var(--fg)}
+  .hm-step .btn-sm{align-self:flex-start;margin-top:auto}
+  .hm-n{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:800;background:var(--fg-10);color:var(--fg-75);transition:background-color .25s,color .25s}
+  .hm-n svg{width:14px;height:14px}
+  .hm-step.done .hm-n{background:var(--good);color:#fff}
+  .hm-step.done b{color:var(--good-t)}
+  .hm-sws{display:flex;flex-wrap:wrap;gap:6px}
+  .hm-sw{width:26px;height:26px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer;transition:transform .15s var(--ease),box-shadow .15s}
+  .hm-sw img{width:100%;height:100%;display:block}
+  .hm-sw:hover{transform:scale(1.14)}
+  .hm-sw.on{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--primary)}
+  /* update available */
+  .hm-upd{display:flex;align-items:center;flex-wrap:wrap;gap:12px 16px;margin-bottom:24px;padding:14px 18px;border-radius:var(--r);
+    background:color-mix(in oklab,var(--primary) 12%,var(--card));box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--primary) 40%,transparent);animation:rise .5s var(--ease) backwards}
+  .hm-upd > svg{color:var(--primary);flex:none}
+  .hm-ut{display:flex;flex-direction:column;gap:1px;flex:1;min-width:180px}
+  .hm-ut b{font-size:15px}
+  .hm-ut span{font-size:12.5px;color:var(--fg-75)}
+  .hm-upbtn{display:inline-flex;align-items:center;height:32px;padding:0 16px;border-radius:99px;background:var(--primary);color:var(--on-primary);font-size:13px;font-weight:700;
+    text-decoration:none;white-space:nowrap;transition:transform .2s var(--ease),box-shadow .2s,filter .2s}
+  .hm-upbtn:hover{transform:translateY(-1px);filter:brightness(1.08);box-shadow:0 4px 14px color-mix(in oklab,var(--primary) 35%,transparent)}
+  .hm-uping{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--fg-75);animation:rise .3s var(--ease) backwards}
+  .hm-upslow{flex-basis:100%;font-size:12.5px;color:var(--mid-t)}
+  .nav a .nav-dot{display:none;width:6px;height:6px;border-radius:50%;background:var(--primary);margin:-8px 0 0 -3px;flex:none}
+  .nav a.upd .nav-dot{display:block;animation:rise .4s var(--ease) backwards}
+  .pf-bk{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 12px;margin-top:20px;padding-top:16px;border-top:1px solid var(--accent)}
+  .pf-bk b{font-size:14px}
+  .pf-bk-b{display:flex;gap:8px;flex-wrap:wrap}
+  @media (max-width:900px){.hm-grid{grid-template-columns:minmax(0,1fr)}}
+  @media (max-width:560px){
+    .hn-ban{grid-template-columns:auto minmax(0,1fr) auto;gap:8px 12px}
+    .hn-ban,.hn-up,.td{padding:10px 12px}
+    .hn-pics img{width:34px;height:34px}
+    .hn-pics img+img{margin-left:-16px}
+    .hn-mid b,.hn-mid span,.hn-cm b,.hn-cm span,.td-t,.td-s{white-space:normal}
+    .hn-chance{gap:12px;padding:12px 14px}
+    .hn-chance .v{font-size:24px;line-height:30px}
+    .hn-side{grid-column:2 / -1;flex-direction:row;align-items:center;justify-content:flex-start;gap:10px;min-width:0}
+    .hn-up{grid-template-columns:auto minmax(0,1fr)}
+    .hn-when{grid-column:2;align-items:flex-start;text-align:left}
+    .hm-wel{padding:18px}
+    .hm-wel h2{font-size:18px;line-height:24px;margin-bottom:14px}
+    .hm-x{top:12px;right:12px}
+    .hm-steps{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+    .hm-step{padding:12px}
+    .hm-tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+    .hm-tiles .tile .v{font-size:20px;line-height:28px}
+  }
+</style>
+</head>
+<body>
+<div id="loadbar"></div>
+<header class="topbar">
+  <div class="bar main">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M12 5.5c.6 3.4 3.1 5.9 6.5 6.5-3.4.6-5.9 3.1-6.5 6.5-.6-3.4-3.1-5.9-6.5-6.5 3.4-.6 5.9-3.1 6.5-6.5Z" fill="currentColor" stroke="none"/></svg>
+      <span>WuWa Companion</span>
+    </div>
+    <nav class="nav">
+      <a href="#home" data-view="home" class="on">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10.5 12 3.5l8.5 7"/><path d="M5.5 9v11.5h13V9"/><path d="M10 20.5v-6h4v6"/></svg>
+        Home<i class="nav-dot"></i>
+      </a>
+      <a href="#tracker" data-view="tracker">
+        <svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor"><path d="M208,144a15.78,15.78,0,0,1-10.42,14.94L146,178l-19,51.62a15.92,15.92,0,0,1-29.88,0L78,178l-51.62-19a15.92,15.92,0,0,1,0-29.88L78,110l19-51.62a15.92,15.92,0,0,1,29.88,0L146,110l51.62,19A15.78,15.78,0,0,1,208,144ZM152,48h16V64a8,8,0,0,0,16,0V48h16a8,8,0,0,0,0-16H184V16a8,8,0,0,0-16,0V32H152a8,8,0,0,0,0,16Zm88,32h-8V72a8,8,0,0,0-16,0v8h-8a8,8,0,0,0,0,16h8v8a8,8,0,0,0,16,0V96h8a8,8,0,0,0,0-16Z"/></svg>
+        Tracker
+      </a>
+      <a href="#planner" data-view="planner">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2.5" width="16" height="19" rx="2"/><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16.5h.01M12 16.5h.01M16 16.5h.01"/></svg>
+        Planner
+      </a>
+      <a href="#collection" data-view="collection">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>
+        Collection
+      </a>
+      <a href="#echoes" data-view="echoes">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7Z"/><path d="M12 7.5 16 10v4.5L12 17l-4-2.5V10Z"/></svg>
+        Echoes
+      </a>
+      <a href="#teams" data-view="teams">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9" r="2.6"/><path d="M15.8 14.6c2.4-.3 4.3 1.2 4.8 4.4"/></svg>
+        Teams
+      </a>
+    </nav>
+    <div class="spacer"></div>
+    <div class="status hidden" id="status"><span class="spin"></span><span id="statusMsg"></span></div>
+    <div id="profBox"></div>
+  </div>
+  <div class="subbar"><div class="bar sub">
+    <div id="diskBox"></div>
+    <div id="themeBox"></div>
+    <div id="srvBox"></div>
+    <div class="reset">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+      <span>Daily<span class="lbl-long"> Reset</span></span> <b id="rDaily">--</b>
+    </div>
+    <div class="reset">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="16" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></svg>
+      <span>Weekly<span class="lbl-long"> Reset</span></span> <b id="rWeekly">--</b>
+    </div>
+  </div></div>
+</header>
+  <div class="modal" id="pfModal" hidden>
+    <div class="modal-box pf-box" role="dialog" aria-modal="true" aria-label="Profiles">
+      <div class="modal-head"><h2 class="hq" id="pfHead">Profiles</h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
+      <div class="modal-body" id="pfBody"></div>
+    </div>
+  </div>
+  <div class="modal" id="cfModal" hidden>
+    <div class="modal-box cf-box" role="alertdialog" aria-modal="true" aria-labelledby="cfHead" aria-describedby="cfText">
+      <div class="modal-head"><h2 id="cfHead"></h2><button class="modal-x" type="button" data-cf="0" aria-label="Close">&times;</button></div>
+      <div class="modal-body"><p id="cfText"></p>
+        <div class="cf-btns"><button class="btn-sm" type="button" data-cf="0">Cancel</button><button class="btn-danger" type="button" data-cf="1" id="cfOk"></button></div></div>
+    </div>
+  </div>
+
+<div class="wrap">
+<section class="view on" id="view-home">
+  <div class="page-head">
+    <div>
+      <h1>Home</h1>
+      <div class="sub" id="hmSub"></div>
+    </div>
+  </div>
+  <div id="hmUpd"></div>
+  <div id="hmWelcome"></div>
+  <div class="hm-grid">
+    <div class="panel" id="hmNow"></div>
+    <div class="panel" id="hmTodo"></div>
+  </div>
+  <div class="panel" id="hmAcct"></div>
+</section>
+
+<section class="view" id="view-tracker">
+  <div class="page-head">
+    <div>
+      <h1>Pull Tracker</h1>
+      <div class="sub" id="sub"></div>
+    </div>
+    <div class="head-right" id="chips"></div>
+  </div>
+  <div class="boot"><span class="spin"></span><b>Fetching your pulls</b><span id="bootMsg">Waiting for the script...</span></div>
+  <div class="boot-empty" id="bootEmpty"></div>
+
+  <div class="layout">
+    <aside class="rail">
+      <div class="rail-label">Banner List</div>
+      <div class="rail-scroll">
+        <div id="banners"></div>
+        <div class="more" id="more">Scroll for More<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></div>
+      </div>
+    </aside>
+
+    <div class="col">
+      <div class="row2">
+        <div class="panel ov">
+          <div class="panel-head"><h2 id="ovTitle">Overview</h2></div>
+          <div id="overview"></div>
+        </div>
+        <div class="panel lk">
+          <div class="panel-head">
+            <h2 id="luckTitle">5&#10022; Luck Rating</h2>
+            <div class="arrows">
+              <button class="ibtn" id="luckPrev" title="5&#10022; Luck Rating"></button>
+              <button class="ibtn" id="luckNext" title="4&#10022; Luck Rating"></button>
+            </div>
+          </div>
+          <div id="luck"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Recent Convenes</h2>
+          <div class="pills" id="recentPills">
+            <button class="pill q4" data-q="4">4<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5c.7 5.6 4.9 9.8 10.5 10.5-5.6.7-9.8 4.9-10.5 10.5-.7-5.6-4.9-9.8-10.5-10.5C7.1 11.3 11.3 7.1 12 1.5Z"/></svg></button>
+            <button class="pill q5 on" data-q="5">5<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5c.7 5.6 4.9 9.8 10.5 10.5-5.6.7-9.8 4.9-10.5 10.5-.7-5.6-4.9-9.8-10.5-10.5C7.1 11.3 11.3 7.1 12 1.5Z"/></svg></button>
+          </div>
+        </div>
+        <div class="grid-av" id="recent"></div>
+        <div class="pager" id="recentPager"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Pull History</h2>
+        </div>
+        <div class="tools" style="margin:-8px 0 16px">
+          <label class="search">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="histSearch" type="text" placeholder="Search for something..." autocomplete="off">
+          </label>
+          <div class="spacer" style="flex:1"></div>
+          <div class="dd" id="histPool"></div>
+          <div class="pills" id="histPills">
+            <button class="pill q5 on" data-q="5">5<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5c.7 5.6 4.9 9.8 10.5 10.5-5.6.7-9.8 4.9-10.5 10.5-.7-5.6-4.9-9.8-10.5-10.5C7.1 11.3 11.3 7.1 12 1.5Z"/></svg></button>
+            <button class="pill q4 on" data-q="4">4<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5c.7 5.6 4.9 9.8 10.5 10.5-5.6.7-9.8 4.9-10.5 10.5-.7-5.6-4.9-9.8-10.5-10.5C7.1 11.3 11.3 7.1 12 1.5Z"/></svg></button>
+          </div>
+        </div>
+        <div class="tw">
+          <table class="tbl">
+            <thead><tr><th>Pull No.</th><th>Item Name</th><th>Banner</th><th class="num">Pity</th><th>Date Received</th></tr></thead>
+            <tbody id="histRows"></tbody>
+          </table>
+        </div>
+        <div class="pager" id="histPager"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="view" id="view-planner">
+  <div class="page-head">
+    <div>
+      <h1>Pull Planner</h1>
+      <div class="sub">Your chance of getting the featured 5&#10022; with what you have saved.</div>
+    </div>
+  </div>
+  <div class="row2">
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Your Convenes</h2>
+        <div class="pills" id="plBanner"><button class="pill" data-b="1">Resonator</button><button class="pill" data-b="2">Weapon</button></div>
+      </div>
+      <div class="form">
+        <label class="field"><span>Astrites</span><input class="inp" id="plAst" type="number" min="0" step="1"></label>
+        <label class="field"><span class="hq"><b>Lunite</b><i class="qi" tabindex="0" role="img" aria-label="Help" data-tip="The Lunite you have now. It trades 1:1 for Astrites, so it counts toward your pulls the same way.">?</i></span><input class="inp" id="plLun" type="number" min="0" step="1"></label>
+        <label class="field"><span id="plTidesL">Radiant Tides</span><input class="inp" id="plTides" type="number" min="0" step="1"></label>
+        <label class="field"><span class="hq"><b>Oscillated Coral</b><i class="qi" tabindex="0" role="img" aria-label="Help" data-tip="What you have now. 70 buys one Tide in the Oscillated Coral store, up to 7 Radiant and 7 Forging Tides per version update. Every 3&#10022; weapon you pull gives 15 more, so pulling keeps paying for Tides (about 1 per 5 pulls).">?</i></span><input class="inp" id="plOsc" type="number" min="0" step="1"></label>
+        <div class="field"><span class="hq"><b>Bought this version</b><i class="qi" tabindex="0" role="img" aria-label="Help" id="plOscBQ" data-tip="">?</i></span><div id="plOscBBox"></div></div>
+        <label class="field"><span class="hq"><b>Astrites per day</b><i class="qi" tabindex="0" role="img" aria-label="Help" data-tip="About 60 from the daily activities. Don't count the Lunite Subscription here: it has its own field.">?</i></span><input class="inp" id="plDaily" type="number" min="0" step="1"></label>
+        <div class="field"><span class="hq"><b>Subscription days left</b><i class="qi" tabindex="0" role="img" aria-label="Help" id="plSubQ" data-tip="">?</i></span><input class="inp" id="plSub" type="number" min="0" step="1" placeholder="No subscription">
+          <button type="button" class="sw" role="switch" id="plRenew" aria-checked="true"><i></i><span>Renew when it ends<small id="plSubH"></small></span></button></div>
+        <label class="field"><span class="hq"><b>Days of saving</b><i class="qi" tabindex="0" role="img" aria-label="Help" data-tip="How many days you'll keep saving before you pull. 0 = pulling now.">?</i></span><input class="inp" id="plDays" type="number" min="0" step="1"><small id="plDaysH"></small></label>
+        <label class="field"><span class="hq"><b>Current 5&#10022; pity</b><i class="qi" tabindex="0" role="img" aria-label="Help" id="plPityQ" data-tip="">?</i></span><input class="inp" id="plPity" type="number" min="0" max="79" step="1"><small id="plPityH"></small></label>
+        <div class="field" id="plGuarF"><span>Next 5&#10022;</span><div id="plGuarBox"></div></div>
+        <div class="field"><span>Goal</span><div id="plGoalBox"></div></div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2 class="hq" id="plTitle">Your Chances</h2></div>
+      <div id="plOut"></div>
+    </div>
+  </div>
+  <div class="panel" id="rcPanel" style="margin-top:24px"></div>
+
+</section>
+
+<section class="view" id="view-collection">
+  <div class="page-head">
+    <div>
+      <h1>Collection</h1>
+      <div class="sub" id="coSub">Everything you've pulled, with Resonance Chains and weapon ranks.</div>
+    </div>
+    <div class="head-right" id="coChips"></div>
+  </div>
+  <div class="row2" style="margin-bottom:24px">
+    <div class="panel" id="crPanel"></div>
+    <div class="panel" id="wbPanel"></div>
+  </div>
+  <div class="panel">
+    <div class="tools" style="margin-bottom:24px">
+      <div class="pills" id="coKind"><button class="pill" data-k="res">Resonators</button><button class="pill" data-k="wp">Weapons</button></div>
+      <label class="search">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="coSearch" type="text" placeholder="Search..." autocomplete="off">
+      </label>
+      <div class="spacer" style="flex:1"></div>
+      <button class="pill" id="coUnowned">Show not owned</button>
+      <button class="pill" id="coReset">Cancel</button>
+      <button class="pill" id="coEdit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span>Edit</span></button>
+      <i class="qi" tabindex="0" role="img" aria-label="Help" style="margin-left:4px" data-tip="Counts come from your pull history and the Wavebands you bought with Corals. Click Edit and use &minus; / + for copies you got elsewhere (events, shop, free characters). A weapon you own more than once also gets a rank row: raise it when you refine one copy with another. Done keeps your changes, Cancel drops them. Your changes are saved with your other settings (see the save status in the top bar).">?</i>
+    </div>
+    <div id="coList"></div>
+  </div>
+</section>
+
+<section class="view" id="view-echoes">
+  <div class="page-head">
+    <div>
+      <h1>Echo Swap Checker</h1>
+      <div class="sub">Should you swap an echo? Compares the one a character is wearing with another, using their real stats.</div>
+    </div>
+  </div>
+  <div class="stack">
+    <div class="row2">
+      <div class="panel" id="ecKit"></div>
+      <div class="panel" id="ecStats"></div>
+    </div>
+    <div class="row2">
+      <div class="panel" id="ecA"></div>
+      <div class="panel" id="ecB"></div>
+    </div>
+    <div class="panel" id="ecOut"></div>
+    <div class="panel" id="ecSim"></div>
+  </div>
+</section>
+
+<section class="view" id="view-teams">
+  <div class="page-head">
+    <div>
+      <h1>Teams</h1>
+      <div class="sub">Who to build next, and the teams you can make with your resonators.</div>
+    </div>
+  </div>
+  <div class="stack">
+    <div class="panel" id="tmFocus"></div>
+    <div class="panel" id="tmTeams"></div>
+  </div>
+</section>
+<section class="view" id="view-build">
+  <div class="page-head">
+    <div>
+      <a class="lnk back" href="#collection">&larr; Collection</a>
+      <h1 id="bdTitle">Build</h1>
+      <div class="sub">Fill in their weapon, skills and echoes, then save the card as a picture to share.</div>
+    </div>
+    <div class="head-right">
+      <button class="btn-sm" id="bdReset">Clear build</button>
+      <button class="btn-pri" id="bdPng"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>Download PNG</button>
+    </div>
+  </div>
+  <div class="panel bd-prev"><canvas id="bdCanvas" width="1920" height="960"></canvas><p class="note" id="bdNote"></p></div>
+  <div class="row2" style="margin-top:24px">
+    <div class="panel" id="bdChar"></div>
+    <div class="panel" id="bdStats"></div>
+  </div>
+  <div class="bd-echoes" id="bdEchoes"></div>
+  <div class="panel" id="bdAdvice"></div>
+  <div class="modal" id="epModal" hidden>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="Select Echo">
+      <div class="modal-head"><h2>Select Echo</h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
+      <div class="modal-tools"><input class="inp" id="epFind" type="text" placeholder="Search echoes..." autocomplete="off"><div id="epSetBox"></div></div>
+      <div class="modal-body" id="epBody"></div>
+    </div>
+  </div>
+</section>
+  <footer>
+    <div class="src-h">Where the data comes from</div>
+    <dl class="src">
+      <dt>Your pulls</dt><dd>The game's own Convene History</dd>
+      <dt>Banners &amp; 50/50</dt><dd><a href="https://wutheringwaves.kurogames.com/en/main/news/" target="_blank" rel="noopener">Official Wuthering Waves site</a>: current banners, 50/50 rules, Resonator Reviews</dd>
+      <dt>Builds &amp; teams</dt><dd><a href="https://game8.co/games/Wuthering-Waves/archives/454729" target="_blank" rel="noopener">game8.co</a>: tier list, teams, substat priority, main stats, Sonata sets, main echoes, weapon ranking, Energy Regen goals, damage types, scaling stat, skill priority, Lv 90 base stats, redemption codes</dd>
+      <dt>Game data</dt><dd><a href="https://wutheringwaves.fandom.com/wiki/Wuthering_Waves_Wiki" target="_blank" rel="noopener">Wuthering Waves fandom wiki</a>: echoes, Sonata effects and icons, weapon stats, effects and types</dd>
+      <dt>Newest additions</dt><dd><a href="https://encore.moe/" target="_blank" rel="noopener">encore.moe</a>: weapons the wiki has no stats for yet, base stats a build guide doesn't list, and skill tree stat nodes</dd>
+      <dt>Portraits</dt><dd><a href="https://wuwatracker.com/" target="_blank" rel="noopener">wuwatracker.com</a></dd>
+    </dl>
+    <div class="src-n"><span>Astrite = pulls &times; 160 &middot; Echo tuning odds are estimates<span id="appVer"></span></span><span class="dbg"><button class="lnk" data-dbg>Copy debug info</button><i class="qi" tabindex="0" role="img" aria-label="Help" data-tip="Something not working? Click this, then paste it into your report on GitHub, along with the newest file from the wuwa-data\logs folder. It holds the app version, your browser and recent errors on this page. Nothing private: no UID, no login links.">?</i></span></div>
+  </footer>
+</div>
+
+<script>
+let DATA = null;
+
+// Standard-banner 5-star resonators: getting one of these on the featured resonator banner = lost 50/50.
+const STANDARD_5 = ["Verina", "Encore", "Calcharo", "Lingyang", "Jianxin"];   // fallback when no official notice covers the date
+const FEATURED_RES = 1;
+const STAR = "\u2726";
+const nameKey = s => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+// lookups by display name, matched on a normalized key (e.g. "Yangyang: Xuanling" == "Yangyang Xuanling")
+// image files spell "&" as "and" (e.g. Lux & Umbra -> lux-and-umbra)
+const imgFor = (map, n) => { map = map || {}; return map[nameKey(n)] || map[nameKey(String(n || "").replace(/&/g, " and "))]; };
+const ICONS = new Proxy({}, { get: (_, n) => imgFor(DATA && DATA.icons, n) });
+const ART = new Proxy({}, { get: (_, n) => imgFor(DATA && DATA.art, n) });
+
+// ---------- official banner notices (wutheringwaves.kurogames.com); all their times are server time
+let srvHours = 8;   // UTC offset of the player's server, set by the server picker
+const srvNow = () => new Date(Date.now() + srvHours * 36e5).toISOString().slice(0, 19).replace("T", " ");
+const srvToMs = s => Date.parse(String(s).replace(" ", "T") + "Z") - srvHours * 36e5;
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const fmtSrv = s => { const m = /(\d{4})-(\d\d)-(\d\d) (\d\d:\d\d)/.exec(s || ""); return m ? `${MON[+m[2] - 1]} ${+m[3]}, ${m[4]}` : String(s || ""); };
+// which official banners feed each pull pool (Anniversary banners share the featured resonator pity)
+const OFFICIAL_POOL = { 1: ["resonator", ["featured"]], 2: ["weapon", ["featured"]], 10: ["resonator", ["collab"]], 11: ["weapon", ["collab"]], 12: ["resonator", ["reverb"]], 13: ["weapon", ["reverb"]] };
+function officialAt(item, kinds, t) {
+  const o = DATA && DATA.official, tt = String(t).slice(0, 16);
+  return arr(o && o.banners).filter(b => b.item === item && kinds.includes(b.kind) && String(b.start).slice(0, 16) <= tt && tt <= String(b.end).slice(0, 16));
+}
+function liveBanners(type) { const m = OFFICIAL_POOL[type]; return m ? officialAt(m[0], m[1], srvNow()) : []; }
+const uniqNames = l => l.filter((x, i) => l.findIndex(y => nameKey(y) === nameKey(x)) === i);
+const OFFICIAL_NEWS = "https://wutheringwaves.kurogames.com/en/main/news/detail/";
+function officialReview(name) {
+  const r = (DATA && DATA.official && DATA.official.reviews) || {};
+  const k = Object.keys(r).find(x => nameKey(x) === nameKey(name));
+  return k ? OFFICIAL_NEWS + r[k] : "";
+}
+
+const arr = x => Array.isArray(x) ? x : (x == null ? [] : [x]);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = n => Number(n).toLocaleString("en-US");
+const tier = (p, q) => q === 4 ? (p <= 6 ? "good" : p <= 8 ? "mid" : "bad") : (p <= 45 ? "good" : p <= 65 ? "mid" : "bad");
+const $ = id => document.getElementById(id);
+const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+// ---------- profiles: several people on one PC. A profile is a name plus the UID of a game account: it shows that
+// account's pulls, and keeps its own settings, Collection edits, builds and plans. The profile in use keeps its things
+// in the usual wuwa.* keys; the others are packed away in wuwa.prof.<id> (all of it goes to saved.js).
+const PROF_SHARED = /^wuwa\.(theme$|profiles$|prof\.|_)/;
+function profs() {
+  let P = null; try { P = JSON.parse(store.get("wuwa.profiles") || "null"); } catch (e) { }
+  if (!P || !Array.isArray(P.list) || !P.list.length) P = { list: [{ id: "p1", name: "", uid: "" }], cur: "p1", seen: "" };
+  if (!P.list.some(p => p.id === P.cur)) P.cur = P.list[0].id;
+  return P;
+}
+const profSave = P => store.set("wuwa.profiles", JSON.stringify(P));
+const profCur = (P = profs()) => P.list.find(p => p.id === P.cur);
+const profLabel = p => p.name || (p.uid ? "UID " + p.uid : "New profile");
+function profNew(uid) { const P = profs(), id = "p" + Date.now().toString(36); P.list.push({ id, name: "", uid: uid || "" }); profSave(P); return id; }
+// swap the profile in use: pack this one's keys away (or, when it's being deleted, drop it), unpack the other's, reload
+function profSwitch(id, drop) {
+  const P = profs(); if (id === P.cur || !P.list.some(p => p.id === id)) return;
+  if (drop) P.list = P.list.filter(p => p.id !== P.cur);
+  const ls = localStorage, keys = [];
+  for (let i = 0; i < ls.length; i++) { const k = ls.key(i); if (/^wuwa\./.test(k) && !PROF_SHARED.test(k)) keys.push(k); }
+  if (!drop) { const bag = {}; keys.forEach(k => bag[k] = ls.getItem(k)); ls.setItem("wuwa.prof." + P.cur, JSON.stringify(bag)); }
+  keys.forEach(k => ls.removeItem(k));
+  let nb = {}; try { nb = JSON.parse(ls.getItem("wuwa.prof." + id) || "{}") || {}; } catch (e) { }
+  Object.keys(nb).forEach(k => ls.setItem(k, nb[k]));
+  ls.removeItem("wuwa.prof." + id);
+  P.cur = id; profSave(P);
+  location.reload();
+}
+const acctOf = uid => (uid && DATA && DATA.accounts && DATA.accounts[String(uid)]) || null;
+const acctPulls = uid => { const a = acctOf(uid); return a ? arr(a.pools).reduce((n, p) => n + arr(p.records).length, 0) : 0; };
+function acctPools() {
+  const u = String(profCur().uid || ""), a = acctOf(u);
+  return a ? arr(a.pools) : DATA && u && String(DATA.player) === u ? arr(DATA.pools) : [];
+}
+// after the tracker fetched an account's pulls, show that account: its profile, the empty profile in use, or a new one
+function profOnData() {
+  const P = profs(), me = profCur(P), u = String((DATA && DATA.player) || "");
+  if (!u || DATA.t === P.seen) return false;
+  const first = !P.seen; P.seen = DATA.t;
+  const own = P.list.find(p => p.uid === u);
+  if ((first || DATA.fresh) && !me.uid && !own) { me.uid = u; profSave(P); return false; }
+  profSave(P);
+  if (!DATA.fresh || me.uid === u) return false;
+  profSwitch(own ? own.id : profNew(u));
+  return true;
+}
+const chev = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICON = {
+  first: chev('<path d="m17 18-6-6 6-6"/><path d="M7 6v12"/>'),
+  prev: chev('<path d="m15 18-6-6 6-6"/>'),
+  next: chev('<path d="m9 18 6-6-6-6"/>'),
+  last: chev('<path d="m7 18 6-6-6-6"/><path d="M17 6v12"/>'),
+  down: chev('<path d="m6 9 6 6 6-6"/>'),
+};
+
+function avatar(name, q, opts = {}) {
+  const src = ICONS[name];
+  const wp = src ? /\/weapon-/.test(src) : false;
+  const ini = esc(String(name || "?").split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase());
+  const img = src ? `<i style="background-image:url(&quot;${esc(src)}&quot;)"></i>` : `<span class="ini">${ini}</span>`;
+  const badge = opts.pity != null ? `<b class="badge bg-${tier(opts.pity, q)}">${opts.pity}</b>` : "";
+  const spark = opts.spark ? `<svg class="spark" viewBox="0 0 24 24" fill="#ffd21f"><path d="M14 3.5c.5 4 3 6.5 7 7-4 .5-6.5 3-7 7-.5-4-3-6.5-7-7 4-.5 6.5-3 7-7Z"/><path d="M6 2c.25 1.9 1.4 3.05 3.3 3.3C7.4 5.55 6.25 6.7 6 8.6 5.75 6.7 4.6 5.55 2.7 5.3 4.6 5.05 5.75 3.9 6 2Z"/></svg>` : "";
+  return `<div class="av q${q} ${wp ? "wp" : "ch"} ${opts.cls || ""}" title="${esc(opts.title || name)}"><div class="img">${img}</div>${badge}${spark}</div>`;
+}
+
+// ---------- compute stats per banner
+let pools = [], allRows = [];
+function computePools() {
+pools = acctPools().map(p => {
+  const recs = arr(p.records);
+  let p5 = 0, p4 = 0, guaranteed = false, won = 0, lost = 0;
+  const rows = [];
+  recs.forEach((r, i) => {
+    p5++; p4++;
+    const row = { t: r.t, n: r.n, q: r.q, k: r.k, pool: p.name, type: p.type, idx: i, no: i + 1, pity: r.q === 4 ? p4 : p5, status: "" };
+    if (r.q === 5) {
+      if (p.type === FEATURED_RES) {
+        // lost = not featured on any official banner running at that time; no notice for that date -> standard list
+        const feat = officialAt("resonator", ["featured", "anniversary"], r.t).flatMap(b => arr(b.five).map(nameKey));
+        // after a lost 50/50 the next 5-star is always the featured one, so it's Guaranteed even if a notice is missing
+        if (guaranteed) { row.status = "guar"; guaranteed = false; }
+        else if (feat.length ? !feat.includes(nameKey(r.n)) : STANDARD_5.includes(r.n)) { row.status = "lost"; lost++; guaranteed = true; }
+        else { row.status = "won"; won++; }
+      }
+      p5 = 0; p4 = 0;
+    } else if (r.q === 4) p4 = 0;
+    rows.push(row);
+  });
+  const fives = rows.filter(r => r.q === 5), fours = rows.filter(r => r.q === 4);
+  const avg = fives.length ? fives.reduce((a, f) => a + f.pity, 0) / fives.length : null;
+  return { type: p.type, name: p.name, total: recs.length, p5, p4, rows, fives, fours, avg, won, lost, guaranteed };
+}).filter(p => p.total > 0);
+allRows = pools.flatMap(p => p.rows).sort((a, b) => a.t < b.t ? 1 : a.t > b.t ? -1 : b.idx - a.idx);
+}
+
+// ================================================================== motion
+// Entrance animations run only when something new appears (a page opens, a filter or banner changes), never while typing.
+const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const motion = { first: false };
+function popIn(els, clip) {   // fresh cards fade and rise in, one after another
+  if (REDUCED) return;
+  els = [...els]; els.forEach(el => el.classList.remove("pop-in"));
+  // only cards you can see animate; ones further down are left alone, so nothing appears late in a batch
+  const box = clip ? clip.getBoundingClientRect() : { top: 0, bottom: innerHeight };
+  const seen = els.filter(el => { const r = el.getBoundingClientRect(); return r.bottom > box.top && r.top < box.bottom; });
+  if (!seen.length) return;
+  seen.forEach((el, i) => el.style.setProperty("--i", Math.min(i, 16)));
+  void seen[0].offsetWidth;
+  seen.forEach(el => el.classList.add("pop-in"));
+}
+function replayClass(el, cls) { if (!el || REDUCED) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+// numbers count from their old value to the new one (from 0 when a page opens); bars grow the same way
+const NUM_SEL = ".tile .v, .kv b, .meter .top b, .verdict .num, .chip b, .bcard .big, .diff.types td.num";
+const NUM_RE = /\d[\d,]*(?:\.\d+)?/g;
+const tweens = new WeakMap();
+function tweenText(el, from) {
+  const to = el.textContent;
+  if (REDUCED || from === to || el.children.length) return;
+  const tNums = to.match(NUM_RE);
+  if (!tNums) return;
+  let fNums;
+  if (from == null) fNums = tNums.map(() => "0");
+  else { if (from.replace(NUM_RE, "#") !== to.replace(NUM_RE, "#")) return; fNums = from.match(NUM_RE); }
+  const parse = s => parseFloat(s.replace(/,/g, "")), parts = to.split(NUM_RE);
+  const show = (v, tok) => { const d = (tok.split(".")[1] || "").length; return tok.includes(",") ? v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }) : v.toFixed(d); };
+  const id = {}, t0 = performance.now(), D = 650;
+  tweens.set(el, id);
+  const step = now => {
+    if (tweens.get(el) !== id || !el.isConnected) return;
+    const k = Math.min(1, Math.max(0, (now - t0) / D)), e = 1 - Math.pow(1 - k, 3);
+    el.textContent = k >= 1 ? to : parts.map((p, i) => i < tNums.length ? p + show(parse(fNums[i]) + (parse(tNums[i]) - parse(fNums[i])) * e, tNums[i]) : p).join("");
+    if (k < 1) requestAnimationFrame(step);
+  };
+  step(t0);
+}
+function snapMotion(root) {
+  return root ? { nums: [...root.querySelectorAll(NUM_SEL)].map(e => e.textContent), bars: [...root.querySelectorAll(".track i")].map(e => e.style.width) } : null;
+}
+function playMotion(root, snap) {
+  if (!root || REDUCED) return;
+  root.querySelectorAll(NUM_SEL).forEach((el, i) => tweenText(el, !snap ? null : i < snap.nums.length ? snap.nums[i] : el.textContent));
+  const bars = [...root.querySelectorAll(".track i")].filter((el, i) => {
+    const from = !snap ? "0%" : snap.bars[i];
+    if (from == null || from === el.style.width) return false;
+    el.dataset.to = el.style.width; el.style.transition = "none"; el.style.width = from; return true;
+  });
+  if (!bars.length) return;
+  void root.offsetWidth;
+  bars.forEach(el => { el.style.transition = ""; el.style.width = el.dataset.to; });
+}
+function enterView() {
+  const v = $("view-" + state.view);
+  if (!v || REDUCED) return;
+  playMotion(v, null);
+  popIn(v.querySelectorAll(".bcard, #recent .cell, .coll .cv, .coll .ci, .tile, .bd-slotw, .wb-row, .hn-ban, .hn-up, .hn-chance, .td, .hm-step, .hm-l"));
+}
+// the gold underline glides between the page tabs
+const navInk = (() => { const n = document.querySelector(".nav"); if (!n) return null; const i = document.createElement("i"); i.className = "nav-ink"; n.appendChild(i); return i; })();
+function moveInk(instant) {
+  const a = document.querySelector(".nav a.on");
+  if (!navInk || !a) return;
+  if (instant) navInk.style.transition = "none";
+  navInk.style.width = a.offsetWidth * .8 + "px";
+  navInk.style.transform = `translateX(${a.offsetLeft + a.offsetWidth * .1}px)`;
+  if (instant) { void navInk.offsetWidth; navInk.style.transition = ""; }
+}
+addEventListener("resize", () => moveInk(true));
+addEventListener("load", () => moveInk(true));
+
+// ---------- header
+function renderHeader() {
+const allPulls = pools.reduce((a, p) => a + p.total, 0);
+const mChips = snapMotion($("chips"));
+const me = profCur(), acc = acctOf(me.uid);
+$("sub").textContent = DATA ? [profLabel(me), me.name && me.uid ? "UID " + me.uid : "", acc ? "updated " + acc.updated : ""].filter(Boolean).join("  \u00b7  ") : "Waiting for data...";
+$("chips").innerHTML = !DATA ? "" : [
+  [fmt(allPulls), "Pulls", ""],
+  [fmt(allPulls * 160), "Astrites", ""],
+  [pools.reduce((a, p) => a + p.fives.length, 0), "5" + STAR, "g"],
+].map(([b, s, c]) => `<div class="chip ${c}"><b>${b}</b><small>${s}</small></div>`).join("");
+playMotion($("chips"), mChips);
+}
+
+// ---------- colour theme picker (top bar); the choice is saved and applied before the page paints
+(function themes() {
+  // [value, name, background, main colour]
+  const T = [["discord", "Discord", "#2b2d31", "#5865f2"], ["navy", "Navy", "#111f38", "#f5c451"],
+    ["abyss", "Abyss", "#111827", "#6ea8ff"], ["midnight", "Midnight", "#0d1119", "#8fb4ff"], ["obsidian", "Obsidian", "#000000", "#ffd000"],
+    ["graphite", "Graphite", "#18191c", "#f1f1f1"], ["tidal", "Tidal", "#111d20", "#4fd1c5"], ["twilight", "Twilight", "#181424", "#a98bff"],
+    ["aurora", "Aurora", "#1b1638", "aurora"],
+    ["light", "Light", "#ffffff", "#5865f2"], ["paper", "Paper", "#fbf8f2", "#a86a12"], ["frost", "Frost", "#f9fbfd", "#2b78d0"], ["blossom", "Blossom", "#fffafc", "#c94f86"]];
+  const LIGHT = ["light", "paper", "frost", "blossom"];
+  // a little round swatch: the background with the main colour as a ring (Aurora gets its gradient)
+  const swatch = v => {
+    const t = T.find(x => x[0] === v) || T[0];
+    const ring = t[3] === "aurora" ? "url(#g)" : t[3];
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c5cff"/><stop offset=".55" stop-color="#ff5fa2"/><stop offset="1" stop-color="#ffb86b"/></linearGradient></defs>` +
+      `<circle cx="10" cy="10" r="8" fill="${t[2]}" stroke="${ring}" stroke-width="3.5"/>${LIGHT.includes(t[0]) ? `<circle cx="10" cy="10" r="6.25" fill="none" stroke="#000" stroke-opacity=".12" stroke-width=".75"/>` : ""}</svg>`;
+    return "data:image/svg+xml," + encodeURIComponent(svg);
+  };
+  const cur = document.documentElement.dataset.theme || "discord";   // the head script already checked the saved one
+  $("themeBox").innerHTML = csel('id="theme" title="Colour theme"', T.map(x => [x[0], x[1]]), cur, { cls: "srv-dd theme-dd", icon: swatch, search: false });
+  window.THEME_SW = { T, swatch };
+  window.themePick = v => {   // same as choosing it in the dropdown
+    const el = $("theme"), li = el && el.querySelector('li[data-v="' + v + '"]');
+    if (!li) return;
+    el.dataset.v = v; el.value = v;
+    const lab = li.querySelector(".li-l"), sp = el.querySelector(".dd-btn span");
+    if (lab) sp.innerHTML = lab.innerHTML; else sp.textContent = li.textContent;
+    el.querySelectorAll("li").forEach(x => x.classList.toggle("sel", x === li));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  $("theme").addEventListener("change", e => {
+    const root = document.documentElement;
+    if (!REDUCED) { root.classList.add("theme-fade"); clearTimeout(themes.t); themes.t = setTimeout(() => root.classList.remove("theme-fade"), 450); }
+    root.dataset.theme = e.target.value; root.classList.toggle("light", LIGHT.includes(e.target.value)); store.set("wuwa.theme", e.target.value);
+    homeWelcomeSync();
+  });
+})();
+
+// ---------- daily / weekly reset (04:00 server time; weekly on Monday)
+(function resets() {
+  const SRV = [["-5", "America"], ["1", "Europe"], ["8", "Asia"], ["8.1", "SEA"], ["8.2", "HMT"]];
+  let saved = store.get("wuwa.server");
+  if (!saved) {
+    const off = -new Date().getTimezoneOffset() / 60;   // guess from this PC's time zone
+    saved = off <= -3 ? "-5" : off <= 4 ? "1" : "8";
+  }
+  if (!SRV.some(x => x[0] === saved)) saved = "8";
+  $("srvBox").innerHTML = csel('id="srv" title="Your game server (sets the reset times)"', SRV, saved, { cls: "srv-dd", lead: '<svg class="lead" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18Z"/></svg>' });
+  $("srv").addEventListener("change", e => { saved = e.target.value; store.set("wuwa.server", saved); tick(); if (pools.length) { renderBanners(); renderView(); } });
+  const pad = n => String(n).padStart(2, "0");
+  function tick() {
+    srvHours = Math.trunc(parseFloat(saved));
+    const off = srvHours * 36e5;
+    const now = Date.now(), srv = new Date(now + off);          // "server wall clock" in UTC fields
+    const day = Date.UTC(srv.getUTCFullYear(), srv.getUTCMonth(), srv.getUTCDate(), 4) - off;
+    let daily = day > now ? day : day + 864e5;
+    const dow = new Date(daily + off).getUTCDay();               // weekday of the next daily reset
+    const weekly = daily + ((8 - dow) % 7) * 864e5;              // next Monday 04:00
+    const d = Math.floor((daily - now) / 1000), w = Math.floor((weekly - now) / 1000);
+    $("rDaily").textContent = `${pad(Math.floor(d / 3600))}h ${pad(Math.floor(d / 60) % 60)}m ${pad(d % 60)}s`;
+    $("rWeekly").textContent = `${pad(Math.floor(w / 86400))}d ${pad(Math.floor(w / 3600) % 24)}h ${pad(Math.floor(w / 60) % 60)}m`;
+    for (const el of document.getElementsByClassName("hm-rd")) el.textContent = $("rDaily").textContent;
+    for (const el of document.getElementsByClassName("hm-rw")) el.textContent = $("rWeekly").textContent;
+  }
+  tick(); setInterval(tick, 1000);
+})();
+
+// ---------- state
+const state = {
+  pool: null, luck: 5,
+  recentQ: { 4: false, 5: true }, recentPage: 0, recentPer: 40,
+  histPool: "", histQ: { 5: true, 4: true, 3: false }, histSearch: "", histPage: 0, histPer: 10,
+};
+// star filters, rows per page and the history banner are remembered between visits
+const FILTERS = (() => { try { return JSON.parse(store.get("wuwa.filters") || "{}") || {}; } catch (e) { return {}; } })();
+["recentQ", "recentPer", "histQ", "histPer", "histPool"].forEach(k => { if (FILTERS[k] != null && typeof FILTERS[k] === typeof state[k]) state[k] = FILTERS[k]; });
+function saveFilters() {
+  ["recentQ", "recentPer", "histQ", "histPer"].forEach(k => FILTERS[k] = state[k]);
+  store.set("wuwa.filters", JSON.stringify(FILTERS));
+}
+const cur = () => pools.find(p => p.type === state.pool);
+
+// ---------- custom dropdown
+function dropdown(el, items, value, onChange, opts = {}) {
+  if (opts.up) el.classList.add("up");
+  const label = () => (items.find(i => String(i.v) === String(value)) || items[0] || { l: "" }).l;
+  el.innerHTML = `<button class="dd-btn" type="button"><span>${esc(label())}</span>${ICON.down}</button>
+    <ul class="dd-menu">${items.map(i => `<li data-v="${esc(i.v)}" class="${String(i.v) === String(value) ? "sel" : ""}">${esc(i.l)}</li>`).join("")}</ul>`;
+  el.querySelector(".dd-btn").onclick = e => {
+    e.stopPropagation();
+    const was = el.classList.contains("open");
+    document.querySelectorAll(".dd.open").forEach(d => d.classList.remove("open"));
+    if (!was) el.classList.add("open");
+  };
+  el.querySelectorAll("li").forEach(li => li.onclick = e => {
+    e.stopPropagation();
+    el.classList.remove("open");
+    value = li.dataset.v;
+    el.querySelector(".dd-btn span").textContent = li.textContent;
+    el.querySelectorAll("li").forEach(x => x.classList.toggle("sel", x === li));
+    onChange(value);
+  });
+}
+// ---------- custom select (used everywhere instead of the native select element)
+// csel(attrs, [[value, label], ...], value): fires a bubbling "change" event with el.value set
+function csel(attrs, options, val, opts = {}) {
+  const cur = options.find(o => String(o[0]) === String(val)) || options[0] || ["", ""];
+  const find = (options.length > 12 && opts.search !== false) || opts.search ? `<li class="find"><input class="inp" type="text" placeholder="Search..." autocomplete="off"></li><li class="none hide">No matches</li>` : "";
+  // opts.icon(value) -> picture shown before the label (e.g. Sonata set icons); opts.lead: a fixed icon at the start of the button
+  const lab = (v, l) => { if (!opts.icon) return esc(l); const s = opts.icon(v); return `<span class="li-l">${s ? `<img src="${esc(s)}" alt="">` : ""}${esc(l)}</span>`; };
+  return `<div class="dd cs ${opts.cls || ""}" ${attrs} data-v="${esc(cur[0])}"><button class="dd-btn" type="button">${opts.lead || ""}${opts.icon ? lab(cur[0], cur[1]) : `<span>${esc(cur[1])}</span>`}${ICON.down}</button>` +
+    `<ul class="dd-menu">${find}${options.map(([v, l]) => `<li data-v="${esc(v)}" class="${String(v) === String(cur[0]) ? "sel" : ""}">${lab(v, l)}${opts.rec && opts.rec[v] ? `<em class="rec">${esc(opts.rec[v])}</em>` : ""}</li>`).join("")}</ul></div>`;
+}
+function cselOpen(el) {
+  document.querySelectorAll(".dd.open").forEach(d => d.classList.remove("open"));
+  const btn = el.querySelector(".dd-btn"), menu = el.querySelector(".dd-menu"), r = btn.getBoundingClientRect();
+  el.classList.toggle("up", r.bottom + Math.min(300, menu.scrollHeight) + 12 > innerHeight && r.top > 320);
+  el.classList.toggle("rt", r.left + menu.offsetWidth > document.documentElement.clientWidth - 8);   // no room on the right: open leftwards
+  el.classList.add("open");
+  menu.querySelectorAll("li").forEach(li => li.classList.remove("hide", "act"));
+  menu.querySelectorAll("li.none").forEach(li => li.classList.add("hide"));
+  const s = menu.querySelector("li.sel");
+  if (s) menu.scrollTop = s.offsetTop - menu.clientHeight / 2 + s.offsetHeight / 2;
+  const f = menu.querySelector(".find .inp");
+  if (f) { f.value = ""; setTimeout(() => f.focus(), 0); }
+}
+function cselPick(li) {
+  const el = li.closest(".cs");
+  el.classList.remove("open");
+  el.dataset.v = li.dataset.v; el.value = li.dataset.v;
+  const sp = el.querySelector(".dd-btn span"), lab = li.querySelector(".li-l");
+  if (lab) sp.innerHTML = lab.innerHTML; else sp.textContent = li.textContent;
+  el.querySelectorAll("li").forEach(x => x.classList.toggle("sel", x === li));
+  el.querySelector(".dd-btn").focus();
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+}
+document.addEventListener("click", e => {
+  const btn = e.target.closest(".cs > .dd-btn");
+  if (btn) {
+    e.stopPropagation();
+    const el = btn.parentElement;
+    if (el.classList.contains("open")) el.classList.remove("open"); else cselOpen(el);
+    return;
+  }
+  const li = e.target.closest(".cs li[data-v]");
+  if (li) { e.stopPropagation(); cselPick(li); return; }
+  if (e.target.closest(".cs .dd-menu")) e.stopPropagation();   // clicks on the search box / gaps keep it open
+}, true);
+document.addEventListener("input", e => {
+  if (!e.target.closest || !e.target.closest(".cs .find")) return;
+  e.stopPropagation();
+  const q = e.target.value.trim().toLowerCase(), menu = e.target.closest(".dd-menu");
+  let first = true;
+  menu.querySelectorAll("li[data-v]").forEach(li => {
+    const show = !q || li.textContent.toLowerCase().includes(q);
+    li.classList.toggle("hide", !show);
+    li.classList.toggle("act", show && first && !!q);
+    if (show) first = false;
+  });
+  const none = menu.querySelector("li.none");
+  if (none) none.classList.toggle("hide", !first);   // nothing left to show
+}, true);
+// keyboard: arrows move, Enter picks, Escape closes (the shared Escape handler closes .dd.open)
+document.addEventListener("keydown", e => {
+  const el = e.target.closest && e.target.closest(".cs");
+  if (!el) return;
+  const open = el.classList.contains("open");
+  if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp") && e.target.classList.contains("dd-btn")) { e.preventDefault(); cselOpen(el); return; }
+  if (!open) return;
+  const items = [...el.querySelectorAll("li[data-v]:not(.hide)")];
+  let i = items.findIndex(li => li.classList.contains("act"));
+  if (i < 0) i = items.findIndex(li => li.classList.contains("sel"));
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    i = Math.max(0, Math.min(items.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)));
+    items.forEach((li, k) => li.classList.toggle("act", k === i));
+    if (items[i]) items[i].scrollIntoView({ block: "nearest" });
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    if (items[i]) cselPick(items[i]);
+  } else if (e.key === "Tab") el.classList.remove("open");
+});
+
+// ---------- tooltips (replaces the browser's title tooltips)
+(function tooltips() {
+  const tip = document.createElement("div");
+  tip.id = "tip";
+  document.body.appendChild(tip);
+  let cur = null;
+  const hide = () => { tip.classList.remove("on"); cur = null; };
+  const show = el => {
+    cur = el;
+    if (!el || !el.dataset.tip || el.closest(".dd.open")) { tip.classList.remove("on"); return; }
+    tip.textContent = el.dataset.tip;
+    const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect();
+    let y = r.top - t.height - 8;
+    if (y < 4) y = r.bottom + 8;
+    const x = Math.max(4, Math.min(innerWidth - t.width - 4, r.left + r.width / 2 - t.width / 2));
+    tip.style.left = x + "px"; tip.style.top = y + "px";
+    tip.classList.add("on");
+  };
+  document.addEventListener("mouseover", e => {
+    const el = e.target.closest && e.target.closest("[title],[data-tip]");
+    if (el && el.hasAttribute("title")) { el.dataset.tip = el.getAttribute("title"); el.removeAttribute("title"); }
+    if (el !== cur) show(el);
+  });
+  // "?" icons also open on tap (phones have no hover) and on keyboard focus
+  document.addEventListener("click", e => { const q = e.target.closest && e.target.closest(".qi"); if (q) { e.preventDefault(); show(q); } });
+  document.addEventListener("focusin", e => { if (e.target.classList && e.target.classList.contains("qi")) show(e.target); });
+  document.addEventListener("focusout", e => { if (e.target === cur) hide(); });
+  document.addEventListener("mouseleave", hide);
+  window.addEventListener("hashchange", hide);   // switching pages removes the element under it
+  document.addEventListener("mousedown", hide, true);
+  window.addEventListener("scroll", hide, true);
+})();
+document.addEventListener("click", () => document.querySelectorAll(".dd.open").forEach(d => d.classList.remove("open")));
+document.addEventListener("keydown", e => { if (e.key === "Escape") document.querySelectorAll(".dd.open").forEach(d => d.classList.remove("open")); });
+
+function pager(el, total, page, per, perOptions, onPage, onPer, label = "Rows per page") {
+  const pages = Math.max(1, Math.ceil(total / per));
+  const from = total ? page * per + 1 : 0, to = Math.min(total, (page + 1) * per);
+  el.innerHTML = `
+    <div class="left">${label} <div class="dd"></div></div>
+    <div class="right">
+      <span class="info">${from}-${to} <span>of</span> ${fmt(total)}</span>
+      <button class="pbtn" data-p="0" ${page === 0 ? "disabled" : ""} title="First">${ICON.first}</button>
+      <button class="pbtn" data-p="${page - 1}" ${page === 0 ? "disabled" : ""} title="Previous">${ICON.prev}</button>
+      <button class="pbtn" data-p="${page + 1}" ${page >= pages - 1 ? "disabled" : ""} title="Next">${ICON.next}</button>
+      <button class="pbtn" data-p="${pages - 1}" ${page >= pages - 1 ? "disabled" : ""} title="Last">${ICON.last}</button>
+    </div>`;
+  dropdown(el.querySelector(".dd"), perOptions.map(n => ({ v: n, l: String(n) })), per, v => onPer(+v), { up: true });
+  el.querySelectorAll(".pbtn").forEach(b => b.onclick = () => onPage(+b.dataset.p));
+}
+
+// ---------- banner cards
+// art for banners without a featured unit (permanent / beginner)
+const PITY_CAP = { 5: 50, 7: 1 };   // Novice Convene: 50, Giveback (selector): 1, everything else: 80
+const DEFAULT_ART = { 3: "Encore", 4: "Lustrous Razor", 5: "Jianxin", 6: "Calcharo" };
+function bannerInfo(type) { const b = (DATA && DATA.banners) || {}; return b[type] || b[String(type)] || null; }
+function timeLeft(end, official) {
+  if (!end || end > "2100") return "";
+  const ms = (official ? srvToMs(end) : Date.parse(end.replace(" ", "T") + "+08:00")) - Date.now();
+  if (!(ms > 0)) return "";
+  const d = Math.floor(ms / 864e5), h = Math.floor(ms / 36e5) % 24;
+  return d > 0 ? `${d}d ${h}h left` : `${h}h left`;
+}
+function updateMore() {
+  const b = $("banners");
+  $("more").classList.toggle("hide", b.scrollTop + b.clientHeight >= b.scrollHeight - 4);
+}
+$("banners").addEventListener("scroll", updateMore);
+window.addEventListener("resize", updateMore);
+function renderBanners() {
+  const scroll = $("banners").scrollTop, mB = snapMotion($("banners"));
+  $("banners").innerHTML = pools.map(p => {
+    // featured units running right now: official notices first, wuwatracker's list as a fallback
+    const bn = bannerInfo(p.type), live = liveBanners(p.type);
+    const feat = live.length ? uniqNames(live.flatMap(b => arr(b.five))) : bn && bn.featured ? [bn.featured] : [];
+    const end = live.length ? live.map(b => b.end).sort()[0] : bn && bn.end;
+    const isWpn = (OFFICIAL_POOL[p.type] || [])[0] === "weapon";   // several weapons on one card look cluttered: show the first
+    let arts = feat.filter(n => ART[n]).slice(0, isWpn ? 1 : 3).map(n => ART[n]);
+    if (!arts.length && ART[DEFAULT_ART[p.type]]) arts = [ART[DEFAULT_ART[p.type]]];
+    if (!arts.length) {
+      const lastArt = [...p.fives].reverse().find(r => ART[r.n]) || [...p.fours].reverse().find(r => ART[r.n]);
+      if (lastArt) arts = [ART[lastArt.n]];
+    }
+    const left = end ? timeLeft(end, live.length > 0) : "";
+    const cap = PITY_CAP[p.type] || 80;
+    const art = arts.map((src, i) => `<img class="art ${/\/weapon-/.test(src) ? "wp" : ""} ${arts.length > 1 ? "m" + arts.length + " i" + i : ""}" src="${esc(src)}" alt="" loading="lazy">`).reverse().join("");
+    const tip = [p.name, feat.join(" & "), left].filter(Boolean).join(" \u00b7 ");
+    return `<button class="bcard ${p.type === state.pool ? "on" : ""}" data-t="${p.type}" title="${esc(tip)}">
+      <div class="pity">
+        <div class="g"><div class="big">${p.p5}/${cap}</div><div class="lbl">5${STAR} Pity</div></div>
+        <div class="p"><div class="big">${p.p4}/10</div><div class="lbl">4${STAR} Pity</div></div>
+      </div>
+      <div class="bfoot"><div class="bname">${esc(p.name)}</div>${left ? `<div class="bleft">${left}</div>` : ""}</div>
+      ${art}
+    </button>`;
+  }).join("") || `<div class="panel empty">No pulls found.</div>`;
+  $("banners").innerHTML = `<div class="list">${$("banners").innerHTML}</div>`;
+  $("banners").scrollTop = scroll;
+  $("banners").querySelectorAll(".bcard").forEach(b => b.onclick = () => {
+    state.pool = +b.dataset.t; state.recentPage = 0;
+    state.histPool = String(state.pool); state.histPage = 0;
+    renderAll();
+    popIn($("recent").querySelectorAll(".cell"));
+  });
+  playMotion($("banners"), mB);
+  requestAnimationFrame(updateMore);
+}
+
+// ---------- overview + luck
+function meter(label, value, pct, cap, capMuted, cls) {
+  return `<div class="meter ${cls || ""}">
+    <div class="top"><span>${label}</span><b>${value}</b></div>
+    <div class="track"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i></div>
+    ${cap ? `<div class="cap ${capMuted ? "muted" : ""}">${cap}</div>` : ""}
+  </div>`;
+}
+function renderPanels() {
+  const p = cur(); if (!p) return;
+  const mO = snapMotion($("overview")), mL = snapMotion($("luck"));
+  $("ovTitle").textContent = p.name;
+  $("overview").innerHTML = `
+    <div class="kv"><span>Total Pulls</span><b>${fmt(p.total)}</b></div>
+    <div class="kv"><span>Total Astrites</span><b>${fmt(p.total * 160)}</b></div>
+    <div class="kv g"><span>5${STAR} Pulls</span><b>${p.fives.length}</b></div>
+    <div class="kv p"><span>4${STAR} Pulls</span><b>${p.fours.length}</b></div>
+    <div class="ov-foot">Next 5${STAR} <b>${p.type === FEATURED_RES ? (p.guaranteed ? "Guaranteed" : "50/50") : "-"}</b></div>`;
+
+  const q = state.luck;
+  $("luckTitle").innerHTML = `${q}&#10022; Luck Rating`;
+  $("luckPrev").innerHTML = ICON.prev; $("luckNext").innerHTML = ICON.next;
+  $("luckPrev").disabled = q === 5; $("luckNext").disabled = q === 4;
+  let html;
+  if (q === 5) {
+    const pities = p.fives.map(f => f.pity);
+    const avg = p.avg;
+    const rate = p.total ? p.fives.length / p.total * 100 : 0;
+    html = meter(p.type === FEATURED_RES ? "Average Featured Pity" : "Average 5" + STAR + " Pity", avg == null ? "???" : avg.toFixed(2),
+      avg == null ? 0 : (1 - (avg - 1) / 79) * 100,
+      pities.length ? `Best ${Math.min(...pities)} \u00b7 Worst ${Math.max(...pities)}` : "Pull more to unlock");
+    html += meter("Pull Ratio", p.fives.length ? rate.toFixed(2) + "%" : "???", rate / 2.5 * 100,
+      p.fives.length ? `${p.fives.length} in ${fmt(p.total)} pulls` : "Pull more to unlock");
+    if (p.type === FEATURED_RES) {
+      const n = p.won + p.lost, wr = n ? p.won / n * 100 : 0;
+      html += meter("50/50 Wins", n ? wr.toFixed(1) + "%" : "???", wr, n ? `${p.won} won \u00b7 ${p.lost} lost` : "Pull more to unlock");
+    } else {
+      html += meter("5" + STAR + " Pulled", String(p.fives.length), Math.min(100, p.fives.length * 10),
+        `${80 - p.p5} pulls until hard pity`, true);
+    }
+  } else {
+    const pities = p.fours.map(f => f.pity);
+    const avg4 = pities.length ? pities.reduce((a, b) => a + b, 0) / pities.length : null;
+    const rate4 = p.total ? p.fours.length / p.total * 100 : 0;
+    const chars = p.fours.filter(f => /resonator/i.test(f.k)).length;
+    html = meter("Average 4" + STAR + " Pity", avg4 == null ? "???" : avg4.toFixed(2), avg4 == null ? 0 : (1 - (avg4 - 1) / 9) * 100,
+      pities.length ? `Best ${Math.min(...pities)} \u00b7 Worst ${Math.max(...pities)}` : "Pull more to unlock", false, "p");
+    html += meter("Pull Ratio", p.fours.length ? rate4.toFixed(2) + "%" : "???", rate4 / 15 * 100,
+      p.fours.length ? `${p.fours.length} in ${fmt(p.total)} pulls` : "Pull more to unlock", false, "p");
+    html += meter("Resonators", p.fours.length ? (chars / p.fours.length * 100).toFixed(1) + "%" : "???", p.fours.length ? chars / p.fours.length * 100 : 0,
+      p.fours.length ? `${chars} resonators \u00b7 ${p.fours.length - chars} weapons` : "Pull more to unlock", false, "p");
+  }
+  $("luck").innerHTML = html;
+  playMotion($("overview"), mO); playMotion($("luck"), mL);
+}
+$("luckPrev").onclick = () => { state.luck = 5; renderPanels(); };
+$("luckNext").onclick = () => { state.luck = 4; renderPanels(); };
+
+// ---------- recent convenes
+function renderRecent() {
+  const p = cur(); if (!p) return;
+  const list = p.rows.filter(r => state.recentQ[r.q]).reverse();
+  const pages = Math.max(1, Math.ceil(list.length / state.recentPer));
+  state.recentPage = Math.min(state.recentPage, pages - 1);
+  const slice = list.slice(state.recentPage * state.recentPer, (state.recentPage + 1) * state.recentPer);
+  $("recent").innerHTML = slice.map(r => `
+    <div class="cell q${r.q}">
+      ${avatar(r.n, r.q, { pity: r.pity, spark: r.status === "won",
+        title: `${r.n}\n${r.t}\nPity ${r.pity}${r.status === "lost" ? " \u00b7 lost 50/50" : r.status === "won" ? " \u00b7 won 50/50" : r.status === "guar" ? " \u00b7 guaranteed" : ""}` })}
+    </div>`).join("") || `<div class="empty">(no records to show)</div>`;
+  pager($("recentPager"), list.length, state.recentPage, state.recentPer, [20, 40, 80],
+    pg => { state.recentPage = pg; renderRecent(); }, per => { state.recentPer = per; state.recentPage = 0; saveFilters(); renderRecent(); }, "Items per page");
+}
+$("recentPills").querySelectorAll(".pill").forEach(b => b.onclick = () => {
+  const q = +b.dataset.q; state.recentQ[q] = !state.recentQ[q];
+  if (!state.recentQ[4] && !state.recentQ[5]) state.recentQ[q] = true;
+  $("recentPills").querySelectorAll(".pill").forEach(x => x.classList.toggle("on", !!state.recentQ[+x.dataset.q]));
+  state.recentPage = 0; saveFilters(); renderRecent();
+});
+
+// ---------- history
+function renderHistPool() {
+  dropdown($("histPool"), [{ v: "", l: "All banners" }, ...pools.map(p => ({ v: String(p.type), l: p.name }))], state.histPool,
+    v => { state.histPool = v; state.histPage = 0; FILTERS.histPool = v; saveFilters(); renderHist(); });
+}
+const TAG = { won: "Won 50/50", lost: "Lost 50/50", guar: "Guaranteed" };
+function renderHist() {
+  const q = state.histSearch.toLowerCase();
+  const list = allRows.filter(r => (!state.histPool || String(r.type) === state.histPool) && state.histQ[r.q] &&
+    (!q || String(r.n).toLowerCase().includes(q) || String(r.pool).toLowerCase().includes(q)));
+  const pages = Math.max(1, Math.ceil(list.length / state.histPer));
+  state.histPage = Math.min(state.histPage, pages - 1);
+  const slice = list.slice(state.histPage * state.histPer, (state.histPage + 1) * state.histPer);
+  $("histRows").innerHTML = slice.map(r => `
+    <tr class="q${r.q}">
+      <td class="no">${fmt(r.no)}</td>
+      <td class="name"><div class="c">${r.q >= 4 ? avatar(r.n, r.q, { cls: "sm" }) : `<span class="dot"></span>`}<span>${esc(r.n)}</span>${TAG[r.status] ? `<span class="tag ${r.status}">${TAG[r.status]}</span>` : ""}</div></td>
+      <td class="muted">${esc(r.pool)}</td>
+      <td class="num ${r.q >= 4 ? "t-" + tier(r.pity, r.q) : "muted"}">${r.q >= 4 ? r.pity : ""}</td>
+      <td class="muted">${esc(r.t)}</td>
+    </tr>`).join("") || `<tr><td colspan="5" class="empty">No results.</td></tr>`;
+  pager($("histPager"), list.length, state.histPage, state.histPer, [10, 25, 50, 100],
+    pg => { state.histPage = pg; renderHist(); }, per => { state.histPer = per; state.histPage = 0; saveFilters(); renderHist(); });
+}
+$("histPills").querySelectorAll(".pill").forEach(b => b.onclick = () => {
+  const q = +b.dataset.q; state.histQ[q] = !state.histQ[q];
+  b.classList.toggle("on", state.histQ[q]); state.histPage = 0; saveFilters(); renderHist();
+});
+$("histPills").querySelectorAll(".pill").forEach(b => b.classList.toggle("on", !!state.histQ[b.dataset.q]));
+$("recentPills").querySelectorAll(".pill").forEach(b => b.classList.toggle("on", !!state.recentQ[b.dataset.q]));
+
+$("histSearch").addEventListener("input", e => { state.histSearch = e.target.value.trim(); state.histPage = 0; renderHist(); });
+
+// ================================================================== pull planner
+// 5-star odds per pull (community estimates, not official): 0.8% until soft pity, then +4% per pull, 100% at pull 80.
+const BASE5 = 0.008, SOFT_START = 66, SOFT_STEP = 0.04, HARD5 = 80;
+const rate5 = n => n >= HARD5 ? 1 : n < SOFT_START ? BASE5 : Math.min(1, BASE5 + SOFT_STEP * (n - SOFT_START + 1));
+// P[N] = chance of having >= target featured copies after N more pulls
+function planCurve(pity, guar, weapon, target, maxN) {
+  const K = HARD5, idx = (k, g, c) => (c * 2 + g) * K + k;
+  let d = new Float64Array(K * 2 * target);
+  d[idx(pity, guar ? 1 : 0, 0)] = 1;
+  let done = 0;
+  const out = [0];
+  for (let n = 1; n <= maxN; n++) {
+    const nd = new Float64Array(d.length);
+    for (let c = 0; c < target; c++) for (let g = 0; g < 2; g++) for (let k = 0; k < K; k++) {
+      const m = d[idx(k, g, c)];
+      if (!m) continue;
+      const p = rate5(k + 1);
+      if (p < 1) nd[idx(k + 1, g, c)] += m * (1 - p);
+      const win = weapon || g ? p : p / 2;          // featured 5-star
+      if (c + 1 >= target) done += m * win; else nd[idx(0, 0, c + 1)] += m * win;
+      if (!weapon && !g) nd[idx(0, 1, c)] += m * p / 2;   // lost the 50/50 -> next one guaranteed
+    }
+    d = nd;
+    out.push(Math.min(1, done));
+  }
+  return out;
+}
+const plan = Object.assign({ b: 1, ast: "", lun: "", tides: "", tidesW: "", daily: "", days: "", goal: 1, oscB: {}, subEnd: 0, renew: true }, JSON.parse(store.get("wuwa.plan") || "{}"));
+plan.pity = 0; plan.guar = false; plan.mine = true;   // pity follows your history until you edit it
+function planFromHistory() {
+  const p = pools.find(x => x.type === plan.b);
+  plan.pity = p ? p.p5 : 0; plan.guar = !!(p && p.guaranteed && plan.b === FEATURED_RES); plan.mine = true;
+}
+const goalLabel = (w, g) => w ? "R" + g : g === 1 ? "Featured 5" + STAR : "S" + (g - 1);
+const tideKey = () => plan.b === 2 ? "tidesW" : "tides";   // Forging Tides (weapon) and Radiant Tides are separate
+const num = (v, d = 0) => { const x = parseFloat(v); return isFinite(x) ? x : d; };
+// ---------- redemption codes: the ones that work right now, and which of them this profile has used
+const rcUsed = new Set(JSON.parse(store.get("wuwa.codes") || "[]"));
+function rcList() {
+  return [].concat((DATA && DATA.codes) || []).filter(x => x && x.c).map(x => ({ c: String(x.c), ast: +x.ast || 0,
+    r: !Array.isArray(x.r) ? [] : x.r.length && !Array.isArray(x.r[0]) ? [x.r] : x.r }));
+}
+const rcUnclaimed = () => rcList().filter(x => !rcUsed.has(x.c)).reduce((a, x) => a + x.ast, 0);
+const COPY_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+const TICK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+function renderCodes() {
+  const box = $("rcPanel"); if (!box) return;
+  const L = rcList(), left = rcUnclaimed(), open = L.filter(x => !rcUsed.has(x.c)).length;
+  const help = "Codes that work right now. Redeem them in the game: pause, Settings, Other Settings, Redemption Code. The rewards arrive in your mail, which deletes them after two weeks."
+    + "\n\nMark the ones you've used. The Astrites from the rest count toward your pulls above. New codes (like the ones from livestreams) show up here once a day when the tracker runs.";
+  const rew = x => x.r.map(([n, q]) => `<span class="${/^Astrite$/.test(n) ? "rc-ast" : ""}">${esc(n)} <b>&times;${fmt(q)}</b></span>`).join("");
+  const html = `<div class="panel-head"><h2 class="hq">Redemption codes${qi(help)}</h2>
+      ${L.length ? `<span class="rc-sum${left ? "" : " done"}">${left ? `<b>${fmt(left)}</b> Astrites to claim` : open ? `${open} to redeem` : "All redeemed"}</span>` : ""}</div>
+    ${L.length ? `<div class="rc-list">${L.map(x => { const used = rcUsed.has(x.c); return `<div class="rc-row${used ? " used" : ""}">
+      <button type="button" class="rc-code" data-copy="${esc(x.c)}" aria-label="Copy ${esc(x.c)}"><span>${esc(x.c)}</span><i>${COPY_SVG}</i></button>
+      <div class="rc-rew">${rew(x)}</div>
+      <button type="button" class="sw" role="switch" aria-checked="${used}" data-code="${esc(x.c)}"><i></i><span>Used</span></button></div>`; }).join("")}</div>`
+      : `<p class="note" style="margin:0">No codes are active right now. New ones usually come with the livestream before each version update.</p>`}`;
+  if (box.innerHTML !== html) { const fresh = !box.dataset.on; box.innerHTML = html; box.dataset.on = "1"; if (fresh) popIn(box.querySelectorAll(".rc-row")); }
+}
+document.addEventListener("click", e => {
+  const cp = e.target.closest("#rcPanel [data-copy]");
+  if (cp) {
+    const t = cp.dataset.copy, done = () => {
+      cp.classList.add("ok"); cp.querySelector("i").innerHTML = TICK_SVG; cp.querySelector("span").textContent = "Copied";
+      clearTimeout(cp._t); cp._t = setTimeout(() => { cp.classList.remove("ok"); cp.querySelector("i").innerHTML = COPY_SVG; cp.querySelector("span").textContent = t; }, 1400);
+    };
+    const fallback = () => { const a = document.createElement("textarea"); a.value = t; a.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(a); a.select(); try { document.execCommand("copy"); } catch (x) { } a.remove(); done(); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, fallback); else fallback();
+    return;
+  }
+  const sw = e.target.closest("#rcPanel [data-code]");
+  if (sw) {
+    const c = sw.dataset.code;
+    if (rcUsed.has(c)) rcUsed.delete(c); else rcUsed.add(c);
+    store.set("wuwa.codes", JSON.stringify([...rcUsed]));
+    renderPlanner();
+  }
+});
+const planPct = x => x >= 1 ? "100%" : x >= .9995 ? ">99.9%" : x > 0 && x < .001 ? "<0.1%" : (x * 100).toFixed(1) + "%";
+// the planner's maths for the banner picked there (Home shows the same chance)
+function planCalc() {
+  const W = plan.b === 2;
+  const live = liveBanners(plan.b), endB = live.length ? live.map(b => b.end).sort()[0] : "";
+  const daysLeft = endB ? Math.floor((srvToMs(endB) - Date.now()) / 864e5) : -1;
+  const pity = Math.max(0, Math.min(HARD5 - 1, Math.floor(num(plan.pity)))), guar = !W && plan.guar, goal = Math.max(1, Math.min(W ? 5 : 7, plan.goal | 0));
+  // Lunite Subscription: 90 Astrites a day for 30 days, plus 300 Lunite per purchase (traded 1:1 for Astrites)
+  const D = Math.max(0, Math.floor(num(plan.days)));
+  if (plan.subEnd && plan.renew) while (plan.subEnd <= Date.now()) plan.subEnd += 30 * 864e5;   // renewed when it ran out
+  const subLeft = plan.subEnd ? Math.max(0, Math.ceil((plan.subEnd - Date.now()) / 864e5)) : 0;
+  const renewals = plan.subEnd && plan.renew && D > subLeft ? Math.ceil((D - subLeft) / 30) : 0;
+  const subAst = plan.subEnd ? 90 * (plan.renew ? D : Math.min(D, subLeft)) + 300 * renewals : 0;
+  const codeAst = rcUnclaimed();   // codes not redeemed yet
+  const ast = Math.max(0, num(plan.ast)) + Math.max(0, num(plan.lun)) + Math.max(0, num(plan.daily)) * D + subAst + codeAst;
+  const fromAst = Math.floor(ast / 160), base = Math.max(0, Math.floor(num(plan[tideKey()]))) + fromAst;
+  // Oscillated Coral: 70 per Tide, 7 per version (the limit resets with each version update);
+  // every pull earns some back (15 per 3-star weapon), so count what the pulls themselves pay for too
+  const pullsAll = pools.reduce((a, p) => a + p.total, 0), threes = allRows.filter(r => r.q === 3).length;
+  const oscPer = 15 * (pullsAll > 100 ? threes / pullsAll : .86);
+  const resets = endB && num(plan.days) > daysLeft ? 1 + Math.floor((num(plan.days) - daysLeft - 1) / 42) : 0;
+  const oscCap = Math.max(0, 7 - (plan.oscB[plan.b] || 0)) + 7 * resets;
+  const oscHave = Math.max(0, Math.floor(num(coral.osc)));
+  let fromOsc = 0;
+  for (let it = 0; it < 30; it++) {
+    const k = Math.min(oscCap, Math.floor((oscHave + oscPer * (base + fromOsc)) / 70));
+    if (k === fromOsc) break;
+    fromOsc = k;
+  }
+  const have = base + fromOsc;
+  const worst = (HARD5 - pity) + (W || guar ? 0 : HARD5) + (goal - 1) * (W ? HARD5 : 2 * HARD5);
+  const P = planCurve(pity, guar, W, goal, worst);
+  const chance = have >= worst ? 1 : P[have];
+  let avg = 0; for (let n = 0; n < worst; n++) avg += 1 - P[n];
+  const need = Math.max(0, worst - have);
+  return { W, live, endB, daysLeft, pity, guar, goal, D, subLeft, subAst, codeAst, ast, fromAst, fromOsc, have, worst, P, chance, avg, need };
+}
+function renderPlanner() {
+  renderCodes();
+  const W = plan.b === 2;
+  plan.goal = Math.max(1, Math.min(W ? 5 : 7, plan.goal | 0));
+  $("plBanner").querySelectorAll(".pill").forEach(x => x.classList.toggle("on", +x.dataset.b === plan.b));
+  $("plTidesL").textContent = W ? "Forging Tides" : "Radiant Tides";
+  $("plGuarF").style.display = W ? "none" : "";
+  const setv = (id, v) => { if (document.activeElement !== $(id)) $(id).value = v; };
+  setv("plAst", plan.ast); setv("plLun", plan.lun); setv("plTides", plan[tideKey()]); setv("plDaily", plan.daily); setv("plDays", plan.days);
+  setv("plPity", plan.pity);
+  setv("plOsc", coral.osc);
+  $("plOscBBox").innerHTML = csel('id="plOscB"', Array.from({ length: 8 }, (_, i) => [String(i), i + " of 7"]), String(plan.oscB[plan.b] || 0));
+  $("plOscBQ").dataset.tip = `${W ? "Forging" : "Radiant"} Tides you already bought with Oscillated Coral this version. The store sells 7 per version update.`;
+  // "save until the banner ends" shortcut, from the official end date
+  const live = liveBanners(plan.b), endB = live.length ? live.map(b => b.end).sort()[0] : "";
+  const daysLeft = endB ? Math.floor((srvToMs(endB) - Date.now()) / 864e5) : -1;
+  $("plDaysH").innerHTML = daysLeft >= 0 ? `<button class="lnk" id="plEnd">Until this banner ends (${daysLeft}d)</button>` : "";
+  if ($("plEnd")) $("plEnd").onclick = e => { e.preventDefault(); plan.days = String(daysLeft); renderPlanner(); };
+  const ver = live.length && live[0].version ? " (Version " + live[0].version + ")" : "";
+  const endNote = endB ? `The current banners${ver} end ${fmtSrv(endB)} server time.\n\n` : "";
+  $("plGuarBox").innerHTML = csel('id="plGuar"', [["0", "50/50"], ["1", "Guaranteed featured"]], plan.guar ? "1" : "0");
+  $("plGoalBox").innerHTML = csel('id="plGoal"', Array.from({ length: W ? 5 : 7 }, (_, i) => i + 1)
+    .map(g => [g, goalLabel(W, g) + (g > 1 ? " (" + g + " copies)" : "")]), plan.goal);
+  $("plPityQ").dataset.tip = !pools.length ? "No pull history loaded: enter your pity by hand." : "Filled in from your pull history. Change it to try other numbers.";
+  $("plPityH").innerHTML = !pools.length || plan.mine ? ""
+    : `<button class="lnk" id="plMine">Use my pull history</button>`;
+  if ($("plMine")) $("plMine").onclick = e => { e.preventDefault(); planFromHistory(); renderPlanner(); };
+
+  const { pity, guar, goal, D, subLeft, subAst, codeAst, ast, fromAst, fromOsc, have, worst, P, chance, avg, need } = planCalc();
+  setv("plSub", plan.subEnd ? subLeft : "");
+  $("plRenew").setAttribute("aria-checked", String(!!plan.renew));
+  const subDate = new Date(plan.subEnd).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  $("plSubH").textContent = !plan.subEnd ? "" : (plan.renew && subLeft ? "Renews " : subLeft ? "Ends " : "Ended ") + subDate + (subAst ? DOT + "+" + fmt(subAst) + " Astrites" : "");
+  $("plSubQ").dataset.tip = "The Lunite Subscription gives 90 Astrites a day for 30 days. Each renewal also gives 300 Lunite, counted here as 300 Astrites since you can trade them 1:1."
+    + "\n\nEnter the days left shown in the game once: it counts down on its own after that. Leave it empty if you don't have one.";
+  const at = x => { const i = P.findIndex(v => v >= x); return i < 0 ? worst : i; };
+  const pct = planPct;
+  const cls = chance >= .9 ? "t-good" : chance >= .5 ? "t-mid" : "t-bad";
+  const what = goalLabel(W, goal) + (W ? " featured weapon" : goal > 1 ? " featured resonator" : "");
+  const planHelp = endNote + (W
+    ? "The featured weapon banner always gives the featured weapon, so 80 pulls is the worst case per copy. "
+    : "The 5" + STAR + " is guaranteed by pull 80. On the featured resonator banner that 5" + STAR + " is a 50/50: if it's a standard character, the next 5" + STAR + " is guaranteed to be the featured one, so 160 pulls is the worst case. ")
+    + "Most 5" + STAR + "s drop before 80 because the odds climb from about pull 66 (soft pity). Those per-pull odds are community estimates, not official numbers.";
+  $("plTitle").innerHTML = esc("Chance for " + what) + qi(planHelp);
+
+  let html = `<div class="tiles">
+    <div class="tile hero"><span class="l">Your chance</span><span class="v ${cls}">${pct(chance)}</span><span class="s">with ${fmt(have)} pulls</span></div>
+    <div class="tile"><span class="l">Pulls you'll have</span><span class="v">${fmt(have)}</span>
+      <span class="s">${fmt(Math.floor(num(plan[tideKey()])))} Tides + ${fmt(fromAst)} from ${fmt(ast)} Astrites${num(plan.lun) > 0 ? " &amp; Lunite" : ""}${codeAst ? " (" + fmt(codeAst) + " from codes)" : ""}${fromOsc ? " + " + fromOsc + " bought with Coral" : ""}</span></div>
+    <div class="tile"><span class="l">100% guaranteed after</span><span class="v">${fmt(worst)} pulls</span>
+      <span class="s ${need ? "" : "t-good"}">${need ? fmt(need) + " more &middot; " + fmt(need * 160 - (ast % 160)) + " Astrites" : "You're covered"}</span></div>
+    <div class="tile"><span class="l">On average it takes</span><span class="v">~${fmt(Math.round(avg))} pulls</span>
+      <span class="s">with normal luck</span></div>
+  </div><h3>Milestones</h3>`;
+  [[.5, "50% chance"], [.9, "90% chance"], [1, "Guaranteed"]].forEach(([x, l]) => {
+    const n = x >= 1 ? worst : at(x), ok = have >= n;
+    html += meter(l, fmt(n) + " pulls", n ? have / n * 100 : 100,
+      ok ? "You have enough" : `${fmt(n - have)} more pulls (${fmt((n - have) * 160)} Astrites)`, !ok);
+  });
+  if (goal > 1) {
+    html += `<h3 style="margin-top:24px">Chance per copy with ${fmt(have)} pulls</h3>`;
+    for (let g = 1; g <= goal; g++) {
+      const wg = (HARD5 - pity) + (W || guar ? 0 : HARD5) + (g - 1) * (W ? HARD5 : 2 * HARD5);
+      const c = have >= wg ? 1 : planCurve(pity, guar, W, g, have)[have];
+      html += meter(goalLabel(W, g), pct(c), c * 100, "");
+    }
+  }
+  const mP = snapMotion($("plOut"));
+  $("plOut").innerHTML = html;
+  playMotion($("plOut"), mP);
+
+  store.set("wuwa.plan", JSON.stringify({ b: plan.b, ast: plan.ast, lun: plan.lun, tides: plan.tides, tidesW: plan.tidesW, daily: plan.daily, days: plan.days, goal: plan.goal, oscB: plan.oscB, subEnd: plan.subEnd, renew: plan.renew }));
+}
+$("plBanner").querySelectorAll(".pill").forEach(b => b.onclick = () => { plan.b = +b.dataset.b; planFromHistory(); renderPlanner(); });
+[["plAst", "ast"], ["plLun", "lun"], ["plTides", ""], ["plDaily", "daily"], ["plDays", "days"]].forEach(([id, k]) =>
+  $(id).addEventListener("input", e => { plan[k || tideKey()] = e.target.value; renderPlanner(); }));
+$("plPity").addEventListener("input", e => { plan.pity = e.target.value; plan.mine = false; renderPlanner(); });
+$("plOsc").addEventListener("input", e => { coral.osc = e.target.value; coralSave(); renderPlanner(); });
+// days left -> the end date (at a daily reset), so the count goes down by itself
+$("plSub").addEventListener("input", e => {
+  const v = e.target.value;
+  if (v === "") plan.subEnd = 0;
+  else {
+    const off = srvHours * 36e5, now = Date.now(), srv = new Date(now + off);
+    let reset = Date.UTC(srv.getUTCFullYear(), srv.getUTCMonth(), srv.getUTCDate(), 4) - off;
+    if (reset <= now) reset += 864e5;
+    plan.subEnd = reset + (Math.max(0, Math.floor(num(v))) - 1) * 864e5;
+  }
+  renderPlanner();
+});
+$("plRenew").onclick = () => { plan.renew = !plan.renew; renderPlanner(); };
+$("view-planner").addEventListener("change", e => {
+  if (e.target.id === "plGuar") { plan.guar = e.target.value === "1"; plan.mine = false; renderPlanner(); }
+  else if (e.target.id === "plGoal") { plan.goal = +e.target.value; renderPlanner(); }
+  else if (e.target.id === "plOscB") { plan.oscB[plan.b] = +e.target.value; renderPlanner(); }
+});
+
+// ================================================================== collection
+// Rarity for characters you haven't pulled (pulled ones use the rarity from your history). Add new 4-stars here.
+const FOUR_STAR_RES = ["Aalto", "Baizhi", "Buling", "Chixia", "Danjin", "Lumi", "Mortefi", "Sanhua", "Taoqi", "Yangyang", "Yuanwu", "Youhu"];
+const NOT_UNITS = /stay tuned|powershell/i;
+const coll = { kind: "res", unowned: false, edit: false, q: "", adj: JSON.parse(store.get("wuwa.collection") || "{}"), wr: JSON.parse(store.get("wuwa.wrank") || "{}") };
+// Weapons: every pull is its own copy (each R1) until you refine one with the others, as in the game.
+// coll.wr[key] = the rank you refined your main copy to; the copies it took are used up, the rest stay spare.
+const wRank = x => Math.max(1, Math.min(5, x.count, +coll.wr[x.k] || 1));
+const wSpare = x => Math.max(0, x.count - wRank(x));
+// Corals: what you have now, and Wavebands bought with Afterglow Coral (key -> count; they add to the Collection)
+const coral = Object.assign({ have: "", osc: "", wb: {} }, JSON.parse(store.get("wuwa.coral") || "{}"));
+const coralSave = () => store.set("wuwa.coral", JSON.stringify({ have: coral.have, osc: coral.osc, wb: coral.wb }));
+function collItems() {
+  const m = {};
+  pools.forEach(p => p.rows.forEach(r => {
+    if (r.q < 4) return;
+    const k = nameKey(r.n);
+    (m[k] = m[k] || { k, name: r.n, q: r.q, weapon: !/resonator/i.test(r.k), pulled: 0 }).pulled++;
+  }));
+  Object.entries((DATA && DATA.roster) || {}).forEach(([k, v]) => {
+    if (v.weapon || m[k] || NOT_UNITS.test(v.name)) return;
+    m[k] = { k, name: v.name, q: FOUR_STAR_RES.includes(v.name) ? 4 : 5, weapon: false, pulled: 0 };
+  });
+  // every 4- and 5-star weapon too, so ones from the story, events or the shop can be added by hand
+  Object.entries(weaponTable()).forEach(([k, v]) => {
+    if (m[k] || v.q < 4) return;
+    m[k] = { k, name: v.n, q: v.q, weapon: true, pulled: 0 };
+  });
+  return Object.values(m).map(x => Object.assign(x, { wb: coral.wb[x.k] || 0, count: Math.max(0, x.pulled + (coral.wb[x.k] || 0) + (coll.adj[x.k] || 0)) }));
+}
+function renderCollection() {
+  const items = collItems(), W = coll.kind === "wp", q = coll.q.toLowerCase();
+  $("coKind").querySelectorAll(".pill").forEach(x => x.classList.toggle("on", x.dataset.k === coll.kind));
+  $("coUnowned").classList.toggle("on", coll.unowned);
+  $("coEdit").classList.toggle("on", coll.edit);
+  $("coEdit").querySelector("span").textContent = coll.edit ? "Done" : "Edit";
+  $("coEdit").querySelector("path").setAttribute("d", coll.edit ? "M4.5 12.5 9.5 17.5 19.5 6.5" : "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z");   // tick while editing, pencil otherwise
+  $("coReset").style.display = coll.edit ? "" : "none";
+  const res = items.filter(x => !x.weapon), wps = items.filter(x => x.weapon);
+  const own = l => l.filter(x => x.count > 0);
+  const mC = snapMotion($("coChips"));
+  $("coChips").innerHTML = [
+    [own(res.filter(x => x.q === 5)).length, "5" + STAR + " Resonators", "g"],
+    [own(res.filter(x => x.q === 4)).length, "4" + STAR + " Resonators", ""],
+    [own(wps.filter(x => x.q === 5)).length, "5" + STAR + " Weapons", "g"],
+  ].map(([b, s, c]) => `<div class="chip ${c}"><b>${b}</b><small>${s}</small></div>`).join("");
+  const list = (W ? wps : res).filter(x => (x.count > 0 || coll.unowned) && (!q || x.name.toLowerCase().includes(q)));
+  const max = W ? 5 : 7;
+  const card = x => {
+    const rank = x.count ? (W ? "R" + wRank(x) : "S" + Math.min(6, x.count - 1)) : "";
+    const extra = W ? 0 : Math.max(0, x.count - max), a = coll.adj[x.k] || 0;
+    const tip = `${x.name} - pulled ${x.pulled}${x.wb ? ", " + x.wb + " bought with Coral" : ""}${a ? ", manual " + (a > 0 ? "+" : "") + a : ""}${extra ? ", " + extra + " extra beyond max" : ""}`;
+    return `<div class="ci q${x.q} ${x.count ? "" : "off"}" title="${esc(tip)}">
+      ${rank ? `<span class="rk ${(W ? wRank(x) >= 5 : x.count >= max) ? "max" : ""}">${rank}</span>` : ""}
+      ${avatar(x.name, x.q)}
+      <div class="nm">${esc(x.name)}</div>
+      <div class="adj ${a ? "ed" : ""}"><button data-k="${esc(x.k)}" data-d="-1" title="One less">&minus;</button><span>&times;${x.count}${extra ? " (+" + extra + ")" : ""}</span><button data-k="${esc(x.k)}" data-d="1" title="One more">+</button></div>
+      ${W && x.count > 1 ? `<div class="adj rk-adj ${coll.wr[x.k] > 1 ? "ed" : ""}"><button data-k="${esc(x.k)}" data-r="-1" title="Lower rank" ${wRank(x) <= 1 ? "disabled" : ""}>&minus;</button><span>R${wRank(x)}</span><button data-k="${esc(x.k)}" data-r="1" title="Refine with a spare copy" ${wRank(x) >= Math.min(5, x.count) ? "disabled" : ""}>+</button></div>` : ""}
+    </div>`;
+  };
+  // view mode: big portrait card, S-level up top, one pip per chain / rank
+  const big = x => {
+    const rank = x.count ? (W ? "R" + wRank(x) : "S" + Math.min(6, x.count - 1)) : "";
+    const lit = W ? (x.count ? wRank(x) : 0) : Math.max(0, Math.min(6, x.count - 1));
+    const extra = W ? 0 : Math.max(0, x.count - max), spare = W && x.count ? wSpare(x) : 0;
+    const art = ART[x.name], icon = ICONS[x.name];
+    const pic = art ? `<img class="pic ${W ? "wp" : ""}" src="${esc((DATA.thumbs && DATA.thumbs[art]) || art)}" alt="" loading="lazy" decoding="async">`
+      : icon ? `<img class="pic ${W ? "wp" : "ic"}" src="${esc(icon)}" alt="" loading="lazy">`
+      : `<span class="ini">${esc(x.name.slice(0, 1))}</span>`;
+    const tip = W && !x.count ? `${x.name} - not owned` : W ? `${x.name} - ${x.count === 1 ? "1 copy" : x.count + " copies"}: ${rank}${spare ? " and " + spare + " more at R1" : ""}. Set the rank you refined it to in Edit.`
+      : `${x.name}${rank ? " - " + rank : " - not owned"}${x.count ? " (" + x.count + (x.count === 1 ? " copy" : " copies") + ")" : ""}`;
+    const bdAttr = W ? "" : ` data-build="${esc(x.k)}"`, bdTag = !W && BUILDS[x.k] ? `<span class="cv-bd">Build</span>` : "";
+    return `<div class="cv q${x.q} ${x.count ? "" : "off"}" title="${esc(W ? tip : tip + DOT + "click to edit their build")}"${bdAttr}>${pic}${bdTag}
+      ${rank ? `<span class="cv-rank ${(W ? wRank(x) >= 5 : x.count >= max) ? "max" : ""}">${rank}</span>` : ""}
+      <div class="cv-foot"><div class="cv-name">${esc(x.name)}</div>
+        <div class="pips">${Array.from({ length: W ? 5 : 6 }, (_, i) => `<i class="${i < lit ? "on" : ""}"></i>`).join("")}</div>
+        ${extra ? `<div class="cv-x">+${extra} extra ${extra === 1 ? "copy" : "copies"}</div>` : ""}${spare ? `<div class="cv-x">+${spare} more ${spare === 1 ? "copy" : "copies"} at R1</div>` : ""}</div>
+    </div>`;
+  };
+  const sec = (q5) => {
+    const l = list.filter(x => x.q === q5).sort((a, b) => (b.count > 0) - (a.count > 0) || b.count - a.count || a.name.localeCompare(b.name));
+    if (!l.length) return "";
+    const got = l.filter(x => x.count > 0).length;
+    return `<div class="coll-sec"><h3>${q5}${STAR} ${W ? "Weapons" : "Resonators"} &middot; ${got}${coll.unowned ? " / " + l.length : ""}</h3>
+      <div class="coll ${coll.edit ? "" : "big"}">${l.map(coll.edit ? card : big).join("")}</div></div>`;
+  };
+  $("coList").innerHTML = sec(5) + sec(4) || `<div class="empty" style="text-align:center">Nothing to show.</div>`;
+  playMotion($("coChips"), mC);
+  // cards animate in when the tab, the unowned filter or edit mode changes (not on every +/- or search letter)
+  const sig = coll.kind + "|" + coll.unowned + "|" + coll.edit;
+  if (coll.sig && sig !== coll.sig) popIn($("coList").querySelectorAll(".cv, .ci"));
+  coll.sig = sig;
+  renderCoral(); renderWavebands();
+}
+$("coList").addEventListener("click", e => {   // view mode: a resonator card opens their build
+  const c = !coll.edit && e.target.closest(".cv[data-build]");
+  if (c) location.hash = "#build/" + c.dataset.build;
+});
+$("coList").addEventListener("click", e => {
+  const b = e.target.closest("button[data-k]"); if (!b) return;
+  const it = collItems().find(x => x.k === b.dataset.k); if (!it) return;
+  if (b.dataset.r) {   // weapon rank: refine the main copy with a spare one, or undo that
+    const r = Math.max(1, Math.min(5, it.count, wRank(it) + +b.dataset.r));
+    if (r > 1) coll.wr[it.k] = r; else delete coll.wr[it.k];
+    store.set("wuwa.wrank", JSON.stringify(coll.wr)); renderCollection(); return;
+  }
+  const a = (coll.adj[it.k] || 0) + +b.dataset.d;
+  if (it.pulled + it.wb + a < 0) return;
+  if (a) coll.adj[it.k] = a; else delete coll.adj[it.k];
+  store.set("wuwa.collection", JSON.stringify(coll.adj));
+  renderCollection();
+});
+$("coKind").querySelectorAll(".pill").forEach(b => b.onclick = () => { coll.kind = b.dataset.k; renderCollection(); });
+$("coUnowned").onclick = () => { coll.unowned = !coll.unowned; renderCollection(); };
+// Edit keeps a copy of the counts as they were; Done keeps the changes, Cancel puts that copy back.
+// Either way a bar at the bottom can undo it for a few seconds.
+const collSnap = () => JSON.stringify({ adj: coll.adj, wr: coll.wr });
+const collChanged = () => coll.snap != null && collSnap() !== coll.snap;
+const collLoad = snap => { const o = JSON.parse(snap); coll.adj = o.adj; coll.wr = o.wr; store.set("wuwa.collection", JSON.stringify(coll.adj)); store.set("wuwa.wrank", JSON.stringify(coll.wr)); };
+$("coEdit").onclick = () => {
+  if (!coll.edit) { coll.snap = collSnap(); coll.edit = true; renderCollection(); return; }
+  const before = coll.snap, changed = collChanged();
+  coll.edit = false; coll.snap = null; renderCollection();
+  if (changed) undoBar("Collection changes saved", () => { collLoad(before); renderCollection(); });
+};
+$("coReset").onclick = () => {
+  if (!coll.edit) return;
+  if (!collChanged()) { coll.edit = false; coll.snap = null; renderCollection(); return; }   // nothing to drop
+  const before = coll.snap, edited = collSnap();
+  collLoad(before); coll.edit = false; coll.snap = null; renderCollection();
+  undoBar("Changes discarded", () => { collLoad(edited); renderCollection(); });
+};
+$("coSearch").addEventListener("input", e => { coll.q = e.target.value.trim(); renderCollection(); });
+
+// ---------- Corals, with the official rules ("Convene Details"):
+// 5-star resonator 15 Afterglow (40 from the 8th copy), 4-star resonator 3 (8 from the 8th), 5-star weapon 15,
+// 4-star weapon 3, +30 when a featured-banner 5-star isn't the featured one; 3-star weapon 15 Oscillated.
+function coralEarned() {
+  const copies = {}; let ag = 0, osc = 0;
+  Object.entries(coll.adj).forEach(([k, a]) => { if (a > 0) copies[k] = a; });   // copies you added by hand count as owned
+  [...allRows].reverse().forEach(r => {                                          // oldest first
+    if (r.q === 3) { osc += 15; return; }
+    if (!/resonator/i.test(r.k)) { ag += r.q === 5 ? 15 : r.q === 4 ? 3 : 0; return; }
+    const k = nameKey(r.n), n = copies[k] = (copies[k] || 0) + 1;
+    ag += r.q === 5 ? (n <= 7 ? 15 : 40) : r.q === 4 ? (n <= 7 ? 3 : 8) : 0;
+    if (r.status === "lost") ag += 30;
+  });
+  return { ag, osc };
+}
+function renderCoral() {
+  if (!$("crHave")) {
+    $("crPanel").innerHTML = `<div class="panel-head"><h2 class="hq">Corals${qi("Earned is worked out from your pulls with the official rules: 15 per 5" + STAR + " resonator (40 from the 8th copy), 3 per 4" + STAR + " resonator (8 from the 8th), 15 per 5" + STAR + " weapon, 3 per 4" + STAR + " weapon, and 30 extra for each lost 50/50. Oscillated: 15 per 3" + STAR + " weapon.\n\nEnter the Afterglow you have now to see how much you've spent.\n\nOscillated Coral buys Radiant, Forging and Lustrous Tides: 70 each, up to 7 of each per version update. The Planner counts them in.")}</h2></div><div id="crTiles"></div>
+      <div class="form"><label class="field"><span>Afterglow you have now</span><input class="inp" id="crHave" type="number" min="0" step="1" placeholder="Check your inventory"></label>
+        <label class="field"><span>Oscillated you have now</span><input class="inp" id="crOsc" type="number" min="0" step="1" placeholder="Check your inventory"></label></div>`;
+    $("crHave").addEventListener("input", e => { coral.have = e.target.value; coralSave(); renderCoral(); });
+    $("crOsc").addEventListener("input", e => { coral.osc = e.target.value; coralSave(); renderCoral(); });
+  }
+  if (document.activeElement !== $("crHave")) $("crHave").value = coral.have;
+  if (document.activeElement !== $("crOsc")) $("crOsc").value = coral.osc;
+  const oh = coral.osc === "" ? null : Math.max(0, Math.floor(num(coral.osc)));
+  const { ag, osc } = coralEarned(), have = coral.have === "" ? null : Math.max(0, num(coral.have)), spent = have == null ? null : ag - have;
+  const mT = snapMotion($("crTiles"));
+  $("crTiles").innerHTML = `<div class="tiles t3">
+    <div class="tile"><span class="l">Afterglow earned</span><span class="v g">${fmt(ag)}</span><span class="s">from your pulls</span></div>
+    <div class="tile"><span class="l">Afterglow spent</span><span class="v">${spent == null ? "?" : fmt(Math.max(0, spent))}</span><span class="s">${spent == null ? "enter what you have" : spent < 0 ? "more than pulls gave" : "so far"}</span></div>
+    <div class="tile"><span class="l">Oscillated earned</span><span class="v">${fmt(osc)}</span><span class="s">${oh == null ? "from your pulls" : `you have ${fmt(oh)}: ${Math.floor(oh / 70)} ${Math.floor(oh / 70) === 1 ? "Tide" : "Tides"}`}</span></div>
+  </div>`;
+  playMotion($("crTiles"), mT);
+}
+function renderWavebands() {
+  const items = collItems(), byK = {};
+  items.forEach(x => byK[x.k] = x);
+  const rows = Object.keys(coral.wb).filter(k => coral.wb[k] > 0 && byK[k]).sort((a, b) => byK[a].name.localeCompare(byK[b].name));
+  const opts = items.filter(x => !x.weapon && x.q === 5 && !STANDARD_5.includes(x.name) && !/rover/i.test(x.name) && !coral.wb[x.k])
+    .sort((a, b) => a.name.localeCompare(b.name)).map(x => [x.k, x.name]);
+  $("wbPanel").innerHTML = `<div class="panel-head"><h2 class="hq">Wavebands bought with Corals${qi("Your pull history can't see Wavebands bought in the Afterglow Coral store, so add them here: each one counts as a copy in your Collection.\n\nThe store sells up to 2 Wavebands of each featured 5" + STAR + " while their banner runs.")}</h2></div>
+    ${rows.length ? `<div class="wb-list">${rows.map(k => `<div class="wb-row">${avatar(byK[k].name, 5)}<span class="nm">${esc(byK[k].name)}</span>
+      <div class="adj"><button data-wb="${esc(k)}" data-d="-1" title="One less">&minus;</button><span>&times;${coral.wb[k]}</span><button data-wb="${esc(k)}" data-d="1" title="One more">+</button></div></div>`).join("")}</div>`
+      : `<p class="note" style="margin:0 0 16px">None yet.</p>`}
+    <div class="field"><span>Add a resonator</span>${csel('id="wbPick"', [["", "Pick a resonator"], ...opts], "")}</div>`;
+}
+$("wbPanel").addEventListener("click", e => {
+  const b = e.target.closest("button[data-wb]"); if (!b) return;
+  const n = (coral.wb[b.dataset.wb] || 0) + +b.dataset.d;
+  if (n > 0) coral.wb[b.dataset.wb] = n; else delete coral.wb[b.dataset.wb];
+  coralSave(); renderCollection();
+});
+$("wbPanel").addEventListener("change", e => {
+  if (e.target.id !== "wbPick" || !e.target.value) return;
+  coral.wb[e.target.value] = 1; coralSave(); renderCollection();
+});
+
+const DOT = " " + String.fromCharCode(183) + " ";
+// help icon: the text shows in the tooltip on hover / tap
+const qi = (text, id) => `<i class="qi" tabindex="0" role="img" aria-label="Help"${id ? ` id="${id}"` : ""} data-tip="${esc(text)}">?</i>`;
+const labelQ = (label, text, id) => `<span class="hq"><b title="${esc(label)}">${label}</b>${qi(text, id)}</span>`;
+// ================================================================== echo swap checker
+const ELEMENTS = ["Glacio", "Fusion", "Electro", "Aero", "Spectro", "Havoc"];
+// substats: key, label, max roll (max roll is only used for the "rolls" count)
+const SUBS = [["cr", "Crit Rate %", 10.5], ["cd", "Crit DMG %", 21], ["atkP", "ATK %", 11.6], ["atkF", "ATK", 60],
+  ["hpP", "HP %", 11.6], ["hpF", "HP", 580], ["defP", "DEF %", 14.7], ["defF", "DEF", 70], ["er", "Energy Regen %", 12.4],
+  ["basic", "Basic Attack DMG %", 11.6], ["heavy", "Heavy Attack DMG %", 11.6], ["skill", "Resonance Skill DMG %", 11.6],
+  ["lib", "Resonance Liberation DMG %", 11.6]];
+// every value a substat can roll: they come in fixed steps (wutheringwaves.fandom.com/wiki/Echo/Stats)
+const P8 = [6.4, 7.1, 7.9, 8.6, 9.4, 10.1, 10.9, 11.6];
+const ROLLS = { cr: [6.3, 6.9, 7.5, 8.1, 8.7, 9.3, 9.9, 10.5], cd: [12.6, 13.8, 15, 16.2, 17.4, 18.6, 19.8, 21],
+  atkP: P8, hpP: P8, basic: P8, heavy: P8, skill: P8, lib: P8, atkF: [30, 40, 50, 60], defF: [40, 50, 60, 70],
+  hpF: [320, 360, 390, 430, 470, 510, 540, 580], defP: [8.1, 9, 10, 10.9, 11.8, 12.8, 13.8, 14.7], er: [6.8, 7.6, 8.4, 9.2, 10, 10.8, 11.6, 12.4] };
+function rollOpts(k, v) {
+  if (!ROLLS[k]) return [["", "-"]];
+  const pct = /%$/.test((SUBS.find(x => x[0] === k) || [0, ""])[1]);
+  const lab = x => pct ? x.toFixed(1) + "%" : String(x);
+  const out = [["", "Value"], ...ROLLS[k].map(x => [String(x), lab(x)])];
+  if (v !== "" && v != null && !ROLLS[k].includes(num(v, NaN))) out.push([String(v), lab(num(v))]);   // an older typed-in value
+  return out;
+}
+// main stats per cost at +25 (5-star echo), and the fixed second main stat
+const MAINS = {
+  4: [["cr", 22], ["cd", 44], ["atkP", 33], ["hpP", 33], ["defP", 41.8], ["heal", 26.4]],
+  3: [["atkP", 30], ["hpP", 30], ["defP", 38], ["er", 32], ...ELEMENTS.map(e => ["el:" + e, 30])],
+  1: [["atkP", 18], ["hpP", 22.8], ["defP", 18]],
+};
+const SECOND = { 4: ["atkF", 150], 3: ["atkF", 100], 1: ["hpF", 2280] };
+const STAT_LABEL = Object.assign({ heal: "Healing Bonus %" }, ...SUBS.map(([k, l]) => ({ [k]: l })),
+  ...ELEMENTS.map(e => ({ ["el:" + e]: e + " DMG %" })));
+const SCALE_LABEL = { atk: "ATK", hp: "HP", def: "DEF" };
+
+// Each resonator's element and Lv 90 base HP / ATK / DEF (newer guides' numbers are read live, see defaultKit).
+// Everything else about how they're built (scaling stat, healer, damage split, Energy Regen, weapon) comes from their build guide.
+const KITS = {
+  "Aalto": ["Aero", 9850, 262, 1075],
+  "Aemeath": ["Fusion", 11025, 425, 1148],
+  "Augusta": ["Electro", 10300, 462, 1112],
+  "Baizhi": ["Glacio", 12812, 212, 1002],
+  "Brant": ["Fusion", 11675, 375, 1307],
+  "Buling": ["Electro", 10625, 225, 1258],
+  "Calcharo": ["Electro", 10500, 437, 1185],
+  "Camellya": ["Havoc", 10325, 450, 1161],
+  "Cantarella": ["Havoc", 11600, 400, 1099],
+  "Carlotta": ["Glacio", 12450, 462, 1197],
+  "Cartethyia": ["Aero", 14800, 312, 611],
+  "Changli": ["Fusion", 10387, 462, 1099],
+  "Chisa": ["Havoc", 10775, 437, 1136],
+  "Chixia": ["Fusion", 9087, 300, 953],
+  "Ciaccona": ["Aero", 12237, 375, 1197],
+  "Danjin": ["Havoc", 9437, 262, 1148],
+  "Denia": ["Fusion", 11025, 425, 1148],
+  "Encore": ["Fusion", 10512, 425, 1246],
+  "Galbrena": ["Fusion", 10300, 462, 1112],
+  "Hiyuki": ["Glacio", 10300, 462, 1112],
+  "Hsin": ["Electro", 10300, 462, 1112],
+  "Iuno": ["Aero", 10525, 450, 1124],
+  "Jianxin": ["Aero", 14112, 337, 1124],
+  "Jingran": ["Fusion", 15375, 312, 0],
+  "Jinhsi": ["Spectro", 10825, 412, 1258],
+  "Jiyan": ["Aero", 10487, 437, 1185],
+  "Lily": ["Spectro", 16712, 287, 1099],
+  "Lingyang": ["Glacio", 10387, 437, 1209],
+  "Lucilla": ["Glacio", 12237, 375, 1197],
+  "Lucy": ["Spectro", 11025, 425, 1148],
+  "Lumi": ["Electro", 8500, 337, 879],
+  "Lupa": ["Fusion", 11912, 387, 1185],
+  "Luuk Herssen": ["Spectro", 10300, 462, 1112],
+  "Lynae": ["Spectro", 12237, 375, 1197],
+  "Mornye": ["Fusion", 15375, 287, 1356],
+  "Mortefi": ["Fusion", 10025, 250, 1136],
+  "Phoebe": ["Spectro", 10825, 412, 1258],
+  "Phrolova": ["Havoc", 10775, 437, 1136],
+  "Qingxiao": ["Aero", 10300, 462, 1112],
+  "Qiuyuan": ["Aero", 12237, 375, 1197],
+  "Rebecca": ["Electro", 11600, 400, 1173],
+  "Roccia": ["Havoc", 12250, 375, 1197],
+  "Rover (Aero)": ["Aero", 10775, 437, 1136],
+  "Rover (Electro)": ["Electro", 10775, 437, 1136],
+  "Rover (Havoc)": ["Havoc", 10825, 412, 1258],
+  "Rover (Spectro)": ["Spectro", 11400, 375, 1368],
+  "Sanhua": ["Glacio", 10062, 275, 941],
+  "Shorekeeper": ["Spectro", 16712, 287, 1099],
+  "Sigrika": ["Aero", 10775, 437, 1136],
+  "Suisui": ["Glacio", 16712, 287, 1099],
+  "Suoming": ["Electro", 10300, 462, 1112],
+  "Taoqi": ["Havoc", 8950, 225, 1564],
+  "Verina": ["Spectro", 14237, 337, 1099],
+  "Xiangli Yao": ["Electro", 10625, 425, 1222],
+  "Yangyang: Xuanling": ["Havoc", 11025, 425, 1148],
+  "Yangyang": ["Aero", 10200, 250, 1099],
+  "Yinlin": ["Electro", 11000, 400, 1283],
+  "Youhu": ["Glacio", 9975, 262, 1051],
+  "Yuanwu": ["Electro", 8525, 225, 1637],
+  "Zani": ["Spectro", 10775, 437, 1136],
+  "Zhezhi": ["Glacio", 12250, 375, 1197],
+};
+function defaultKit(name) {
+  const k = KITS[name], c = g8Char(name), gb = g8Build(name), ge = g8Er(name);   // e.g. Suisui: HP, healer, 260% Energy Regen
+  const base = c && (c.base || []).length === 3 ? c.base.map(Number) : k ? k.slice(1, 4) : null;
+  const heal = !!(gb && gb.mains && gb.mains.some(g => g.includes("heal")));   // their guide puts Healing Bonus on an echo
+  const wpn = ownWeapon(name) || (gb && gb.wpn[0]) || "", ws = wpn ? wStats(wpn) : null;
+  return Object.assign({ el: k ? k[0] : "Spectro", stat: (gb && gb.scale) || "atk", role: heal ? "heal" : "dps", b: 25, h: 25, s: 25, l: 25,
+    er: ge || "", erRef: ge || 0, hp: base ? base[0] : 0, atk: base ? base[1] : 0, def: base ? base[2] : 0,
+    wpn: ws ? wpn : "", wpnAtk: ws ? +ws.atk || 0 : 0, sig: !!ownWeapon(name), known: !!(k && base) }, g8Shares(name) || {});
+}
+// base stat = the character's own stat at Lv 90 (+ the weapon's ATK for ATK scalers); no echoes
+function ecBaseParts(kit, S) {
+  const d = KITS[EC.cur] ? defaultKit(EC.cur) : kit;
+  const ownDef = d.known ? (kit.stat === "hp" ? d.hp : kit.stat === "def" ? d.def : d.atk) || 0 : 0;
+  const own = S.cbase != null && S.cbase !== "" ? num(S.cbase) : ownDef;
+  const hasSig = kit.stat === "atk" && !!d.known && !!d.wpn, sigOn = hasSig && S.sig !== false;
+  const w = kit.stat !== "atk" ? 0 : sigOn ? num(d.wpnAtk) : num(S.wpnAtk);
+  return { d, own, ownDef, hasSig, sigOn, w, base: own + w };
+}
+const newEcho = cost => ({ cost, main: MAINS[cost][0][0], mainV: MAINS[cost][0][1], secV: SECOND[cost][1], subs: [0, 1, 2, 3, 4].map(() => ({ k: "", v: "" })) });
+// a substat can only be on an echo once (the game never rolls the same one twice)
+const subTaken = (e, k, j) => !!k && e.subs.some((s, i) => i !== j && s.k === k);
+const subOptsFor = (e, j) => [["", "(empty)"], ...SUBS.filter(([k]) => !subTaken(e, k, j)).map(([k, l]) => [k, l])];
+// echoes saved before that rule: a repeat is cleared (the first one stays)
+const dedupeSubs = e => { let ch = false; (e && e.subs || []).forEach((s, j) => { if (subTaken({ subs: e.subs.slice(0, j) }, s.k, -1)) { s.k = ""; s.v = ""; ch = true; } }); return ch; };
+let EC = {};
+try { EC = JSON.parse(store.get("wuwa.echo") || "{}") || {}; } catch (e) {}
+EC.chars = EC.chars || {}; EC.kits = EC.kits || {};
+if (Object.values(EC.chars).map(c => [dedupeSubs(c && c.A), dedupeSubs(c && c.B)].some(Boolean)).some(Boolean)) store.set("wuwa.echo", JSON.stringify(EC));
+EC.cur = EC.cur || "Jiyan";
+const ecSave = () => store.set("wuwa.echo", JSON.stringify(EC));
+const ecKey = () => nameKey(EC.cur);
+const ecKit = () => EC.kits[ecKey()] || defaultKit(EC.cur);
+function ecChar() {
+  const k = ecKey();
+  return EC.chars[k] = EC.chars[k] || { S: {}, A: newEcho(4), B: newEcho(4) };
+}
+function ecNames() {
+  const m = new Map();   // one entry per character, preferring the spelling used in KITS
+  const add = n => { if (n && !m.has(nameKey(n))) m.set(nameKey(n), n); };
+  Object.keys(KITS).forEach(add);
+  Object.values((DATA && DATA.roster) || {}).forEach(v => { if (!v.weapon && !NOT_UNITS.test(v.name) && !/rover/i.test(v.name)) add(v.name); });
+  Object.keys(EC.kits).forEach(k => { const c = EC.kits[k]; if (c && c.name) add(c.name); });
+  add(EC.cur);
+  return [...m.values()].sort((a, b) => a.localeCompare(b));
+}
+
+// sum of the stats one echo gives (element DMG only counts if it matches the character)
+function echoVec(e, el) {
+  const v = {};
+  const add = (k, x) => {
+    x = parseFloat(x);
+    if (!k || !isFinite(x)) return;
+    if (k.indexOf("el:") === 0) { if (k.slice(3) === el) v.elem = (v.elem || 0) + x; return; }
+    v[k] = (v[k] || 0) + x;
+  };
+  add(e.main, e.mainV); add(SECOND[e.cost][0], e.secV);
+  e.subs.forEach(s => add(s.k, s.v));
+  return v;
+}
+// damage (or healing) of the build, with one echo's stats taken off and another's put on
+function evalBuild(S, kit, minus, plus) {
+  const g = k => num(S[k]) - (minus[k] || 0) + (plus[k] || 0);
+  const st = kit.stat, base = ecBaseParts(kit, S).base;
+  const total = num(S.total) - (minus[st + "F"] || 0) - base * (minus[st + "P"] || 0) / 100 + (plus[st + "F"] || 0) + base * (plus[st + "P"] || 0) / 100;
+  const cr = g("cr"), cd = g("cd"), er = g("er"), heal = g("heal"), elem = g("elem");
+  const sh = [["basic", num(kit.b)], ["heavy", num(kit.h)], ["skill", num(kit.s)], ["lib", num(kit.l)]];
+  const sum = sh.reduce((a, x) => a + Math.max(0, x[1]), 0);
+  const typed = sum ? sh.reduce((a, x) => a + Math.max(0, x[1]) * g(x[0]), 0) / sum : 0;
+  const crit = 1 + Math.min(100, Math.max(0, cr)) / 100 * (cd / 100 - 1);
+  let out;
+  if (kit.role === "heal") out = total * (1 + heal / 100);
+  else out = total * (1 + (elem + typed) / 100) * crit;
+  // one hit of each attack type at a 100% multiplier (average crit, before enemy DEF and RES)
+  const types = sh.map(([k, share]) => ({ k, share: sum ? Math.max(0, share) / sum * 100 : 0, own: g(k), bonus: elem + g(k), hit: total * (1 + (elem + g(k)) / 100) * crit }));
+  return { out, total, cr, cd, er, heal, elem, dmg: elem + typed, types };
+}
+
+// ---------- Sonata sets: which piece counts give a bonus, what it does, and which bonuses are plain stats
+const setFx = n => (n && DATA && DATA.setFx && DATA.setFx[n]) || null;
+function setTiers(n) {   // e.g. [2, 5] for Havoc Eclipse, [3] for Dream of the Lost
+  const fx = setFx(n);
+  if (fx) { const t = Object.keys(fx).map(Number).filter(x => x > 0).sort((a, b) => a - b); if (t.length) return t; }
+  const p = (SONATAS.find(s => s[0] === n) || [n, 2])[1];
+  return p === 2 ? [2, 5] : [p];
+}
+const FX_STAT = [[/^(Glacio|Fusion|Electro|Aero|Spectro|Havoc) DMG( Bonus)?$/i, s => "el:" + s.split(" ")[0][0].toUpperCase() + s.split(" ")[0].slice(1).toLowerCase()],
+  [/^ATK$/i, "atkP"], [/^HP$/i, "hpP"], [/^DEF$/i, "defP"], [/^Energy Regen$/i, "er"], [/^Healing( Bonus)?$/i, "heal"],
+  [/^Crit\.? Rate$/i, "cr"], [/^Crit\.? DMG$/i, "cd"], [/^Basic Attack DMG( Bonus)?$/i, "basic"], [/^Heavy Attack DMG( Bonus)?$/i, "heavy"],
+  [/^Resonance Skill DMG( Bonus)?$/i, "skill"], [/^Resonance Liberation DMG( Bonus)?$/i, "lib"]];
+// a bonus that is only stats with no condition ("Havoc DMG +10%.") becomes a stat vector; anything else returns null
+function fxVec(text, el) {
+  const parts = String(text || "").trim().replace(/\.$/, "").split(/\.\s+|;\s*|,\s*(?:and\s+)?|\s+and\s+/);
+  const v = {};
+  for (const p of parts) {
+    const m = /^(.+?)\s*\+\s*(\d+(?:\.\d+)?)%$/.exec(p.trim());
+    const hit = m && FX_STAT.find(([re]) => re.test(m[1].trim()));
+    if (!hit) return null;
+    const k = typeof hit[1] === "function" ? hit[1](m[1].trim()) : hit[1];
+    if (k.indexOf("el:") === 0) { if (k.slice(3) === el) v.elem = (v.elem || 0) + parseFloat(m[2]); }
+    else v[k] = (v[k] || 0) + parseFloat(m[2]);
+  }
+  return v;
+}
+const addVec = (a, b) => { const o = Object.assign({}, a); Object.entries(b || {}).forEach(([k, x]) => o[k] = (o[k] || 0) + x); return o; };
+function setCounts(list) { const c = {}; list.forEach(x => { const k = num(x.c); if (x.n && k > 0) c[x.n] = (c[x.n] || 0) + k; }); return c; }
+const onTiers = cnt => Object.entries(cnt).flatMap(([n, c]) => setTiers(n).filter(t => c >= t).map(t => [n, t]));
+// echoes whose set adds nothing (past a 3-piece set's 3rd, or 3-4 pieces of a 2/5-piece set)
+function setWaste(cnt) {
+  const notes = [], total = Object.values(cnt).reduce((a, x) => a + x, 0);
+  if (total > 5) notes.push(`That's ${total} echoes, but a Resonator only wears 5.`);
+  Object.entries(cnt).forEach(([n, c]) => {
+    const tiers = setTiers(n), max = tiers[tiers.length - 1], used = tiers.filter(t => t <= c).pop() || 0;
+    if (c > max) notes.push(`${n} only has a ${tiers.join("- and ")}-piece bonus, so ${c - max} of these ${c} echoes ${c - max === 1 ? "gives" : "give"} nothing from the set.`
+      + (max === 3 ? ` The usual setup is 3 ${n} + 2 echoes of a 2-piece set, so both bonuses are on.` : ""));
+    else if (used && c > used) notes.push(`${c} ${n}: the ${used}-piece bonus is on and the next one needs ${tiers.find(t => t > c)}, so ${c - used} of them ${c - used === 1 ? "gives" : "give"} nothing from the set yet.`);
+  });
+  return notes;
+}
+
+const fld = (path, label, val, opts = {}) => `<label class="field">${opts.help ? labelQ(label, opts.help) : `<span title="${esc(label)}">${label}</span>`}<input class="inp" type="number" step="any" data-p="${path}" value="${esc(val == null ? "" : val)}" placeholder="${opts.ph || ""}"></label>`;
+const sel = (path, options, val, attrs = "", opts = {}) => csel(`data-p="${path}" ${attrs}`, options, val, opts);
+
+function renderEchoKit() {
+  const kit = ecKit(), names = ecNames();
+  const status = !kit.known && !EC.kits[ecKey()] ? `<p class="note warn" style="margin:0 0 16px">I don't know ${esc(EC.cur)}'s kit (they came out after what I know about the game). Set how they deal damage below; it's saved for next time.</p>`
+    : "";
+  // source links in one short row; what they mean is in the "?" by the title
+  const g8id = (g8Char(EC.cur) || {}).id;
+  const links = [g8id ? g8Btn(g8id) : "",
+    officialReview(EC.cur) ? wwBtn(officialReview(EC.cur)) : ""].filter(Boolean);
+  const src = `the damage types in ${EC.cur}'s recommended substats`;
+  const kitHelp = (KITS[EC.cur] || g8Shares(EC.cur)) && !EC.kits[ecKey()] ? `Defaults: ${src}${g8Er(EC.cur) ? ", and the recommended Energy Regen" : ""}. Change them if you build ${EC.cur} differently.`
+    : EC.kits[ecKey()] ? `You changed ${EC.cur}'s kit; it's saved. "Reset to default" brings back the default values.`
+    : `Set how ${EC.cur} deals damage; it's saved for next time.`;
+  const dmg = kit.role === "heal" ? "" : `<h3 style="margin-top:20px">Where their damage comes from (%)</h3>
+    <div class="form">${fld("kit.b", "Basic Attack", kit.b)}${fld("kit.h", "Heavy Attack", kit.h)}${fld("kit.s", "Resonance Skill", kit.s)}${fld("kit.l", "Resonance Liberation", kit.l)}</div>`;
+  $("ecKit").innerHTML = `<div class="panel-head"><h2 class="hq">Character${qi(kitHelp)}</h2>${EC.kits[ecKey()] ? `<button class="lnk" id="ecKitReset">Reset to default</button>` : ""}</div>
+    <div class="form" style="margin-bottom:16px"><div class="field" style="grid-column:1/-1"><span>Resonator</span>${sel("cur", names.map(n => [n, n + (KITS[n] || EC.kits[nameKey(n)] ? "" : "  (set up)")]), EC.cur, 'data-re="1"')}</div></div>
+    ${links.length ? `<div class="src-links">${links.join("")}</div>` : ""}${status}
+    <div class="form">
+      <div class="field"><span>Element</span>${sel("kit.el", ELEMENTS.map(e => [e, e]), kit.el, 'data-re="1"')}</div>
+      <div class="field"><span>Scales with</span>${sel("kit.stat", [["atk", "ATK"], ["hp", "HP"], ["def", "DEF"]], kit.stat, 'data-re="1"')}</div>
+      <div class="field"><span>Role</span>${sel("kit.role", [["dps", "Damage"], ["heal", "Healing"]], kit.role, 'data-re="1"')}</div>
+      ${fld("kit.er", "Energy Regen goal %", kit.er, { ph: "optional", help: "The result warns you if a swap drops Energy Regen below this, so their Liberation may not be ready on rotation." + (g8Er(EC.cur) ? "\n\n" + g8Er(EC.cur) + "% is recommended for " + EC.cur + "." : "") })}
+    </div>${dmg}`;
+  if ($("ecKitReset")) $("ecKitReset").onclick = () => { delete EC.kits[ecKey()]; ecSave(); renderEchoes(); };
+}
+function renderEchoStats() {
+  const kit = ecKit(), S = ecChar().S, sl = SCALE_LABEL[kit.stat];
+  // Base: the character's Lv 90 stat, filled in; ATK scalers get a signature-weapon switch (off = type your weapon's ATK)
+  const B = ecBaseParts(kit, S);
+  const ownVal = S.cbase != null && S.cbase !== "" ? S.cbase : (B.ownDef || "");
+  let base = `<div class="field">${labelQ("Base " + sl, "", "ecBaseQ")}
+    <input class="inp" type="number" step="any" data-p="S.cbase" value="${esc(ownVal)}" placeholder="Lv 90 ${sl}">`;
+  if (kit.stat === "atk") {
+    if (B.hasSig) base += `<button type="button" class="sw" role="switch" aria-checked="${B.sigOn}" data-sw="sig"><i></i><span>${B.d.sig ? "Signature weapon" : "Best weapon"}<small>${esc(B.d.wpn)} +${fmt(B.d.wpnAtk)} ATK</small></span></button>`;
+    if (!B.sigOn) base += `<input class="inp" type="number" step="any" data-p="S.wpnAtk" value="${esc(S.wpnAtk == null ? "" : S.wpnAtk)}" placeholder="Your weapon's ATK">`;
+  }
+  base += `</div>`;
+  const rows = [["total", "Total " + sl], ["cr", "Crit Rate %"], ["cd", "Crit DMG %"]];
+  if (kit.role === "heal") rows.push(["heal", "Healing Bonus %"]);
+  else rows.push(["elem", kit.el + " DMG Bonus %"], ["basic", "Basic Attack DMG %"], ["heavy", "Heavy Attack DMG %"], ["skill", "Resonance Skill DMG %"], ["lib", "Resonance Liberation DMG %"]);
+  rows.push(["er", "Energy Regen %"]);
+  // first visit with an empty sheet: take the stats from their build card if it has them
+  const bb = BUILDS[ecKey()];
+  if (buildHasStats(bb) && !["total", "cr", "cd", "elem", "er"].some(k => S[k] !== "" && S[k] != null)) { fillFromBuild(S, kit, bb); ecSave(); }
+  // the Sonata sets worn on all 5 echoes; filled from their build card the first time if there is one
+  if (!S.sets) {
+    const bb = BUILDS[ecKey()], cnt = bb ? setCounts(bb.echoes.map(q => ({ n: q.set, c: 1 }))) : {};
+    S.sets = Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([n, c]) => ({ n, c: String(c) }));
+  }
+  while (S.sets.length < 3) S.sets.push({ n: "", c: "" });
+  const REC = recSets(EC.cur);
+  const setRows = S.sets.slice(0, 3).map((x, i) => `<div class="erow sets">${sel(`S.sets.${i}.n`, recFirst([["", "(none)"], ...SONATAS.map(([n]) => [n, n])], REC), x.n, "", { search: true, icon: setIconSrc, rec: REC })}
+    ${sel(`S.sets.${i}.c`, [["", "Pieces"], ...[1, 2, 3, 4, 5].map(k => [String(k), k + (k === 1 ? " echo" : " echoes")])], x.c)}</div>`).join("");
+  $("ecStats").innerHTML = `<div class="panel-head"><h2 class="hq">Current Stats${qi("Copy these from the character's Attributes screen, wearing the echo you're thinking of replacing." + (bb ? "\n\n\"Fill from build\" copies the stats and Sonata sets from their build card." : ""))}</h2>
+      ${bb && (buildHasStats(bb) || bb.echoes.some(q => q.set)) ? `<button class="btn-sm" data-fillb>Fill from build</button>` : ""}</div>
+    <div class="form">${base}${rows.map(([k, l, o]) => fld("S." + k, l, S[k], o || {})).join("")}</div>
+    <h3 class="hq" style="margin-top:20px">Sonata sets you're wearing${qi("Count all 5 echoes, including the one you're thinking of replacing. Filled in from their build card if you made one.\n\nA set's bonus turns on at its piece count: most sets at 2 and 5, some at 3 (like Dream of the Lost) or 1. Pieces past that do nothing.")}</h3>
+    ${setRows}<div id="ecSetNote"></div>`;
+}
+// the resonator's build card (Collection > click them), if it has anything filled in
+const ecBuild = () => { const bb = BUILDS[ecKey()]; return bb && bb.echoes && bb.echoes.some(q => q.echo || q.set || q.subs.some(s => s.k)) ? bb : null; };
+const buildHasStats = bb => !!(bb && bb.stats && Object.values(bb.stats).some(v => v !== "" && v != null));
+// copy a build's stats and sets into the checker (Total = the stat the kit scales with)
+function fillFromBuild(S, kit, bb) {
+  const st = bb.stats || {}, map = { total: st[kit.stat], cr: st.cr, cd: st.cd, elem: st.elem, heal: st.heal, er: st.er, basic: st.basicD, heavy: st.heavyD, skill: st.skillD, lib: st.libD };
+  Object.entries(map).forEach(([k, v]) => { if (v !== "" && v != null) S[k] = v; });
+  const cnt = setCounts(bb.echoes.map(q => ({ n: q.set, c: 1 })));
+  if (Object.keys(cnt).length) S.sets = Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([n, c]) => ({ n, c: String(c) }));
+}
+function renderEchoCard(which) {
+  const e = ecChar()[which], kit = ecKit();
+  const sec = SECOND[e.cost];
+  // Equipped Echo: pick one of the five echoes on their build card instead of typing it again
+  const bb = which === "A" ? ecBuild() : null;
+  const fromRow = bb ? `<h3 class="hq">From ${esc(EC.cur)}'s build${qi("Click one of the echoes on their build card to fill this one in. You can still change anything after.")}</h3>
+    <div class="bd-slots ec-from">${bb.echoes.map((q, i) => {
+      const xi = echoByName(q.echo), si = setIconSrc(q.set);
+      return `<div class="bd-slotw ${e.from === i ? "on" : ""}"><button type="button" class="bd-slot ${xi ? "has" : ""} ${e.from === i ? "on" : ""}" data-from="${i}" title="${esc((xi ? xi.n : "Echo " + (i + 1)) + (q.set ? DOT + q.set : ""))}">
+        ${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">${q.cost}</span>`}<span class="cost">${q.cost}</span>
+        ${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</button><span>CV ${echoCV(q).toFixed(1)}</span></div>`;
+    }).join("")}</div>` : "";
+  $("ec" + which).innerHTML = `<div class="panel-head"><h2>${which === "A" ? "Equipped Echo" : "New Echo"}</h2><div class="hq"><span class="note" id="ecWorth${which}"></span><button class="btn-sm" data-clear="${which}">Clear</button></div></div>
+    ${fromRow}${e.echo ? `<p class="note" style="margin:-4px 0 12px">${esc(e.echo)}</p>` : ""}
+    <h3 class="hq">Main stat${qi("Values are for a +25 echo; change them if yours is lower.")}</h3>
+    <div class="erow three">${sel(which + ".cost", [[4, "Cost 4"], [3, "Cost 3"], [1, "Cost 1"]], e.cost, 'data-re="1"')}
+      ${sel(which + ".main", MAINS[e.cost].map(([k]) => [k, STAT_LABEL[k]]), e.main, 'data-re="1"', { search: true })}
+      <input class="inp" type="number" step="any" data-p="${which}.mainV" value="${esc(e.mainV)}"></div>
+    <div class="erow three"><span></span><span class="fixed">${STAT_LABEL[sec[0]]}</span><input class="inp" type="number" step="any" data-p="${which}.secV" value="${esc(e.secV)}"></div>
+    <h3 style="margin-top:16px">Sonata</h3>
+    ${sel(which + ".set", recFirst([["", "No set"], ...SONATAS.map(([n]) => [n, n])], recSets(EC.cur)), e.set || "", "", { search: true, icon: setIconSrc, rec: recSets(EC.cur) })}
+    <h3 style="margin-top:16px">Substats</h3>
+    ${e.subs.map((s, i) => `<div class="erow">${sel(`${which}.subs.${i}.k`, subOptsFor(e, i), s.k, 'data-re="1"', { search: true })}${sel(`${which}.subs.${i}.v`, rollOpts(s.k, s.v), s.v === "" || s.v == null ? "" : String(num(s.v)))}</div>`).join("")}
+    `;
+}
+function renderEchoOut() {
+  const kit = ecKit(), c = ecChar(), S = c.S;
+  if ($("ecSetNote")) $("ecSetNote").innerHTML = setWaste(setCounts(S.sets || [])).map(w => `<p class="note warn" style="margin:8px 0 0">${esc(w)}</p>`).join("");
+  const A = echoVec(c.A, kit.el), B = echoVec(c.B, kit.el);
+  const rolls = e => e.subs.reduce((a, s) => { const d = SUBS.find(x => x[0] === s.k); return a + (d && num(s.v) > 0 ? num(s.v) / d[2] : 0); }, 0);
+  const Bp = ecBaseParts(kit, S);
+  const slb = SCALE_LABEL[kit.stat], who = Bp.ownDef ? EC.cur + "'s" : "Your character's";
+  if ($("ecBaseQ")) $("ecBaseQ").dataset.tip = `${who} own ${slb} at Lv 90, without weapon or echoes.\n\n`
+    + (kit.stat !== "atk" ? `${slb}% boosts this ${fmt(Bp.base)}.` : Bp.w > 0 ? `ATK% boosts ${fmt(Bp.base)} (${fmt(Bp.own)} + ${fmt(Bp.w)} from the weapon).` : "Turn on the signature weapon or enter your weapon's ATK below.");
+  if (!(num(S.total) > 0) || !(Bp.base > 0)) {
+    $("ecOut").innerHTML = `<div class="panel-head"><h2>Result</h2></div><p class="note" style="margin:0">Enter at least the character's Base and Total ${SCALE_LABEL[kit.stat]} (and their crit stats) to compare the two echoes.</p>`;
+    $("ecWorthA").textContent = ""; $("ecWorthB").textContent = "";
+    return;
+  }
+  // Sonata sets: which bonuses the swap turns off or on. Plain stat bonuses go into the numbers;
+  // ones with a condition can't be a number, so they decide the verdict instead.
+  const worn = setCounts(S.sets || []), aSet = c.A.set || "", bSet = c.B.set || "";
+  const after = Object.assign({}, worn);
+  if (aSet) after[aSet] = Math.max(0, (after[aSet] || 0) - 1);
+  if (bSet) after[bSet] = (after[bSet] || 0) + 1;
+  const key = ([n, t]) => n + "|" + t, tb = onTiers(worn), ta = onTiers(after);
+  const lostT = tb.filter(x => !ta.some(y => key(y) === key(x))), gainT = ta.filter(x => !tb.some(y => key(y) === key(x)));
+  let lostV = {}, gainV = {};
+  const setChg = [...lostT.map(x => [x, false]), ...gainT.map(x => [x, true])].map(([[n, t], on]) => {
+    const text = (setFx(n) || {})[t] || "", v = fxVec(text, kit.el);
+    if (v) { if (on) gainV = addVec(gainV, v); else lostV = addVec(lostV, v); }
+    return { n, t, on, text, plain: !!v };
+  });
+  const condLost = setChg.filter(x => !x.on && !x.plain), condGain = setChg.filter(x => x.on && !x.plain);
+  const now = evalBuild(S, kit, {}, {}), bare = evalBuild(S, kit, A, {}), swap = evalBuild(S, kit, addVec(A, lostV), addVec(B, gainV)), mE = snapMotion($("ecOut"));
+  const gain = swap.out / now.out - 1;
+  const worth = x => (x >= 0 ? "+" : "") + (x * 100).toFixed(1) + "%";
+  const noun = kit.role === "heal" ? "healing" : "damage";
+  $("ecWorthA").textContent = `Worth ${worth(now.out / bare.out - 1)} ${noun}${DOT}${rolls(c.A).toFixed(1)} sub rolls`;
+  $("ecWorthB").textContent = `Worth ${worth(swap.out / bare.out - 1)} ${noun}${DOT}${rolls(c.B).toFixed(1)} sub rolls`;
+  let verdict = gain > .005 ? ["t-good", "Swap it in"] : gain < -.005 ? ["t-bad", "Keep the equipped echo"] : ["t-mid", "About the same"];
+  // a set bonus with a condition (Dream of the Lost, most 5-piece bonuses) is usually worth more than a few % of stats
+  if (condLost.length) verdict = ["t-bad", "Keep the equipped echo"];
+  else if (condGain.length && gain > -.05) verdict = ["t-good", "Swap it in"];
+  const f1 = x => (Math.round(x * 10) / 10).toLocaleString("en-US");
+  const row = (l, a, b, unit = "", o = {}) => {
+    const d = b - a, cls = Math.abs(d) < .05 ? "muted" : "";
+    const cell = x => o.onlyChange ? `<span class="muted">&ndash;</span>` : f1(x) + unit;
+    return `<tr${o.dim ? ` class="dim"` : ""}><td>${l}${o.tip ? qi(o.tip) : ""}</td><td class="num muted">${cell(a)}</td><td class="num">${cell(b)}</td><td class="num ${cls} ${d > .05 ? "t-good" : d < -.05 ? "t-bad" : ""}">${d > 0 ? "+" : ""}${f1(d)}${unit}</td></tr>`;
+  };
+  // every stat the swap changes, including ones this character has no use for
+  const delta = addVec(addVec(B, gainV), Object.fromEntries(Object.entries(addVec(A, lostV)).map(([k, x]) => [k, -x])));
+  const TYPE_BONUS = { basic: "Basic Attack DMG Bonus", heavy: "Heavy Attack DMG Bonus", skill: "Resonance Skill DMG Bonus", lib: "Resonance Liberation DMG Bonus" };
+  const dmgRows = kit.role === "heal" ? row("Healing Bonus", now.heal, swap.heal, "%") : [
+    row(kit.el + " DMG Bonus", now.elem, swap.elem, "%"),
+    ...now.types.map((t, i) => row(TYPE_BONUS[t.k], t.own, swap.types[i].own, "%", t.share ? {} : { dim: 1, tip: `${EC.cur}'s ${TYPE_BONUS[t.k].replace(" DMG Bonus", "")} share is 0% (set under Character), so this doesn't change their damage.` })),
+    row("DMG Bonus, overall", now.dmg, swap.dmg, "%", { tip: `${kit.el} DMG Bonus plus each attack type's bonus, weighted by how much of ${EC.cur}'s damage that type deals. This is the bonus the damage % above uses.` })].join("");
+  const UNUSED = { atkP: "ATK", atkF: "ATK", hpP: "HP", hpF: "HP", defP: "DEF", defF: "DEF" };
+  const unusedRows = Object.entries(UNUSED).filter(([k, n]) => n.toLowerCase() !== kit.stat && Math.abs(delta[k] || 0) >= .05)
+    .map(([k]) => row(STAT_LABEL[k].replace(/ %$/, k.endsWith("P") ? "%" : ""), 0, delta[k], k.endsWith("P") ? "%" : "", { dim: 1, onlyChange: 1, tip: `${EC.cur}'s damage scales with ${SCALE_LABEL[kit.stat]}, so this stat doesn't change it.` })).join("")
+    + (kit.role !== "heal" && Math.abs(delta.heal || 0) >= .05 ? row("Healing Bonus", now.heal, swap.heal, "%", { dim: 1, tip: `Doesn't change ${EC.cur}'s damage.` }) : "");
+  const warns = [];
+  const erGoal = num(kit.er, 0);
+  if (erGoal && swap.er < erGoal) warns.push(`Energy Regen drops to ${f1(swap.er)}%, below your goal of ${f1(erGoal)}%: their Liberation may not be ready on rotation.`);
+  if (swap.cr > 100) warns.push(`Crit Rate would be ${f1(swap.cr)}%: anything over 100% is wasted.`);
+  if (c.A.cost !== c.B.cost) warns.push(`Different cost (${c.A.cost} vs ${c.B.cost}): check the team still fits the 12-cost limit.`);
+  if (B.elem == null && String(c.B.main).indexOf("el:") === 0) warns.push(`The new echo's ${STAT_LABEL[c.B.main]} doesn't match ${esc(EC.cur)}'s element (${kit.el}), so it adds nothing.`);
+  const hasSets = Object.keys(worn).length > 0;
+  if (hasSets && aSet && !worn[aSet]) warns.push(`The equipped echo is ${esc(aSet)}, but your sets above have no ${esc(aSet)}: add it so the swap is counted right.`);
+  if (!hasSets && (aSet || bSet) && aSet !== bSet) warns.push(`Add the Sonata sets you're wearing (under Current Stats) to see what the swap does to your set bonuses.`);
+  if (hasSets) setWaste(after).filter(w => !setWaste(worn).includes(w)).forEach(w => warns.push("After the swap: " + esc(w)));
+  // where the change lands: one hit of each attack type now and after the swap, weighted rows first
+  const TYPE_NAME = { basic: "Basic Attack", heavy: "Heavy Attack", skill: "Resonance Skill", lib: "Resonance Liberation" };
+  const typeRows = kit.role === "heal" ? [] : now.types.map((t, i) => ({ t, a: swap.types[i] })).sort((x, y) => y.t.share - x.t.share);
+  const pc = (a, b) => { const d = (b / a - 1) * 100; return Math.abs(d) < .05 ? `<span class="muted">0%</span>` : `<span class="${d > 0 ? "t-good" : "t-bad"}">${d > 0 ? "+" : ""}${d.toFixed(1)}%</span>`; };
+  const typeHtml = typeRows.length ? `<h3 class="hq" style="margin:22px 0 10px">Damage by attack type${qi("One hit of each type with a 100% skill multiplier, using average crit, before enemy DEF and RES. Your real hits are this times the move's multiplier, so the change % is the part to look at.\n\nThe share is how much of " + EC.cur + "'s damage comes from that type (set under Character); the overall % above is these changes weighted by it.\n\nForte Circuit moves count as Basic, Heavy, Skill or Liberation DMG depending on the move, so they're inside these rows.")}</h3>
+    <div class="tw"><table class="diff types"><tbody>
+      <tr><td class="muted">Type</td><td class="num muted">Share</td><td class="num muted">Now</td><td class="num muted">After swap</td><td class="num muted">Change</td></tr>
+      ${typeRows.map(({ t, a }) => `<tr class="${t.share ? "" : "dim"}"><td>${TYPE_NAME[t.k]}<div class="share"><i style="width:${t.share.toFixed(1)}%"></i></div></td>
+        <td class="num muted">${Math.round(t.share)}%</td><td class="num muted">${fmt(Math.round(t.hit))}</td><td class="num">${fmt(Math.round(a.hit))}</td><td class="num">${pc(t.hit, a.hit)}</td></tr>`).join("")}
+    </tbody></table></div>` : "";
+  // what the swap does to set bonuses
+  const setHtml = setChg.length ? `<div class="set-chg">${setChg.map(x => `<div class="sc ${x.on ? "on" : "off"}">
+      ${setIconSrc(x.n) ? `<img src="${esc(setIconSrc(x.n))}" alt="">` : ""}<div><b>${x.on ? "Completes" : "Breaks"} ${esc(x.n)} ${x.t}-piece</b>
+      <span>${esc(x.text)}${x.plain ? DOT + "counted in the numbers" : DOT + (x.on ? "a reason to swap" : "a reason to keep it")}</span></div></div>`).join("")}</div>` : "";
+  $("ecOut").innerHTML = `<div class="panel-head"><h2 class="hq">Result${qi(`Damage = ${SCALE_LABEL[kit.stat]} x (1 + DMG Bonus) x average crit; healing = ${SCALE_LABEL[kit.stat]} x (1 + Healing Bonus).\n\nSonata sets: plain stat bonuses (like Havoc DMG +10%) are counted in the numbers. Bonuses with a condition (like Dream of the Lost's) can't be a number, so breaking one makes the verdict Keep, and completing one makes it Swap.\n\nNot counted: the main echo's active skill and buffs from teammates.`)}</h2></div>
+    <div class="verdict"><span class="num ${verdict[0]}">${worth(gain)}</span><span class="what ${verdict[0]}">${verdict[1]}</span><span class="note">${condLost.length ? noun + " from stats, but the swap breaks a set bonus" : condGain.length && gain > -.05 ? noun + " from stats, and the swap completes a set bonus" : noun + " after swapping"}</span></div>
+    <div class="tw"><table class="diff"><tbody>
+      <tr><td class="muted">Stat</td><td class="num muted">Now</td><td class="num muted">After swap</td><td class="num muted">Change</td></tr>
+      ${row("Total " + SCALE_LABEL[kit.stat], now.total, swap.total)}
+      ${row("Crit Rate", now.cr, swap.cr, "%")}${row("Crit DMG", now.cd, swap.cd, "%")}
+      ${dmgRows}
+      ${row("Energy Regen", now.er, swap.er, "%")}
+      ${unusedRows}
+    </tbody></table></div>
+    ${typeHtml}
+    ${setHtml}
+    ${warns.map(w => `<p class="note warn" style="margin:0 0 6px">${w}</p>`).join("")}`;
+  playMotion($("ecOut"), mE);
+}
+// ================================================================== echo tuning simulator (just for fun)
+// Odds are community estimates: each tune picks one of the 13 substats not already on the echo, all equally likely.
+// Values: 8-step stats follow the flat HP spread (low-middle steps most common, top step ~3%), 4-step stats the flat ATK one.
+const SIM_W8 = [7.33, 14.65, 19.54, 23.51, 15.63, 10.42, 5.95, 2.98], SIM_W4 = [18.52, 44.45, 26.38, 10.36];
+const SIM = { last: null, busy: false, token: 0, stats: { n: 0, dc: 0, best: 0, top: 0 } };
+try { Object.assign(SIM.stats, JSON.parse(localStorage.getItem("wuwa.sim") || "{}")); } catch (e) { }
+function simSave() { try { localStorage.setItem("wuwa.sim", JSON.stringify(SIM.stats)); } catch (e) { } }
+function simPick(w) { let r = Math.random() * w.reduce((a, b) => a + b, 0); for (let i = 0; i < w.length; i++) { r -= w[i]; if (r < 0) return i; } return w.length - 1; }
+function simRoll() {
+  const pool = SUBS.map(x => x[0]), out = [];
+  for (let n = 0; n < 5; n++) {
+    const k = pool.splice(Math.floor(Math.random() * pool.length), 1)[0], r = ROLLS[k];
+    const i = simPick(r.length === 4 ? SIM_W4 : SIM_W8);
+    out.push({ k, i, v: r[i], L: r.length });
+  }
+  return out;
+}
+const simTier = s => { const f = s.i / (s.L - 1); return f >= 1 ? 3 : f > .6 ? 2 : f > .3 ? 1 : 0; };
+const simVal = s => /%$/.test(STAT_LABEL[s.k] || "") ? s.v.toFixed(1) + "%" : String(s.v);
+const simCV = list => list.reduce((a, s) => a + (s.k === "cr" ? 2 * s.v : s.k === "cd" ? s.v : 0), 0);
+function simGrade(list) {
+  const cv = simCV(list), dc = list.some(s => s.k === "cr") && list.some(s => s.k === "cd");
+  return cv >= 30 ? ["Godly", "var(--five)"] : dc && cv >= 24 ? ["Great", "var(--four)"] : dc ? ["Double crit", "var(--three)"] : cv ? ["Usable", "var(--good)"] : ["Fodder", "var(--fg-50)"];
+}
+function simRowHtml(s, n) {
+  const lv = `<span class="lv">+${(n + 1) * 5}</span>`;
+  if (!s) return `<div class="sim-row empty" data-n="${n}">${lv}<span class="k">Locked</span><span class="v">&mdash;</span><span class="pips">${"<i></i>".repeat(8)}</span></div>`;
+  const pips = Array.from({ length: s.L }, (_, j) => `<i${j <= s.i ? ` class="on"` : ""}></i>`).join("");
+  return `<div class="sim-row t${simTier(s)}${s.k === "cr" || s.k === "cd" ? " crit" : ""}" data-n="${n}">${lv}<span class="k">${esc(STAT_LABEL[s.k].replace(/ %$/, ""))}</span><span class="v">${simVal(s)}</span><span class="pips">${pips}</span></div>`;
+}
+function simSideHtml(list) {
+  const st = SIM.stats, cv = list ? simCV(list) : 0, g = list ? simGrade(list) : null;
+  return `<div class="sim-cv"><span class="num">${cv.toFixed(1)}</span><span class="what">Crit Value</span></div>
+    <div>${g ? `<span class="sim-grade" style="--g:${g[1]}">${g[0]}</span>` : `<span class="note">Press Tune to roll an echo.</span>`}</div>
+    <div class="kv"><span>Echoes tuned</span><b>${st.n.toLocaleString("en-US")}</b></div>
+    <div class="kv"><span>Tuners used</span><b>${(st.n * 50).toLocaleString("en-US")}</b></div>
+    <div class="kv"><span>Double crits</span><b>${st.dc.toLocaleString("en-US")}${st.n ? ` (${(st.dc / st.n * 100).toFixed(1)}%)` : ""}</b></div>
+    <div class="kv"><span>Top rolls</span><b>${st.top.toLocaleString("en-US")}</b></div>
+    <div class="kv g"><span>Best Crit Value</span><b>${st.best.toFixed(1)}</b></div>`;
+}
+function renderSim() {
+  const box = $("ecSim"); if (!box) return;
+  SIM.token++; SIM.busy = false;
+  const list = SIM.last;
+  box.innerHTML = `<div class="panel-head"><h2 class="hq">Echo Tuning Simulator${qi("Just for fun: rolls a +25 echo's five substats, like tuning it in game.\n\nOdds are community estimates, not official numbers:\n- Each substat is one of the 13 that isn't on the echo yet, all equally likely (Crit Rate and Crit DMG together: about 13% of echoes).\n- Values come in fixed steps. The low-middle steps are the most common and the top step is the rarest (about 3% for 8-step stats, 10% for flat ATK and DEF).\n\nCrit Value = Crit Rate x 2 + Crit DMG. The bars show which step each value rolled; gold is the top roll.")}</h2>
+    <div class="sim-btns"><button class="btn-sm" data-simreset>Reset stats</button><button class="btn-pri" data-tune>Tune</button></div></div>
+    <div class="sim"><div class="sim-echo">${[0, 1, 2, 3, 4].map(n => simRowHtml(list && list[n], n)).join("")}</div><div class="sim-side">${simSideHtml(list)}</div></div>`;
+}
+function simTune() {
+  if (SIM.busy) return;
+  const list = simRoll(), st = SIM.stats, cv = simCV(list);
+  st.n++; if (list.some(s => s.k === "cr") && list.some(s => s.k === "cd")) st.dc++;
+  st.top += list.filter(s => s.i === s.L - 1).length; st.best = Math.max(st.best, cv); simSave();
+  SIM.last = list; renderSim();
+  const box = $("ecSim"), btn = box.querySelector("[data-tune]"), side = box.querySelector(".sim-side");
+  if (REDUCED) return;
+  const tok = ++SIM.token; SIM.busy = true; btn.disabled = true; btn.textContent = "Tuning...";
+  // hide what's coming, then reveal one slot at a time with a quick shuffle of names first
+  const rows = [...box.querySelectorAll(".sim-row")], finals = rows.map(r => r.outerHTML);
+  rows.forEach((r, n) => r.outerHTML = simRowHtml(null, n));
+  const sideHtml = side.innerHTML, cvEl = side.querySelector(".sim-cv .num"), gEl = side.querySelector(".sim-grade");
+  cvEl.textContent = "0.0"; if (gEl) gEl.style.visibility = "hidden";
+  const names = SUBS.map(x => x[1].replace(/ %$/, ""));
+  let run = 0;
+  const step = n => {
+    if (tok !== SIM.token) return;
+    if (n >= 5) {
+      SIM.busy = false; btn.disabled = false; btn.textContent = "Tune";
+      const cvNow = side.querySelector(".sim-cv .num").textContent;
+      side.innerHTML = sideHtml;
+      tweenText(side.querySelector(".sim-cv .num"), cvNow);
+      const g = side.querySelector(".sim-grade"); if (g) replayClass(g, "pop");
+      return;
+    }
+    const row = box.querySelector(`.sim-row[data-n="${n}"]`);
+    row.classList.remove("empty"); row.classList.add("spin");
+    const k = row.querySelector(".k"), t0 = performance.now();
+    const shuffle = () => {
+      if (tok !== SIM.token) return;
+      if (performance.now() - t0 < 320) { k.textContent = names[(run++ * 7 + n) % names.length]; setTimeout(shuffle, 55); return; }
+      const tmp = document.createElement("div"); tmp.innerHTML = finals[n];
+      const fin = tmp.firstElementChild; row.replaceWith(fin); replayClass(fin, "hit");
+      const part = list.slice(0, n + 1), el = side.querySelector(".sim-cv .num"), from = el.textContent;
+      el.textContent = simCV(part).toFixed(1); tweenText(el, from);
+      setTimeout(() => step(n + 1), 140);
+    };
+    shuffle();
+  };
+  step(0);
+}
+function renderEchoes() {
+  renderEchoKit(); renderEchoStats(); renderEchoCard("A"); renderEchoCard("B"); renderEchoOut(); renderSim();
+}
+function setPath(obj, path, val) {
+  const p = path.split(".");
+  let o = obj;
+  for (let i = 0; i < p.length - 1; i++) o = o[p[i]];
+  o[p[p.length - 1]] = val;
+}
+function onEchoInput(e) {
+  const t = e.target, path = t.dataset && t.dataset.p;
+  if (!path) return;
+  if (path === "cur") { EC.cur = t.value; ecSave(); renderEchoes(); return; }
+  if (path.indexOf("kit.") === 0) {
+    const k = ecKey();
+    if (!EC.kits[k]) EC.kits[k] = Object.assign(defaultKit(EC.cur), { name: EC.cur });
+    EC.kits[k][path.slice(4)] = t.value;
+    EC.kits[k].known = true; EC.kits[k].sure = true;
+  } else {
+    const c = ecChar(), which = path[0];
+    if (/^[AB][.]cost$/.test(path)) { c[which] = Object.assign(newEcho(+t.value), { subs: c[which].subs, set: c[which].set }); }
+    else if (/^[AB][.]main$/.test(path)) { c[which].main = t.value; c[which].mainV = (MAINS[c[which].cost].find(m => m[0] === t.value) || [0, ""])[1]; }
+    else if (/^[AB][.]subs[.]\d+[.]k$/.test(path)) {   // new substat type: keep the value only if that stat can roll it
+      const j = +path.split(".")[2], s = c[which].subs[j];
+      if (subTaken(c[which], t.value, j)) { renderEchoes(); return; }
+      s.k = t.value;
+      if (!(ROLLS[s.k] || []).includes(num(s.v, NaN))) s.v = "";
+    }
+    else setPath(c, path, t.value);
+  }
+  ecSave();
+  if (t.dataset.re) renderEchoes(); else renderEchoOut();
+}
+$("view-echoes").addEventListener("input", e => { if (e.target.tagName === "INPUT") onEchoInput(e); });
+$("view-echoes").addEventListener("change", e => { if (e.target.classList && e.target.classList.contains("cs")) onEchoInput(e); });
+$("view-echoes").addEventListener("click", e => {
+  if (e.target.closest("[data-tune]")) { simTune(); return; }
+  const sr = e.target.closest("[data-simreset]");
+  if (sr) { if (armed(sr, "Click again to reset")) { SIM.stats = { n: 0, dc: 0, best: 0, top: 0 }; simSave(); renderSim(); } return; }
+  const cl = e.target.closest("[data-clear]");
+  if (cl) {   // clears at once; the bar at the bottom can bring it back
+    const c = ecChar(), w = cl.dataset.clear, key = ecKey(), old = JSON.stringify(c[w]);
+    c[w] = newEcho(c[w].cost);   // same as a fresh card: cost kept, default main stat, no substats
+    ecSave(); renderEchoCard(w); renderEchoOut();
+    undoBar(w === "A" ? "Equipped Echo cleared" : "New Echo cleared", () => {
+      if (!EC.chars[key]) return;
+      EC.chars[key][w] = JSON.parse(old); ecSave();
+      if (ecKey() === key) { renderEchoCard(w); renderEchoOut(); }
+    });
+    return;
+  }
+  const fr = e.target.closest("[data-from]");
+  if (fr) {   // load one of the build card's echoes into Equipped Echo
+    const i = +fr.dataset.from, q = (BUILDS[ecKey()] || { echoes: [] }).echoes[i];
+    if (!q) return;
+    const c = ecChar();
+    c.A = JSON.parse(JSON.stringify({ cost: q.cost, main: q.main, mainV: q.mainV, secV: q.secV, set: q.set || "", echo: q.echo || "", subs: q.subs }));
+    c.A.from = i;
+    ecSave(); renderEchoCard("A"); renderEchoOut();
+    replayClass($("ecA").querySelector(`.bd-slot[data-from="${i}"]`), "ping");
+    popIn([...$("ecA").children].slice(3));
+    return;
+  }
+  const fb = e.target.closest("[data-fillb]");
+  if (fb) {   // two clicks, since it overwrites what's typed in
+    if (!fb.dataset.armed) {
+      fb.dataset.armed = "1"; fb.textContent = "Click again to replace"; fb.classList.add("warn");
+      setTimeout(() => { if (fb.isConnected) { delete fb.dataset.armed; fb.textContent = "Fill from build"; fb.classList.remove("warn"); } }, 3000);
+      return;
+    }
+    const bb = BUILDS[ecKey()];
+    if (bb) { fillFromBuild(ecChar().S, ecKit(), bb); ecSave(); renderEchoStats(); renderEchoOut(); playMotion($("ecStats"), null); }
+    return;
+  }
+  const b = e.target.closest(".sw[data-sw]"); if (!b) return;
+  ecChar().S.sig = b.getAttribute("aria-checked") !== "true";
+  ecSave(); renderEchoStats(); renderEchoOut();
+});
+
+// ================================================================== build cards
+// Sonata sets (wutheringwaves.fandom.com): [name, pieces needed]. 2 = the usual 2-piece / 5-piece sets.
+const SONATAS = [["Freezing Frost", 2], ["Molten Rift", 2], ["Void Thunder", 2], ["Sierra Gale", 2], ["Celestial Light", 2], ["Havoc Eclipse", 2],
+  ["Rejuvenating Glow", 2], ["Moonlit Clouds", 2], ["Lingering Tunes", 2], ["Frosty Resolve", 2], ["Eternal Radiance", 2], ["Midnight Veil", 2],
+  ["Empyrean Anthem", 2], ["Tidebreaking Courage", 2], ["Gusts of Welkin", 2], ["Windward Pilgrimage", 2], ["Flaming Clawprint", 2],
+  ["Pact of Neonlight Leap", 2], ["Halo of Starry Radiance", 2], ["Rite of Gilded Revelation", 2], ["Trailblazing Star", 2], ["Chromatic Foam", 2],
+  ["Sound of True Name", 2], ["Wishes of Quiet Snowfall", 2], ["Reel of Spliced Memories", 2], ["Song of Feathered Trace", 2],
+  ["Heart of Evil's Purge", 2], ["Lamp of Nether Road", 2], ["Heart of Sworn Vigil", 2], ["Flash of Electric Reflection", 2],
+  ["Flower of Tinged Yearning", 2], ["Dream of the Lost", 3], ["Law of Harmony", 3], ["Crown of Valor", 3], ["Flamewing's Shadow", 3],
+  ["Thread of Severed Fate", 3], ["Shadow of Shattered Dreams", 1]];
+const SKILLS = [["na", "Normal Attack", "Basic"], ["skill", "Resonance Skill", "Skill"], ["forte", "Forte Circuit", "Forte"],
+  ["lib", "Resonance Liberation", "Liberation"], ["intro", "Intro Skill", "Intro"]];
+const BUILD_COSTS = [4, 3, 3, 1, 1];
+const COST_MAX = 12;   // the game caps a resonator's five echoes at 12 cost
+const costSum = es => es.reduce((a, q) => a + (+q.cost || 0), 0);
+const costRoom = (b, i) => COST_MAX - (costSum(b.echoes) - (+b.echoes[i].cost || 0));   // the most slot i may cost
+// echoes from the wiki: { n: name, c: cost, s: [Sonata sets it can have], i: icon }
+const echoList = () => (DATA && DATA.echoes) || [];
+const echoByName = n => n ? echoList().find(x => x.n === n) : null;
+const G8_LOGO = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADwAAAA8CAMAAAANIilAAAAABGdBTUEAALGPC/xhBQAAAAFzUkdCAK7OHOkAAABUUExURQEBAKqXOCMiIO3t7RIPBlZMGNvCSv/hUf/////lUvb29sy1Q/reUbikPTc3N5KDMHJyclhYWNra2oODg5WVlcbGxnRnJTkyEENDQ+zRTrOzs6KiomUXTQAAAAJGSURBVEjH7ZfbdqQgFERLQO0GlZt4/f//HNSO2kaUJDMPs1bqSbLYkUud8jQePxB+4b8BG3M9voJ5R95mm6qi8bCG2o8tunj4MYAYvsoQjHHLpq5WugNItYoAnVa1o9cwd8rPDIkox8MwVX4KSxuZJEm5kx/KJp3+rTYhmPrVpmVfPE9V9GXKUJkAXIOVxTMP6lmUBDYAa8gLdMYTdPwU5hXKO1iA0FOYBuHia3DfNP2Kbs9R8LMExMezYNvfY+EdgOTfwWZUypLdntN03bN/zjaYWaVqs4N5/XL0dtpFsTvs/WnPYpavcA1USmnE3DO0Ut7GdoUrKD7lR4zDpkzhFmSFGYYlMEiZX3n7KdolYhywwt38Zh9VYI3o8/OqygvRMCzhZlGt8ADUM+23jdaXcykOKn1Bt8wnipvmjwz1dtoWy7v5WOFCZKTLe5fZr3v2cann67bLnbFPWmA7L1pB071J6rlOBzKlkEyEyA4SIpE+R0CGue7tm8Mc8+nqCIjMXil0OOcphzLZgg2PgcG9e1uB1Rpt5u0UVp610CN57XiDqZ43ld6onWZpeqwqahmixCw9KUlHolgXquf2ftlfDsDY9LzRFSyzGyUX8Ikvjy69gO8VgPlPYG/4NrlRGvrQPUYw2V+ddS9fKXACc98YtFL0RX4WQr3wRbX5+lNbseR3mzaNPKhp0imFdr4+6YaM7YL1wSprblopbobafwC0rtgH4wf+EzMYHt+4+rZqWuixfYrueh2ZM+ubLXOg2/39mfDfwX8A7U9rcHwVGBMAAAAASUVORK5CYII=";   // the build guide site's bee, shown on its button
+// the game's own app icon (48px), for links to the official site
+const WW_LOGO = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAABrpSURBVGhDhXkFdFZn2m3uP//M7d9pi8fd3d1dvrgbSSBCSNAgCQSXIAVKSZEipVCYEjRYcZrgEocIcSSBAgdoixRq++73BKZ37nTNfdd61jmfkG/v59mPHZT+7MybN++/7jx4knjn4bOdvQ+k9p77j5/c/u6JdPs7SbovPZOePHssXWzolUq29EjJK+5J4z+ulqKTCqTA6AIpbewKqXD6fGnm8nXSqInLpNQx86TF5f+QyrcekjZXnOW1Uipee06KKD4jhU05JpWsuyg9f/lS+vW33/5pv/0u2xNax++///41LQXAf7+F959Pa3d/UO+DJzWPfnwD6cXPuP/0BfqlH3H/yXNIP77Csx9/QMXZu8hYdReJy/uR8Uk/kgrL4eGfgpScYuQVLcao8XMRlTYF0ekzMG7mWpR/eRTL1ldi9op/IL94FWZ8cgChRUcRNaMKQZO+walrd4jvPx+SqKcp3sL889Pada/k7sPvCfYlOu5+h05ad98jMALoe/QU3z1+hLLtrQie1YmYhd2IKrmMhFnX4B03E3YuCoQlFCEqeSI8AjIRED4ekcnFmFm2Das37UNhyQooUorgHT0OSQWLMGHBZoxbsBORU4+gdP1FAfAt1P98+L05b+H+62ls65n26IfX6Lr3CLd6+tF57zv09D9CL8Hf/e4JqBws3dEGv+JbiF3YgZAJJ+GdtRMxJZfgFr8clvYhiKHXA8MT4eSVwmshozAfE2euhndYOkydIhAUNwG5kxeifPPXuHC1Ds+f/4BHz16itvUBnv3wXLaXr37Cz7/88hbunx+SmPUW9sBpab/rTb0T8GO0374vm/C+AH/7gUTZPMNXxzsQML0VsfPbETD2CNxSvoB35tfwz90PA9/5sGUEkjLHwtFdAd/gDIRE5SI+oxjGNj5QN3SCi38iolPzGaFc+IanIiFjHIrnLsecstU4+M1pNLV0oOdOP6P8BP3fPca9+4/w22+/vYX874ckgmXwVVVV/32j43aj0Hj77f4BAnfuo6vvoSwd6ftnuNTUj9CSFihKb8E7pxJ2cethHb0WDvGbYBL6KcbMPoCSBRsRGJnNSHjA3W8kvMKmQtPQFWq6lrB29oebXyR8QxPg5hvBzyPgHRgNV977KZIQEJmOgJgsJGVPZsTKMHn2CpQuWYvrDS14/vKnt5D/9ZBAKy9/VWpo7wq/Q923dN2TrbW7TybRde8hHjz9gdp/hnGr25A0vxlZs08gdfKXGFlcgbSpuxCetw3ho8qxaMUOBEUVIDo5A2HRI+HmPwYm9vFQ1TSAsYUjrB29EJs0CpFxI+HiGQg372C4+4bCyz+c0YqGX2gc/BWJ8A1LgA8JeStSEZKQjeisIlQerx5A/OcnRqmhrXd7n/QCVxo6UHezC209fWjr7ccd6r616zb2HD6PLyqqUdvYjq7u26ipacTeg1ewYu0pTJ6xHYFhuQRqDWNLPzh5psLGKYZRCJfBG5pYw8zKCUGKeETFpcE/OJIWBQ/fEAQrYhEenSyT8QoIhyfJCBM55OgZBEffKIydsRJnLtS+xfrvh1HYpVTf1tXecfcRTl9sxKW6myTQj37K6cudu2FgZA91LStY2PhDEV+IiPiJ1PBCVpf5iEoYwx+Oh76JF0wsvGBhH00SAdDSs4WOoS10DUxhZGoDT78w2azsXDB23FRk501AQnIWimcsQEJKFnwDI+iEWASFxSErZzyCwhP4N23gFhiHiIwp2PjVfrx6/fOf5gMJ9CjVtXQ9baZsjlfXDhDo7cOjH3/C/LKVUFJ6H9q6dnB2TyCIZChiC+DinQ4njygkjSyAd1AGrOwj4eaTBe/gMdA3soKymiG0dI1hYGwBC2sn2dumFnYIDI1GZnahHIWZsxZh/sIVSEodjdG541E6qwyz5y7FKN4Loha2bsyPcDj4RMEnMhNtnbfx4tXrt7D/OCTwVKn2ZqckvF51pQnXb9ySJSSa1+ZtOzBshA7/oB+cPWIJPBUm1mEE6YHIWJbI+BwYmPrAwTWFTSyXUvHGCBUNRsxABm9gZAE7Jw+YWdqRiCMdEAp7Z094+gQjnhHw8g9DWGQi8hmVxJRRSE7Lho2jOxz4nbTMfOZGDDyC4mBk74e5y9bi5etf8PKnN2+hDxwSkJSuNrVLInGvN7WjobWbur8nd90Nm76EmbUfAhTZsPdIhZqGOYYNN4ATAU+YsowazmFFycfI0fNgaRuGIcM0MWjocOgZmMnghZlb2kPP0BRO7r5wdPGGPQk5uvqQiBeJe8vRcHKng2jiak3vC1nljS1CRGwqAqPS4OoXBSe/aNzpf8go/AmBKw1tUlP7HRn8jfbbaO68C847WL1xH/RMAlhF/KlnSxibOsDeUYEQdti8wiVIH1WCnPyFiEsuZKS08T9//4gkdWTguvomMGQUtHQNYWXrDBeCcxCg35q9k6d8tXVwh5ObL9y8gkjCH66eAXD1CoSLhz88Kb3w+EzEsHppG9tj14Fj+OnNz3hNe3dkApfrW6S61h7U3GhHfUsXSfSig/1gdOlhaBt6wNTciX/YD8mZ46GIHsWw5yI1cz5DvwSFE5dCW88SQ4eOgJq6NnT0jGXwejRtghevhecFIFeWTwFQRED2uBuN9+I9D58QuLMaufFefo/fd3LzQWh0GpLS86CpZ4bs8TNR09iKNz//0aVlApfqmqW6lm5ZQjU3O9Dc3o3jl3pgF/0pDNlBTRgBF/dAZBfM4A9Fw8M7Fhn0fmbOYvgHJUNFVR8GBtbQ1jGAprYBdPUGCAzcG8PG3lX2pge170xvCw+7ef/hcTe+FuVURElITJi4t2M+hMdlIJkE1DX1ERybhRWffYmfWJHeTU2/CQIXa5ul2uZuXGu6JZNo6+jEmooW2CXthK6uDUzM/VlGA+QI2DpSp7Y+lNAcanUyvW1JiYTQ0/ZQUdORvS7AC89raOrCyMRS9qhvoEL2qrt3INxJRFQmAdyDRAJCoqCIiJeJOjIvRBRExGwd3BAWww4dGgMtHUN4BsUia2wxHlHer98M5IIYu5XOX78hXb/RiasNbaghgcbmZoxfWYfAyfXQ1HUkEAvYODCR3MNZMt2ZeNGIScyHFzuppq4LzK2DqHVLDFdWZwKbyhHQ0NSTc8CWXhTeFOBdPf3hE6Bg1CLgwwokIiKAKqKT+B1fuUJ5+ATBm9XKztEDdswPX/8IuQTrG5ojKCIJKaMnoOd2H168fCUTELuDUvWVBuly/S1cqm1mBNpQdbkeSfNuwKegGlpWsVBT0WXpdKd5EqA5f0RBSSjk5qaqYUsvO8syUmUO6OqbQkvbEAaGZswdG5hbOdDrQXI5FR4X0hHA5XsRAWo/Oj6VBcJK9rh4T5RRMytHeNNBafFJ/NtaMomUrHyExmbi+JkL+PnXgab2y6+/Skr7Dp+VCVRfbcLV+mYcOVuPkEkXYBb2MYwC5kPHOhYa2maUihvrux3LojXv3VmZnAjalFXHAUOHa8hhfpcD+iyd4l5UIKFlGRzBvwMuTHg/hNIJUcRAQ0sfljZOcoKbEaylgzd2btyE7JHpGDpCXc6d1Mw82HmEYP/Rs5SOjB9vfiGBg8eqpUu1Lfj2cgNl1Iy9x67DJOxTqLmWQtNzLlRtsticrCkLkaSUhxZlos9RQd8ByioGjIod+4O6DEKTTUzkgDrLqZCT6AOWbGJC3yIXRDIP5EKQXD5jEkbC0ztA/rfm/J4RiRuaO6Bs4XK86etGRnIylNX1EBQSAUUUp4HAWFyrb8OvJCA4vHr9i6RUdalBOn/tJs5eagBLKiqOXEBg1npkz6zAyDGzkZQ4EmHh6bB3S4OhmT8rghWHNA/+qCXNjGBNGQE1KKtqyOCF/rW0SYZmYmZNs5Hl5EVt+zGZRVkVBBxJIDYpE+7uXjA0tUZ2Uir8vPwxfsJ0VGzaiDN7d8HfN1Du7MmpGbClDFeVb8bj71/iNRm8oYqevXwjKZ29WC+dr2nBxdpW3Oq6i3baxi0VKBg3BeERyey4SfRWKEyswmBg4gNNHUcS8IaOvjNBG2DQEHV2YVVKaEA+oplpELyTjT2MjM1ZmYzk7hyflMGkDJN7gKx1Fx+kjcxBemwCUhVRyIxhcUhIRcnEibh+4giK8sdiCKUZFZ2A3PzxSEwdhXsPHuOnX37Hsxdv8Pz1b3j49KWkxHFVEt4/VXUJO3ZWciKcSQAObB421KUzZeBA4HZQVTMneI4GRr70ij0bmAOGjzBg9dFjJPTkmq+uoSvLQSTxtIwsmJpZUlb6spzy8ifC3WugRIr6L8aJzNH5qKS3t69cjlkzSzGzdB5qq87g3P49SI2JlcvwuQtXUDStlFtbFb578iOB/8I19AWePH+D/kffS0q7Kk9Ie4+cwbQZyzlg5XJ4U3Cc9YauoTfMKAF7F1suIQGsBIEsiyH0viPUSVBL14zd15hSMZSbmDrrvhrlExYUAk8HF3yzbQtSYuOY6KxiJDS2YJJcjcQIIfRvZeeKJM49fU21eNjagDs36nDgwEG0X7uIqso9GJs7BgeOnsGpb89h195K2eNPn/9Er4unJN/j4fevuO4+kZSKZpZJB8guNXMadAy8ocHar28WCBV1LiPWXvAKzKT+FEwyXw5tntAQUTB2ZEQMOX3qUz7KsodNqHN1HSNMmzARG5Yvwc5PVmLZuAmwtXdm5AyRk1OAhIgYmDKxRW8w49Wcle3i8aO4f6MGrefP4Mb5s+i4egGHN2/EjatX5YcJ9Tdb8ZAef/j9C85oP+Aed/fbfP8BiXBnl5SmzloklW/ajpGjimTQNixh6ppiIXHihpUOF59kqLNh6RtaUj6OsHWOYA8IpeYd2H0HEtbQ2FIeAUxYAh2dPXCRGq5Y8TE2F8/AgilT5eXG1z8EO8rLYcHxWnwvkAkdw/emTZqCB8116K29LFsnCfRcv4Rn97nednTh3mPxmOeF8DZu33+Cnn5JfvjQ9+hHkpEkpZnzd0k7993kDF7CH7Km7gMoEUd2Xc4pvonQMnCGoUUY9RsJn/BxCIqZQlnFcNtiJAw4NjBJxQAnEtOKtVyHzczPxx/nKvfi4Jo12LmYQ18uaziB79+yCZMpjcEsu6JhVdLTVXsrKJvz6Cb4LgJ/Zz21V9F3qwU1jERzR68MvPPeo4HnVP2PGIVn6H1AAmWfNkn/OPAMoRHZBOTKhA3ACFVbetgS1g4+0CYpz8CxCInkupdYBje/LHrcldVGSwauTXmISiOSU4zFBmz7yipaiAyLwKUTh3G8Yjs6r1/AmrJFuHTkAFqrT0Phy9kqOpZa34vHt5rQXfMH8HfWwVwQ7zeePYZLV2ool6eckh+g495DdN59SBJP0E4GlFClNKlkB5eJUFYfN6ho2NM7gVi8ch1ymHjaegb0vnhaMB22nqOhre8u134dJq6OnhH1rc8oGLLbusoLu5iRjEws5Mo0KiUNp5iY1QcOoP9mrQyo/2Ydmr89if1bN+NOw7V/Ay6sU1xrLpPEeVSfOon2Ow9xq+cBbnXfx61eXnvuo5vRaOvul5RSRi2TPP1GE4wzXDkq540vxvLPNuGTz7/CVC7eMXFc/WKL2MZzoKEfiBFqLI06xmw+9tDnaKHBQc7I3JULvTccvWIQljgOATEFcPRMxLwF67DpSA2Ona5D7dlv0c9q013H5GTlud/cIIOU7fof8nkHvo+EL584imuN7fS4hNbOPnTcGSDQ2tnP9x6Jx0CSkl/wKCk2MQ/pueMwd+kn+GTDdqzd/DV27z+GpcvKOauEk8Bo6BoHQ1nDhmODCvSZlGLvFR1WdFwhJRt7NzqBcxA3MgsbVyTEJ+Oz5cuweN5C3G6qw8kvvkDHlfPoqbvyT7D/r70D33a5GleOHcKp4ye5YPVxR+lDS0cfWrv70dJ5Hy183XH7EXPjjqRUXFombdm+H3PKNmDB8h2YOf8rHDlxE1euNsLBIZAAzWHvngwtfRd8NGgwK5S2vKgL0JY27MpG5vL4INZDUePFEwlDEyu4unjg3OH9+L6rGX03alH7zSEcXb8etxuvo7f+mgz2z6yLydxxqQqVO3agpuU2bty6i6a2O/L15q17JHRPvnYwEs3tvewD0xZIeeOXITF9DuJTZyI+eSbSWZEsrLwJ3owJaiPvxiNUtfHhRx/JlUfMN2JpEU8bHF28/lmJIuMzUDSjjCNyOoLD4rD6k8+wdvUanNi3G6+kBzi9fTt2LVmKtgtVuMvGJeQkA2duvLPe+quo+/YEzpy/ikYCbWjuQUNLDxpbe9HUeodXkmnrRXu3IEICiamFUmRcEUIjWSIVY5nMCjlJ1dRN2EWFmWKEsg4GDxnG5V1FrjoiAqLyiDnelwuKla2TPAP5BERgyccbOCKMkRuVnjErmJ8Cm7/YjlNnq1FzvQ5XTp3Dl3Pn4/SXW3HrYjU7cC16GxmRtwS6ay7i6KHDqKHXa7nqim2xjlZPE2QaeW3i7n6rq49RoYQmTF0hCe87usZBx4gjg22s/AwzKS0Po/ImssNayzofNGSovLQMH6EqjwRiWRGLvAWv4lmPEcmIhSYhJQcx8Wns2o4IjkpC4eRS2mwsX7keVeev4+z+SmyaVoINk6ew0RWzV6zG9UP70XPtAu41XUfLhTM4zbmskVIR4IXVCLspSHSh4WYniXSjres+iTACuZNXSXGUjq6hB7QNA+Eflobps8qw7JONHOwK2ZgGJszhyqryvPP3Dz6SS2ZQWCy1bslurCVLSsz8eiQgvjMyI4fyKUd0bDzGjJ2IPRUHsH1bBTatXYv2S99ix9y5KF+0Cp+t3obNa7Zg1+dbsXvTVlQdPIiTR45wrL9Fr/cQdNdbYxQIvK65E7U3unjfzaQW8uoWZXSW5Bucze7rAgfXCEwpmY8x42cgaeQYGBGYqCojVDW5iZlTQqoyARMzKySn5XA5D6WnneRtzI07rxgnZFIc4AJDotndx+B//eV/MGTQh/jggw9hbW7OxN6NUzt3Yu2mfdj69WmcPn8TYkWva+/Ht1du4HxNK8SOfq2JJq60mqYOAu+QiVwngev8TCR23Y1OSSk6sUhyck9gw7LjipeE2OTRXDRyWAqdOftYcsAzk02LJXLQkOEYPHQEPhw0FNk54zCSAKPiUrlpBcsJnZKWzQKQhzHjSliOd+L8tWZs+nIPtzBf5osl/vbeB4hTBOHQ7t1Yt3kf1m2qwD/2nODMcxdPf3yFiw3tuNxwCxfr2uTrZb6+2jjwtEQmRLsqjO/Xt/QKUpJSUEThUys7f/jTY1EJmYhLzWM+cFq0cuI85DFAQt8Mymo6+HDwMO6oavJTOPHgaenycvkBbXLaaPgHhcsRGDduGjZv3omNm77CnEUrsWX7Hhw/WY2bLR0omV0GO1sHTJ08FZu3HcTaz3di645KHDpxkZ93opOjwvmaNlxgFGQSda2UUxuuNA4Av8ymdoXREBFoIIGapvanSl4BKR3i+UviyAKEx2XCzScUTh6BsHFieSRwHX1zzvmGlJghxwxdqGrocYVUxQeDhiE9uwALFq/CxMmUHGf7wLAYxCZmIiQsGtu278befUfw+cavsOWLnZz1j2PPnkPQ09ND4fhp+KriGFZ/thUrmQNnL9RjJyNRebQK564201pw4XozLnJTvEJvHzpxAcfOXpMjIOQlwN9kkl+ra+1VCgxP3hGdlAtP/0gZuL2Ln1z+1LUMYc6OamBqK3dWB0bF2IJbmKoWVz1V2VRIxtNfgbETp2PxktUENh0b2MlzcsdymbdBWsZoJHDXDQoOgy8HOD19I/z1r+9h9JhJKN+wgyV3HRaz21ccOCnAcP7aiH1HqpgX9ThZXYNT52pRdbkJuw+eRuU31ai+yhwhMUGunk3u3KXG3UrhsZlR4fGjEByRCp8gLhxW1D4JCMBO7oGwc/bhMuPCPDDnHKSDQUNVMJzT5jBldSa1GqOhzgHPHKNyJ2BayVwsWPQxli5dARdXF/zXX/6C99//Oz76aDD7yAgoAnzgYGMpb2frN+3AtJkLsWrNZpRv/Bonv72CLTsOoJyyOnTiEgGfx36CrvzmHA5TYodPXhyIxJkrOHLygpxf35y+GK/k4DDmr95Bsc1+YcmwcfaHqbUrnD2DYGnnRnOHqY0H1HRYgQhaPKMRVyEjEQFRnVTYCxJTi+hdc3nMMGaFcvfmUqShARV+PpzNT01Nkz1DC66OjnB3ckBcuAJLuCdMmjabubAPKz7djLmLVuPzrXuwev12yuk4VpVvx6frd2Dn7m8ot6N87xgqKk9i9bptKFv5OcpWrOvYs6f5b/L/VDq5BQbYugbBIzgZwZEplIa+nLSqmvqwcAqGf2QmVJgHQ0hAlZ8NU9YgAXpfWQ2KqFFsepMwiAk+ZKgy3nv/A/zv997HR4OHYgirljK/o6qqAXUSUOH1gw8Hc0X1xuRpc7BwyadyIk/n1JtXMAXLVm1kZfqa4Lcgv7AYpfM+xkZWsQ1bKvi9HVi4tByl81egeM4y5BRO/9f/tVfWMijVNXHgAh8kgxQyGaGqgxEahjAwdyQpA0pIT9b94GFqci5Y2rojK3eOvPNq6ehyqKO0hivzc2X5WZHo1BpaOpyVDOQIKKvQAYyGu5c/FhD84mVrMXPOEuTkT0Jx6WIsWrqGINdgPgtDVs4ETJrKhvc5I0GvTy8tY38qQVHJQowdX7zgLex/PUNVtecOJ2gNHRN63Ige12TdV6VsSESAV9eDhp4FBo/QkHWfmVOCuLg0JEaFIy89FdmpychKTkBkaDBMTUzkaiXLiCO4AC4iIMZxDUotITUbxbOWYNqMhZgxewlK5y5FyazF8uvppQLkNJnU7AUfY0rxAo41k+msSUjNyF/0Fu6fHz1T6whVbdMmQWQoCQwn+GHK2jQtViR7zkqeGKaqi4TkHMwoXoiCzGwUjsxCfmoGCtIzMSErG0V5Y1AwOhN+Xh4wNjGXHzGK5V/MUcNJaugwFfgHhGA0Ez82IYu9JAcp6XnIzS/C+EkzMKGolN6fI18LuGClcCqISchoCY9Nj30L8/97/kaZpJPAHi7g3UNGaDzR1DOR1HRMJAMzO8nW0VsqzC+SUqITpPhQhZQYFiElKiKlJFqigvd8nRmXKOWOTJdC/H0lZxcPydrWUeLqKQ0ZOkL6+wdDJGc7Oyk7e4zk6aOQvHwVkjfN1z9CiohOkTiOi+uTsMjE7sDQ2H0BYbGZPj4+773F9n8dJaX/A0hQkbP58YG1AAAAAElFTkSuQmCC";
+const wwBtn = url => `<a class="g8-btn ww-btn" href="${esc(url)}" target="_blank" rel="noopener"><img src="${WW_LOGO}" alt=""><span>Official Resonator Review</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg></a>`;
+const g8Btn = id => `<a class="g8-btn" href="${esc(g8Url(id))}" target="_blank" rel="noopener"><img src="${G8_LOGO}" alt=""><span>Build guide</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg></a>`;
+const setIconSrc = n => (n && DATA && DATA.sonata && DATA.sonata[nameKey(n)]) || "";
+const EL_COLOR = { Glacio: "#4fb6ff", Fusion: "#ff7a4d", Electro: "#b77bff", Aero: "#4fe3a8", Spectro: "#f3d75c", Havoc: "#e0559f" };
+const BUILDS = (() => { try { return JSON.parse(store.get("wuwa.builds") || "{}") || {}; } catch (e) { return {}; } })();
+const buildSave = () => store.set("wuwa.builds", JSON.stringify(BUILDS));
+if (Object.values(BUILDS).map(b => ((b && b.echoes) || []).map(dedupeSubs).some(Boolean)).some(Boolean)) buildSave();
+const bld = { key: "", b: null, safe: true };
+function newBuild(name) {
+  return { name, wpn: defaultKit(name).wpn, wr: "", el: "", skills: { na: 10, skill: 10, forte: 10, lib: 10, intro: 10 }, stats: {},
+           echoes: BUILD_COSTS.map(c => Object.assign(newEcho(c), { set: "" })) };
+}
+// a bar at the bottom after something was cleared: "Echo cleared  Undo" for a few seconds
+function undoBar(msg, undo) {
+  let bar = $("undoBar");
+  if (!bar) { bar = document.createElement("div"); bar.id = "undoBar"; bar.setAttribute("role", "status"); document.body.appendChild(bar); }
+  clearTimeout(undoBar.t);
+  bar.innerHTML = `<span>${esc(msg)}</span>${undo ? `<button type="button" class="undo-btn">Undo</button>` : ""}<i class="undo-time"></i>`;
+  bar.classList.remove("out", "in"); void bar.offsetWidth; bar.classList.add("in");   // restarts the slide-in and the timer line
+  const hide = () => { bar.classList.add("out"); bar.classList.remove("in"); };
+  if (undo) bar.querySelector("button").onclick = () => { clearTimeout(undoBar.t); hide(); undo(); };
+  undoBar.t = setTimeout(hide, 6000);
+}
+// one click arms a destructive button, a second one within 3s does it
+function armed(btn, label) {
+  if (btn.dataset.armed) return true;
+  const txt = btn.textContent;
+  btn.dataset.armed = "1"; btn.textContent = label; btn.classList.add("warn");
+  setTimeout(() => { if (btn.isConnected && btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = txt; btn.classList.remove("warn"); } }, 3000);
+  return false;
+}
+// every weapon with its type and rarity, spelled as on the wiki (the roster drops some capitals and apostrophes);
+// roster weapons the wiki doesn't have yet are kept with an unknown type
+function weaponTable() {
+  const WT = (DATA && DATA.wtypes) || {}, out = {};
+  Object.entries(WT.weapons || {}).forEach(([n, v]) => { out[nameKey(n)] = { n, t: v[0], q: v[1] }; });
+  Object.values((DATA && DATA.roster) || {}).forEach(v => { if (v.weapon && !out[nameKey(v.name)]) out[nameKey(v.name)] = { n: v.name, t: "", q: 0 }; });
+  return out;
+}
+// the weapon type a resonator can equip ("" = unknown, then every weapon is offered)
+const resWeaponType = name => (((DATA && DATA.wtypes) || {}).resonators || {})[nameKey(name)] || (/rover/i.test(name) ? "Sword" : "");
+function buildInfo() {
+  const b = bld.b, items = collItems(), it = items.find(x => x.k === bld.key);
+  const name = (it && it.name) || b.name || bld.key;
+  const kit = KITS[name] ? defaultKit(name) : null;
+  const el = b.el || (EC.kits[bld.key] && EC.kits[bld.key].el) || (kit && kit.el) || "Spectro";
+  const seq = it && it.count ? Math.min(6, it.count - 1) : -1;
+  const wIt = b.wpn ? items.find(x => x.weapon && nameKey(x.name) === nameKey(b.wpn)) : null;
+  const autoR = wIt && wIt.count ? wRank(wIt) : 1;
+  return { name, el, seq, autoR, fromPulls: !!(wIt && wIt.count), wr: +b.wr || autoR, q: it ? it.q : 5, wq: wIt ? wIt.q : ((weaponTable()[nameKey(b.wpn)] || {}).q || 5), color: EL_COLOR[el] || EL_COLOR.Spectro };
+}
+function setSummary(echoes) {
+  const cnt = {};
+  echoes.forEach(e => { if (e.set) cnt[e.set] = (cnt[e.set] || 0) + 1; });
+  return Object.entries(cnt).map(([n, c]) => {
+    const p = (SONATAS.find(s => s[0] === n) || [n, 2])[1];
+    return { n, c, on: p === 2 ? (c >= 5 ? 5 : c >= 2 ? 2 : 0) : (c >= p ? p : 0) };
+  }).filter(x => x.on).sort((a, b) => b.on - a.on);
+}
+const echoCV = e => e.subs.reduce((a, s) => a + (s.k === "cr" ? 2 * num(s.v) : s.k === "cd" ? num(s.v) : 0), 0);
+const bInput = (path, label, val, ph) => `<label class="field"><span title="${esc(label)}">${label}</span><input class="inp" type="number" step="any" data-b="${path}" value="${esc(val == null ? "" : val)}" placeholder="${ph || ""}"></label>`;
+const bSel = (path, options, val, opts) => csel(`data-b="${path}"`, options, val, opts);
+
+// ================================================================== game8 guides: tiers, teams, sets, substat priority
+const G8 = () => (DATA && DATA.g8) || null;
+function g8Char(n) {
+  const g = G8(); if (!g || !g.chars || !n) return null;
+  const k = nameKey(n), f = Object.keys(g.chars).find(x => nameKey(x) === k);
+  return f ? Object.assign({ name: f }, g.chars[f]) : null;
+}
+const g8Url = id => "https://game8.co/games/Wuthering-Waves/archives/" + id;
+const TIER_V = { SS: 1, "S+": .85, S: .7, A: .5, B: .3, C: .15 };
+function g8Tier(n) {
+  const g = G8(), c = g8Char(n);
+  const t = g && g.tiers ? Object.entries(g.tiers).find(([k]) => nameKey(k) === nameKey(n)) : null;
+  return (t && t[1] && t[1].all) || (c && c.roles && c.roles.all) || "";
+}
+// their main role: the best-rated one on their guide, else the role they play in their own teams
+function g8Role(n) {
+  const c = g8Char(n); if (!c) return "";
+  const R = Object.entries(c.roles || {}).filter(([k]) => k !== "all").sort((a, b) => (TIER_V[b[1]] || 0) - (TIER_V[a[1]] || 0));
+  if (R.length) return R[0][0];
+  const cnt = {};
+  (c.teams || []).forEach(t => t.m.forEach(m => { if (nameKey(m.c) === nameKey(n)) cnt[m.r] = (cnt[m.r] || 0) + 1; }));
+  return (Object.entries(cnt).sort((a, b) => b[1] - a[1])[0] || [""])[0];
+}
+// attack-type split from game8's substat priority (e.g. Carlotta: Resonance Skill DMG), or null if it names none
+function g8Shares(n) {
+  const c = g8Char(n); if (!c || !c.subs) return null;
+  const sh = { b: 0, h: 0, s: 0, l: 0 }; let any = false;
+  c.subs.forEach(([st, w]) => {
+    const k = /basic attack/i.test(st) ? "b" : /heavy attack/i.test(st) ? "h" : /res(onance|\.)\s*skill/i.test(st) ? "s" : /liberation/i.test(st) ? "l" : "";
+    if (k) { sh[k] += +w || 1; any = true; }
+  });
+  if (!any) return null;
+  const t = sh.b + sh.h + sh.s + sh.l;
+  return { b: Math.round(sh.b / t * 100), h: Math.round(sh.h / t * 100), s: Math.round(sh.s / t * 100), l: Math.round(sh.l / t * 100) };
+}
+function g8Er(n) { const c = g8Char(n); return c && +c.er > 0 ? +c.er : 0; }
+// game8's substat names -> our keys ("Res. Skill DMG Bonus" -> skill, "Flat ATK" / "HP" -> flat, "ATK%" -> percent)
+function g8SubKey(x) {
+  x = String(x).toLowerCase().trim();
+  if (/crit\.? ?rate/.test(x)) return "cr";
+  if (/crit\.? ?dmg/.test(x)) return "cd";
+  if (/energy regen|^er\b/.test(x)) return "er";
+  if (/basic attack/.test(x)) return "basic";
+  if (/heavy attack/.test(x)) return "heavy";
+  if (/res(onance|\.)\s*skill/.test(x)) return "skill";
+  if (/liberation/.test(x)) return "lib";
+  const m = /^(flat )?(atk|hp|def) ?(%)?$/.exec(x);
+  return m ? m[2] + (m[3] ? "P" : "F") : "";
+}
+// everything game8's guide says about building them: substat stars, main stat per cost (4, 3, 1), scaling stat, weapons, ER goal
+function g8Build(n) {
+  let c = null; try { c = g8Char(n); } catch (e) { return null; }
+  if (!c || !(c.subs || []).length) return null;
+  const w = {};
+  c.subs.forEach(([x, st]) => { const k = g8SubKey(x); if (k && !(k in w)) w[k] = +st || 1; });
+  const mains = (c.mains || []).length === 3 ? c.mains.map(g => [].concat(g || []).filter(Boolean)) : null;
+  const one = mains && mains[2][0];
+  const scale = one === "hpP" ? "hp" : one === "defP" ? "def" : one === "atkP" ? "atk" : "";
+  return { w, mains, scale, wpn: c.wpn || [], er: g8Er(n), id: c.id };
+}
+// saved kits: an Energy Regen goal that was never changed follows the build guide (or goes, when it gives none)
+const followG8 = () => Object.keys(EC.kits).forEach(k => {
+  const c = EC.kits[k], n = c && c.name; if (!n || !G8()) return;
+  const ge = g8Er(n);
+  if (num(c.er) === num(c.erRef) && num(c.erRef) !== ge) { c.er = ge || ""; c.erRef = ge || 0; }
+});
+// game8's recommended Sonata sets for a character: { set: "Best" | "Good" | "Alt" + pieces }, best first
+function recSets(n) {
+  const c = g8Char(n), m = {};
+  ((c && c.sets) || []).forEach(x => (x.p || []).forEach(([s, pc]) => { if (!m[s]) m[s] = (x.r >= 3 ? "Best" : x.r === 2 ? "Good" : "Alt") + DOT + pc + "pc"; }));
+  return m;
+}
+const recFirst = (opts, rec) => {
+  const top = opts.filter(o => o[0] === ""), r = Object.keys(rec).map(n => opts.find(o => o[0] === n)).filter(Boolean);
+  return [...top, ...r, ...opts.filter(o => o[0] !== "" && !rec[o[0]])];
+};
+// a resonator's signature weapon (the wiki's owner field, else the built-in kit) and game8's weapon ranking
+function ownWeapon(n) {   // a weapon made for them (5-star limited resonators have one)
+  const W = (DATA && DATA.wstats) || {}, k = nameKey(n);
+  return Object.keys(W).find(w => W[w] && W[w].r && nameKey(W[w].r) === k) || "";
+}
+const sigWeapon = n => ownWeapon(n);
+function recWeapons(n, opts) {
+  const m = {}, find = w => (opts.find(o => o[0] && nameKey(o[0]) === nameKey(w)) || [])[0];
+  const sig = ownWeapon(n), c = g8Char(n), g = (c && c.wpn) || [];
+  if (sig && find(sig)) m[find(sig)] = "Signature";
+  g.forEach((w, i) => { const v = find(w); if (v && !m[v]) m[v] = i === 0 ? "Best" : i === 1 ? "Good" : "Alt"; });
+  return m;
+}
+const recEchoes = n => { const c = g8Char(n), out = []; ((c && c.sets) || []).forEach(x => { if (x.e && !out.includes(x.e)) out.push(x.e); }); return out; };
+
+// ================================================================== Teams page
+const tm = { all: false, allTeams: false };
+function ownedRes() {
+  const m = new Map();
+  collItems().filter(x => !x.weapon && x.count > 0).forEach(x => m.set(x.k, x));
+  const g = G8();   // every player has Rover, in each element they've unlocked
+  if (g && g.chars) Object.keys(g.chars).filter(n => /^Rover/.test(n)).forEach(n => m.set(nameKey(n), { k: nameKey(n), name: n, q: 5, count: 1, rover: true }));
+  return m;
+}
+const resPic = n => ICONS[n] || (/^Rover/.test(n) ? ICONS["Female Rover"] || ICONS["Male Rover"] : "") || "";
+function ownedWeaponRank(w) { const it = w ? collItems().find(x => x.weapon && nameKey(x.name) === nameKey(w)) : null; return it && it.count ? wRank(it) : 1; }
+// how built a character is, from their build card: echo scores, empty slots, skill levels, a better weapon they own
+function buildQuality(name) {
+  const key = nameKey(name), b = BUILDS[key];
+  if (!b || !b.echoes || !b.echoes.some(e => e.subs.some(s => s.k && parseFloat(s.v) > 0))) return null;
+  const d = defaultKit(name);
+  const kit = Object.assign({}, EC.kits[key] || d, { el: b.el || (EC.kits[key] || {}).el || d.el });
+  const wr = +b.wr || ownedWeaponRank(b.wpn);
+  const P = bParts(name, b, kit, wr);
+  if (!(P.base > 0)) return null;
+  const E = adviseEchoes(name, b, kit, P).filter(x => x.e.subs.some(s => s.k && parseFloat(s.v) > 0));
+  const echo = E.length ? E.reduce((a, x) => a + x.score, 0) / E.length : 0;
+  const worst = E.slice().sort((a, c) => a.score - c.score)[0];
+  const filled = b.echoes.filter(e => e.echo || e.subs.some(s => s.k)).length;
+  const sk = Object.values(b.skills || {}).map(Number).filter(x => x > 0), skill = sk.length ? sk.reduce((a, x) => a + x, 0) / sk.length : 10;
+  let wBest = null;
+  let wCur = null;
+  try { const W = adviseWeapons(name, b, kit, P, { wr }); wBest = weaponSwitch(W, g8Build(name)); wCur = W.find(x => x.cur) || null; } catch (e) { }
+  return { echo, worst, filled, skill, wBest, wCur };
+}
+const wPos = x => x.g8r === 0 ? "top pick" : "#" + (x.g8r + 1) + " pick";
+function wSwitchWhy(Q) {
+  const w = Q.wBest, c = Q.wCur;
+  if (w.g8r >= 0) return "the " + wPos(w) + (c && c.g8r >= 0 ? ", above " + esc(c.n) + " (" + wPos(c) + ")" : c ? "; " + esc(c.n) + " isn't a recommended one" : "");
+  return pctS(w.gain) + " damage";
+}
+function allTeams() {
+  const g = G8(), seen = new Map();
+  if (!g || !g.chars) return [];
+  Object.entries(g.chars).forEach(([owner, c]) => (c.teams || []).forEach(t => {
+    if (!t.m || t.m.length !== 3) return;
+    const k = t.m.map(m => nameKey(m.c)).sort().join("|");
+    const name = String(t.n || "").replace(/^(?:Best )?(?:Team )?Comps? /, "");
+    if (!seen.has(k)) seen.set(k, { k, n: name, owner, id: c.id, m: t.m, alt: (t.alt || []).slice() });
+    else { const s = seen.get(k); (t.alt || []).forEach(a => { if (!s.alt.some(x => x[0] === a[0] && x[1] === a[1])) s.alt.push(a); }); }
+  }));
+  return [...seen.values()];
+}
+const sameRole = (a, b) => a === b || (/support|healer/i.test(a) && /support|healer/i.test(b));
+function fitTeam(t, own) {
+  const used = new Set(t.m.filter(m => own.has(nameKey(m.c))).map(m => nameKey(m.c)));
+  const mem = t.m.map(m => {
+    if (own.has(nameKey(m.c))) return Object.assign({}, m, { has: true });
+    const alt = (t.alt || []).filter(([c, r]) => own.has(nameKey(c)) && !used.has(nameKey(c)) && sameRole(r, m.r))
+      .sort((a, b) => (TIER_V[g8Tier(b[0])] || 0) - (TIER_V[g8Tier(a[0])] || 0))[0];
+    if (alt) { used.add(nameKey(alt[0])); return Object.assign({}, m, { c: alt[0], instead: m.c, s: [], has: true }); }
+    return Object.assign({}, m, { has: false });
+  });
+  const miss = mem.filter(m => !m.has), subs = mem.filter(m => m.instead).length;
+  const tv = mem.reduce((a, m) => a + (TIER_V[g8Tier(m.c)] || .4), 0) / 3;
+  return Object.assign({}, t, { mem, miss, subs, score: tv - subs * .06 });
+}
+function focusList(own, ready) {
+  return [...own.values()].map(x => {
+    const name = x.name, tier = g8Tier(name), role = g8Role(name);
+    const limited = x.q === 5 && !x.rover && !STANDARD_5.includes(name);
+    const kind = limited ? 1 : x.rover ? .75 : x.q === 5 ? .8 : .6;
+    const Q = buildQuality(name);
+    let need = 1;
+    if (Q) {
+      const wNeed = Q.wBest ? .6 : 0, sNeed = Math.max(0, 1 - Q.skill / 10), eNeed = Math.max(0, 1 - Q.echo / .6), fNeed = (5 - Q.filled) / 5;
+      need = Math.min(1, .55 * eNeed + .2 * sNeed + .15 * wNeed + .3 * fNeed);
+    }
+    const nTeams = ready.filter(t => t.mem.some(m => nameKey(m.c) === x.k)).length;
+    const score = (TIER_V[tier] || .4) * kind * (.3 + .7 * need) * (1 + .08 * Math.min(4, nTeams));
+    return { x, name, tier, role, limited, Q, need, nTeams, score };
+  }).sort((a, b) => b.score - a.score);
+}
+function renderTeams() {
+  const box1 = $("tmFocus"), box2 = $("tmTeams");
+  if (!box1) return;
+  const g = G8();
+  if (!g || !g.chars) {
+    box1.innerHTML = `<div class="panel-head"><h2>Focus next</h2></div><p class="note" style="margin:0">Build guides haven't been loaded yet. Run the tracker once while online to fetch them.</p>`;
+    box2.innerHTML = ""; return;
+  }
+  const own = ownedRes(), teams = allTeams().map(t => fitTeam(t, own));
+  const ready = teams.filter(t => !t.miss.length).sort((a, b) => (a.subs - b.subs) || (b.score - a.score));
+  const F = focusList(own, ready), mE1 = snapMotion(box1), mE2 = snapMotion(box2);
+  const chip = (t, cls) => `<span class="tm-chip ${cls || ""}">${t}</span>`;
+  const tierChip = t => t ? chip(t, "tier t" + t.replace("+", "p")) : "";
+  const why = f => {
+    const out = [];
+    if (f.tier) out.push(`<b>${f.tier}</b> on the tier list${f.role ? DOT + f.role : ""}`);
+    if (f.limited) out.push(`Limited 5${STAR}: worth the investment`);
+    if (!f.Q) out.push(`No echoes on their build card yet: fill it in to get tips`);
+    else {
+      out.push(`Echoes at <b>${Math.round(f.Q.echo * 100)}%</b> of ideal` + (f.Q.worst && f.Q.worst.score < .45 ? `; weakest is ${esc(f.Q.worst.e.echo || "slot " + (f.Q.worst.i + 1))}` : ""));
+      if (f.Q.filled < 5) out.push(`${5 - f.Q.filled} echo slot${5 - f.Q.filled === 1 ? "" : "s"} empty`);
+      if (f.Q.skill < 9.5) out.push(`Skills average Lv ${f.Q.skill.toFixed(1)}`);
+      if (f.Q.wBest) out.push(`You own a better weapon: ${esc(f.Q.wBest.n)} (${wSwitchWhy(f.Q)})`);
+    }
+    if (f.nTeams) out.push(`In ${f.nTeams} of the teams you can make`);
+    return out;
+  };
+  const show = tm.all ? F : F.slice(0, 6), max = F.length ? F[0].score : 1;
+  box1.innerHTML = `<div class="panel-head"><h2 class="hq">Focus next${qi("Who to invest in now, among the resonators you own. Higher for: a better place on the tier list, limited 5-stars (then standard 5-stars, then 4-stars), being in more of the teams you can make, and how much their build card still has to gain (echo scores, empty slots, skill levels, a better weapon you own).\n\nCharacters without a build card count as unbuilt. Fill in their echoes on the Build page for a sharper ranking.")}</h2>
+      ${F.length > 6 ? `<button class="btn-sm" data-tmall>${tm.all ? "Show top 6" : "Show all " + F.length}</button>` : ""}</div>
+    <div class="fc-grid">${show.map((f, i) => `<a class="fc" href="#build/${esc(f.x.k)}">
+      <span class="fc-n">${i + 1}</span>
+      <span class="fc-pic">${resPic(f.name) ? `<img src="${esc(resPic(f.name))}" alt="">` : ""}</span>
+      <div class="fc-body"><div class="fc-top"><b>${esc(f.name)}</b>${tierChip(f.tier)}${f.limited ? chip("Limited", "lim") : ""}</div>
+        <div class="fc-bar"><i style="width:${(f.score / max * 100).toFixed(1)}%"></i></div>
+        <ul class="fc-why">${why(f).map(w => `<li>${w}</li>`).join("")}</ul></div></a>`).join("")}</div>`;
+  // ---- teams
+  const memHtml = m => {
+    const sets = (m.s || []).map(s => { const sm = /^(.*) (\d)-pc$/.exec(s); return sm ? [sm[1], sm[2]] : null; }).filter(Boolean);
+    const pic = resPic(m.c), k = nameKey(m.c), owned = m.has && !/^Rover/.test(m.c);
+    const inner = `<span class="tm-pic ${m.has ? "" : "miss"}">${pic ? `<img src="${esc(pic)}" alt="">` : ""}</span>
+      <span class="tm-name">${esc(m.c)}</span><span class="tm-role">${esc(m.r)}</span>
+      ${m.instead ? `<span class="tm-sub">instead of ${esc(m.instead)}</span>` : ""}
+      ${sets.length ? `<span class="tm-sets">${sets.map(([s, pc]) => `<span title="${esc(s)} (${pc}-piece)">${setIconSrc(s) ? `<img src="${esc(setIconSrc(s))}" alt="">` : ""}${pc}</span>`).join("")}</span>` : ""}`;
+    return owned ? `<a class="tm-mem" href="#build/${esc(k)}">${inner}</a>` : `<div class="tm-mem">${inner}</div>`;
+  };
+  const teamHtml = t => `<div class="tc">
+      <div class="tc-head"><b>${esc(t.n)}</b>${t.subs ? chip(t.subs === 1 ? "1 stand-in" : t.subs + " stand-ins", "dim") : chip("Ready", "ok")}
+        <a class="tc-link" href="${esc(g8Url(t.id))}" target="_blank" rel="noopener" title="Open ${esc(t.owner)}'s build guide">Guide<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8 7h9v9"/></svg></a></div>
+      <div class="tc-mems">${t.mem.map(memHtml).join("")}</div></div>`;
+  // characters that would complete the most teams you're one short of
+  const near = teams.filter(t => t.miss.length === 1), pull = {};
+  near.forEach(t => { const c = t.miss[0].c; (pull[c] = pull[c] || []).push(t); });
+  const pulls = Object.entries(pull).map(([c, ts]) => ({ c, ts, tier: g8Tier(c), lim: !STANDARD_5.includes(c) && !/^Rover/.test(c) }))
+    .sort((a, b) => (b.ts.length * (TIER_V[b.tier] || .4)) - (a.ts.length * (TIER_V[a.tier] || .4))).slice(0, 6);
+  const tShow = tm.allTeams ? ready : ready.slice(0, 9);
+  box2.innerHTML = `<div class="panel-head"><h2 class="hq">Your teams${qi("Recommended teams you can make with the resonators you own, best first. When you're missing someone, a recommended stand-in for that role is used if you have one.\n\nThe numbers next to the set icons are pieces. Click a member to open their build.")}</h2>
+      ${ready.length > 9 ? `<button class="btn-sm" data-tmteams>${tm.allTeams ? "Show fewer" : "Show all " + ready.length}</button>` : ""}</div>
+    ${ready.length ? `<div class="tc-grid">${tShow.map(teamHtml).join("")}</div>` : `<p class="note" style="margin:0">None of the recommended teams can be made from your resonators yet.</p>`}
+    ${pulls.length ? `<h3 class="hq" style="margin-top:28px">One pull away${qi("Characters you don't have who would complete the most recommended teams you're one member short of.")}</h3>
+      <div class="tm-pulls">${pulls.map(p => `<div class="tm-pull"><span class="tm-pic">${resPic(p.c) ? `<img src="${esc(resPic(p.c))}" alt="">` : ""}</span>
+        <div><div class="fc-top"><b>${esc(p.c)}</b>${tierChip(p.tier)}</div><span class="note">Completes ${p.ts.length} team${p.ts.length === 1 ? "" : "s"}: ${p.ts.slice(0, 3).map(t => esc(t.n)).join(", ")}${p.ts.length > 3 ? "&hellip;" : ""}</span></div></div>`).join("")}</div>` : ""}`;
+  const sig = tm.all + "|" + tm.allTeams;
+  if (box1.dataset.sig !== sig) { box1.dataset.sig = sig; popIn(document.querySelectorAll("#view-teams .fc, #view-teams .tc, #view-teams .tm-pull")); }
+  else { playMotion(box1, mE1); playMotion(box2, mE2); }
+}
+$("view-teams").addEventListener("click", e => {
+  if (e.target.closest("[data-tmall]")) { tm.all = !tm.all; renderTeams(); }
+  else if (e.target.closest("[data-tmteams]")) { tm.allTeams = !tm.allTeams; renderTeams(); }
+});
+
+// ================================================================== recommendations (Build page)
+// The build is kept as parts (base stat, % bonus, flat, crit, bonuses) so a weapon or one echo's substats can be taken
+// off and put back on, and the damage compared. Damage = total x (1 + element + attack-type bonuses) x average crit.
+const WSTAT_KEY = { "Crit. Rate": "cr", "Crit. DMG": "cd", "ATK": "atkP", "HP": "hpP", "DEF": "defP", "Energy Regen": "er" };
+function wStats(n) {
+  const W = (DATA && DATA.wstats) || {};
+  if (!n) return null;
+  if (W[n]) return W[n];
+  const k = nameKey(n), f = Object.keys(W).find(x => nameKey(x) === k);
+  return f ? W[f] : null;
+}
+const WP_STAT = [[/^(all-)?attribute dmg bonus$/, "elem"], [/^(glacio|fusion|electro|aero|spectro|havoc) dmg bonus$/, "el"], [/^atk$/, "atkP"], [/^(max )?hp$/, "hpP"],
+  [/^def$/, "defP"], [/^energy regen$/, "er"], [/^crit rate$/, "cr"], [/^crit dmg$/, "cd"], [/^basic attack( dmg bonus)?$/, "basic"], [/^heavy attack( dmg bonus)?$/, "heavy"],
+  [/^resonance skill dmg bonus$/, "skill"], [/^resonance liberation dmg bonus$/, "lib"], [/^healing bonus$/, "heal"]];
+// a passive sentence that is only a stat ("Increases ATK by 12%.") -> stat vector; anything with a condition -> null
+function wPlain(s, el) {
+  s = s.trim().replace(/\.$/, "");
+  let m = /^(?:Increases?|Grants?) (.+?) by ([\d.]+)%$/i.exec(s) || /^(.+?) (?:is )?increased by ([\d.]+)%$/i.exec(s), names, val;
+  if (m) { names = m[1]; val = +m[2]; }
+  else if ((m = /^Grants? ([\d.]+)% (.+)$/i.exec(s))) { names = m[2]; val = +m[1]; }
+  else return null;
+  const v = {};
+  for (const p of names.split(/\s+and\s+/i).map(x => x.trim().toLowerCase())) {
+    const hit = WP_STAT.find(([re]) => re.test(p));
+    if (!hit || !isFinite(val)) return null;
+    if (hit[1] === "el") { if (p.split(" ")[0] === String(el).toLowerCase()) v.elem = (v.elem || 0) + val; }
+    else v[hit[1]] = (v[hit[1]] || 0) + val;
+  }
+  return v;
+}
+// a weapon at a rank: { atk (base ATK), vec (2nd stat + plain passive), plain [...], cond [...] }
+function weaponParts(n, r, el) {
+  const w = wStats(n), vec = {}, plain = [], cond = [];
+  if (!w) return null;
+  if (WSTAT_KEY[w.st] && w.sv) vec[WSTAT_KEY[w.st]] = +w.sv;
+  if (w.fx) {
+    const txt = w.fx.replace(/\(var(\d)\)/g, (_, i) => { const x = ((w.v || [])[i - 1] || [])[Math.max(0, Math.min(4, r - 1))]; return x != null ? String(parseFloat(x)) : "?"; }).replace(/Crit\. /g, "Crit ");
+    txt.split(/(?<=\.)\s+/).forEach(s => {
+      if (!s.trim()) return;
+      const v = wPlain(s, el);
+      if (v) { Object.entries(v).forEach(([k, x]) => vec[k] = (vec[k] || 0) + x); plain.push(s.trim()); } else cond.push(s.trim());
+    });
+  }
+  return { n, q: w.q, atk: +w.atk || 0, st: w.st, sv: +w.sv || 0, vec, plain, cond };
+}
+const subVec = e => { const v = {}; e.subs.forEach(s => { const x = parseFloat(s.v); if (s.k && x > 0) v[s.k] = (v[s.k] || 0) + x; }); return v; };
+const negVec = v => Object.fromEntries(Object.entries(v || {}).map(([k, x]) => [k, -x]));
+// the skill tree's once-only stat nodes: a lower and an upper one above Normal Attack, Resonance Skill, Liberation and Intro.
+// Stat A sits on the Normal Attack and Intro columns, stat B on Skill and Liberation. Ids are column + 0 (lower) or 1 (upper);
+// b.locked lists the ones not unlocked yet (none by default: Lv 90 is assumed)
+const TREE_COL = { na: 0, skill: 1, lib: 1, intro: 0 };
+const treeOf = name => { const T = ((DATA && DATA.trees) || {})[nameKey(name)]; return Array.isArray(T) && T.length === 2 ? T : null; };
+const nodeOn = (b, id) => !(b.locked || []).includes(id);
+const treeShort = l => l.replace(/ DMG Bonus$/, " DMG").replace(/^Healing Bonus$/, "Healing");
+function treeVec(name, b) {
+  const T = treeOf(name), v = {};
+  if (T) Object.entries(TREE_COL).forEach(([k, c]) => {
+    const [, st, lo, hi] = T[c]; if (!st) return;
+    if (nodeOn(b, k + "0")) v[st] = (v[st] || 0) + +lo;
+    if (nodeOn(b, k + "1")) v[st] = (v[st] || 0) + +hi;
+  });
+  return v;
+}
+function bParts(name, b, kit, wr) {
+  const d = defaultKit(name), st = kit.stat, el = kit.el, R = b.stats || {};
+  const own = d.known ? num(d[st]) || 0 : 0;
+  const W = weaponParts(b.wpn, wr, el);
+  let ev = {};
+  b.echoes.forEach(e => { ev = addVec(ev, echoVec(e, el)); });
+  const cnt = setCounts(b.echoes.map(q => ({ n: q.set, c: 1 })));
+  onTiers(cnt).forEach(([n, t]) => { const v = fxVec((setFx(n) || {})[t] || "", el); if (v) ev = addVec(ev, v); });
+  const all = addVec(addVec(ev, W ? W.vec : {}), treeVec(name, b));
+  const P = {
+    base: own + (st === "atk" && W ? W.atk : 0), pct: all[st + "P"] || 0, flat: ev[st + "F"] || 0,
+    cr: 5 + (all.cr || 0), cd: 150 + (all.cd || 0), er: 100 + (all.er || 0), elem: all.elem || 0, heal: all.heal || 0,
+    basic: all.basic || 0, heavy: all.heavy || 0, skill: all.skill || 0, lib: all.lib || 0, real: false, W, own, known: d.known };
+  // stats typed in from the game win: they already include the skill tree's bonuses, teammates aside
+  const rv = k => R[k] !== "" && R[k] != null && isFinite(parseFloat(R[k])) ? parseFloat(R[k]) : null;
+  if (rv(st) != null && P.base > 0) { P.pct = ((rv(st) - P.flat) / P.base - 1) * 100; P.real = true; }
+  [["cr", "cr"], ["cd", "cd"], ["er", "er"], ["elem", "elem"], ["heal", "heal"], ["basicD", "basic"], ["heavyD", "heavy"], ["skillD", "skill"], ["libD", "lib"]]
+    .forEach(([a, k]) => { if (rv(a) != null) { P[k] = rv(a); P.real = true; } });
+  return P;
+}
+function bMod(P, st, minus, plus, dBase) {
+  const Q = Object.assign({}, P), v = addVec(negVec(minus), plus);
+  Q.base += dBase || 0; Q.pct += v[st + "P"] || 0; Q.flat += v[st + "F"] || 0;
+  ["cr", "cd", "er", "elem", "heal", "basic", "heavy", "skill", "lib"].forEach(k => { Q[k] += v[k] || 0; });
+  return Q;
+}
+function bOut(P, kit) {
+  const total = P.base * (1 + P.pct / 100) + P.flat;
+  if (kit.role === "heal") return total * (1 + P.heal / 100);
+  const sh = [["basic", num(kit.b)], ["heavy", num(kit.h)], ["skill", num(kit.s)], ["lib", num(kit.l)]], sum = sh.reduce((a, x) => a + Math.max(0, x[1]), 0);
+  const typed = sum ? sh.reduce((a, x) => a + Math.max(0, x[1]) * P[x[0]], 0) / sum : 0;
+  return total * (1 + (P.elem + typed) / 100) * (1 + Math.min(100, Math.max(0, P.cr)) / 100 * (P.cd / 100 - 1));
+}
+// the typical value of one substat roll (weighted by the tuning odds)
+const avgRoll = k => { const r = ROLLS[k], w = r.length === 4 ? SIM_W4 : SIM_W8, t = w.reduce((a, x) => a + x, 0); return r.reduce((a, x, i) => a + x * w[i], 0) / t; };
+const subLabel = k => /^(atk|hp|def)P$/.test(k) ? STAT_LABEL[k].replace(/ %$/, "%") : STAT_LABEL[k].replace(/ %$/, "").replace(/^Resonance /, "");
+// game8 mode: a substat is worth its stars (3 for the top ones) times how high it rolled; once Energy Regen meets the goal it counts as 1 star
+const maxRoll = k => ROLLS[k][ROLLS[k].length - 1];
+function g8Weights(G, P, erGoal) {
+  const w = Object.assign({}, G.w);
+  if (w.er && erGoal && P.er >= erGoal) w.er = Math.min(w.er, 1);
+  return w;
+}
+function adviseEchoesG8(name, b, kit, P, G) {
+  const erGoal = num(kit.er, 0), w = g8Weights(G, P, erGoal);
+  const top = Object.keys(w).filter(k => ROLLS[k]).sort((a, c) => w[c] - w[a]).slice(0, 5);
+  const idealSum = top.reduce((a, k) => a + w[k], 0) || 1;
+  const val = (k, v) => ROLLS[k] ? (w[k] || 0) * Math.min(1, v / maxRoll(k)) : 0;
+  return b.echoes.map((e, i) => {
+    const has = e.echo || e.subs.some(s => s.k);
+    const subs = e.subs.map((s, j) => { const x = parseFloat(s.v); return !s.k || !(x > 0) ? { j, k: "", v: 0, gain: 0 } : { j, k: s.k, v: x, gain: val(s.k, x) }; });
+    const sum = subs.reduce((a, x) => a + x.gain, 0), score = Math.max(0, Math.min(1, sum / idealSum));
+    const erKeep = x => x.k === "er" && erGoal && P.er - x.v < erGoal;   // dropping it would put ER under the goal
+    const weak = subs.filter(x => !erKeep(x)).sort((a, c) => a.gain - c.gain)[0];
+    let aim = null;
+    if (weak) {
+      const on = subs.filter(x => x.k && x.j !== weak.j).map(x => x.k);
+      Object.keys(w).filter(k => ROLLS[k] && !on.includes(k) && k !== weak.k).forEach(k => {
+        const g = w[k] * avgRoll(k) / maxRoll(k);
+        if (!aim || g > aim.g) aim = { k, g, stars: G.w[k] };
+      });
+      if (aim && aim.g <= weak.gain) aim = null;
+    }
+    // main stat: is it one game8 lists for this cost?
+    let main = null;
+    const opts = (G.mains ? G.mains[e.cost === 4 ? 0 : e.cost === 3 ? 1 : 2] : []).map(k => k === "el" ? "el:" + kit.el : k)
+      .filter(k => MAINS[e.cost].some(m => m[0] === k));
+    const erMain = e.main === "er" && erGoal && P.er - num(e.mainV) < erGoal;
+    if (opts.length && !opts.includes(e.main) && !erMain) main = { k: opts[0], opts, g8: true };
+    const crit = e.subs.some(x => (x.k === "cr" || x.k === "cd") && parseFloat(x.v) > 0) || e.main === "cr" || e.main === "cd";
+    return { i, e, has, worth: sum, score, weak, aim, main, crit, ideal: top, g8: true };
+  });
+}
+function adviseEchoes(name, b, kit, P) {
+  const G = g8Build(name);
+  if (G) return adviseEchoesG8(name, b, kit, P, G);
+  const st = kit.stat, out0 = bOut(P, kit), erGoal = num(kit.er, 0);
+  const list = b.echoes.map((e, i) => {
+    const has = e.echo || e.subs.some(s => s.k);
+    const sv = subVec(e), P0 = bMod(P, st, sv, {}), o0 = bOut(P0, kit);
+    const worth = out0 / o0 - 1;
+    // best possible substats for this character on this echo: five top rolls, picked greedily
+    let Pi = P0; const pool = SUBS.map(x => x[0]), ideal = [];
+    for (let n = 0; n < 5; n++) {
+      let best = null, bo = -1;
+      pool.forEach(k => { if (ideal.includes(k)) return; const o = bOut(bMod(Pi, st, {}, { [k]: ROLLS[k][ROLLS[k].length - 1] }), kit); if (o > bo) { bo = o; best = k; } });
+      ideal.push(best); Pi = bMod(Pi, st, {}, { [best]: ROLLS[best][ROLLS[best].length - 1] });
+    }
+    const idealWorth = bOut(Pi, kit) / o0 - 1, score = idealWorth > 0 ? Math.max(0, Math.min(1, worth / idealWorth)) : 0;
+    // each substat's share; the weakest is the one to reroll (an empty slot first)
+    const subs = e.subs.map((s, j) => {
+      const x = parseFloat(s.v);
+      if (!s.k || !(x > 0)) return { j, k: "", v: 0, gain: 0 };
+      return { j, k: s.k, v: x, gain: out0 / bOut(bMod(P, st, { [s.k]: x }, {}), kit) - 1 };
+    });
+    const erKeep = s => s.k === "er" && erGoal && P.er - s.v < erGoal;   // dropping it would put ER under the goal
+    const weak = subs.filter(s => !erKeep(s)).sort((a, b) => a.gain - b.gain)[0];
+    let aim = null;
+    if (weak) {
+      const Pw = bMod(P, st, weak.k ? { [weak.k]: weak.v } : {}, {}), on = e.subs.filter((s, j) => s.k && j !== weak.j).map(s => s.k);
+      SUBS.map(x => x[0]).filter(k => !on.includes(k) && k !== weak.k).forEach(k => {
+        const g = bOut(bMod(Pw, st, {}, { [k]: avgRoll(k) }), kit) / out0 - 1;
+        if (!aim || g > aim.g) aim = { k, g };
+      });
+    }
+    // main stat: would another one for this cost do more?
+    let main = null;
+    const mOpts = MAINS[e.cost].filter(([k]) => k.indexOf("el:") !== 0 || k === "el:" + kit.el);
+    const curV = echoVec({ cost: e.cost, main: e.main, mainV: e.mainV, secV: 0, subs: [] }, kit.el);
+    const erMain = e.main === "er" && erGoal && P.er - num(e.mainV) < erGoal;   // it keeps Energy Regen at the goal
+    mOpts.forEach(([k, v]) => {
+      if (k === e.main || erMain) return;
+      const nv = echoVec({ cost: e.cost, main: k, mainV: v, secV: 0, subs: [] }, kit.el);
+      const g = bOut(bMod(P, st, curV, nv), kit) / out0 - 1;
+      if (g > .01 && (!main || g > main.g)) main = { k, g };
+    });
+    const crit = e.subs.some(s => (s.k === "cr" || s.k === "cd") && parseFloat(s.v) > 0) || e.main === "cr" || e.main === "cd";
+    return { i, e, has, worth, score, weak, aim, main, crit, ideal };
+  });
+  return list;
+}
+function adviseWeapons(name, b, kit, P, I) {
+  const st = kit.stat, out0 = bOut(P, kit), wType = resWeaponType(name), cur = P.W;
+  const curVec = cur ? cur.vec : {}, curAtk = st === "atk" && cur ? cur.atk : 0;
+  const owned = collItems().filter(x => x.weapon && x.count > 0);
+  const cands = new Map();
+  const add = (n, r, own) => { const w = wStats(n), WT = weaponTable()[nameKey(n)]; if (!w || (wType && WT && WT.t && WT.t !== wType)) return; const k = nameKey(n); if (!cands.has(k)) cands.set(k, { n: WT ? WT.n : n, r, own }); };
+  if (b.wpn) add(b.wpn, I.wr, true);
+  owned.forEach(x => add(x.name, wRank(x), true));
+  const d = defaultKit(name);
+  if (d.known && d.wpn) add(d.wpn, 1, owned.some(x => nameKey(x.name) === nameKey(d.wpn)));
+  const G = g8Build(name), rank = [];
+  if (G) [ownWeapon(name), ...G.wpn].filter(Boolean).forEach(n => { if (!rank.includes(nameKey(n))) rank.push(nameKey(n)); add(n, 1, owned.some(x => nameKey(x.name) === nameKey(n))); });
+  return [...cands.values()].map(c => {
+    const W = weaponParts(c.n, c.r, kit.el);
+    const Q = bMod(P, st, curVec, W.vec, (st === "atk" ? W.atk : 0) - curAtk);
+    return Object.assign(c, { W, gain: bOut(Q, kit) / out0 - 1, cur: !!b.wpn && nameKey(c.n) === nameKey(b.wpn), sig: !!sigWeapon(name) && nameKey(c.n) === nameKey(sigWeapon(name)), g8r: rank.indexOf(nameKey(c.n)) });
+  }).sort((a, b) => G ? ((a.g8r < 0 ? 99 : a.g8r) - (b.g8r < 0 ? 99 : b.g8r)) || (b.gain - a.gain) : b.gain - a.gain);
+}
+// The owned weapon worth switching to, or null. With a build guide its weapon ranking decides (a higher-ranked one you own);
+// without one, the damage maths does, but a signature weapon is kept unless the other is clearly better.
+function weaponSwitch(Wl, G) {
+  const curW = Wl.find(x => x.cur); if (!curW) return null;
+  if (G && Wl.some(x => x.g8r >= 0)) {
+    const b = Wl.filter(x => x.g8r >= 0).find(x => x.own);
+    return b && !b.cur && (curW.g8r < 0 || b.g8r < curW.g8r) ? b : null;
+  }
+  const b = Wl.find(x => x.own);
+  if (!b || b.cur || !(b.gain > .005)) return null;
+  return curW.sig && curW.W.cond.length && b.gain < .08 ? null : b;
+}
+const STAR_G = String.fromCharCode(9733);
+const pctS = x => (x >= 0 ? "+" : "") + (x * 100).toFixed(1) + "%";
+function renderAdvice() {
+  const box = $("bdAdvice"); if (!box || !bld.b) return;
+  const b = bld.b, I = buildInfo(), name = I.name, key = nameKey(name);
+  const kit = Object.assign({}, EC.kits[key] || defaultKit(name), { el: I.el });
+  const d = defaultKit(name), mE = snapMotion(box), G = g8Build(name);
+  const head = G ? `<div class="panel-head"><h2 class="hq">Recommendations${qi(`Follows ${name}'s recommended build: substat priority (the stars), the main stat for each echo cost, the weapon ranking${G.er ? " and the " + G.er + "% Energy Regen goal" : ""}.\n\nUses the stats you typed into Stats when there are any. Otherwise they're worked out from the weapon and echoes, without skill-tree stat bonuses.`)}</h2>${G.id ? g8Btn(G.id) : ""}</div>`
+    : `<div class="panel-head"><h2 class="hq">Recommendations${qi(`Estimates from a damage formula: ${SCALE_LABEL[kit.stat]} x (1 + DMG Bonus) x average crit${kit.role === "heal" ? " (healing for healers)" : ""}, with ${name}'s attack-type split from the Echo Swap Checker.\n\n`
+    + `Uses the stats you typed into Stats when there are any (most exact). Otherwise they're worked out from the weapon and echoes, without skill-tree stat bonuses.\n\nNot counted: weapon and Sonata effects with a condition (they're listed), and buffs from teammates.`)}</h2></div>`;
+  if (!d.known && !EC.kits[key]) { box.innerHTML = head + `<p class="note" style="margin:0">There's no kit data for ${esc(name)} yet, so their stats can't be judged.</p>`; return; }
+  const P = bParts(name, b, kit, I.wr);
+  if (!(P.base > 0)) { box.innerHTML = head + `<p class="note" style="margin:0">Pick a weapon above to see recommendations.</p>`; return; }
+  const filled = b.echoes.filter(e => e.echo || e.subs.some(s => s.k)).length;
+  // ---- echoes
+  const E = adviseEchoes(name, b, kit, P), withSubs = E.filter(x => x.e.subs.some(s => s.k && parseFloat(s.v) > 0));
+  const sorted = withSubs.slice().sort((a, c) => a.score - c.score), worst = sorted[0];
+  const bad = sorted.filter(x => x.score < .3);
+  const slotName = x => x.e.echo ? esc(x.e.echo) : `Cost ${x.e.cost} echo (slot ${x.i + 1})`;
+  const tier = s => s >= .55 ? "good" : s >= .3 ? "mid" : "bad";
+  const tips = [];
+  const erGoal = num(kit.er, 0);
+  if (erGoal && P.er < erGoal - .05) tips.push(["warn", `Energy Regen is ${(Math.round(P.er * 10) / 10)}%, under the ${erGoal}% recommended for ${name}. Keep an eye out for Energy Regen substats, or a 3-cost Energy Regen main stat.`]);
+  else if (erGoal && G && G.er === erGoal && P.real) tips.push(["info", `Energy Regen is ${(Math.round(P.er * 10) / 10)}%: the ${erGoal}% goal is met.`]);
+  // the damage type their guide rates highest among the substats: its DMG Bonus is the one to stack after crit
+  const DT = { basic: "Basic Attack", heavy: "Heavy Attack", skill: "Resonance Skill", lib: "Resonance Liberation" };
+  const topT = G && kit.role !== "heal" ? Object.keys(DT).filter(t => (G.w[t] || 0) >= 2).sort((a, c) => G.w[c] - G.w[a])[0] : null;
+  if (topT) tips.push(["info", `${name}'s damage is mostly <b>${DT[topT]}</b>, so ${DT[topT]} DMG Bonus is the damage bonus to stack after crit${P[topT] > .05 ? ` (you have ${(Math.round(P[topT] * 10) / 10)}%)` : P.real ? " (you have none yet)" : ""}.`]);
+  if (kit.role !== "heal" && P.cr > 100.05) tips.push(["warn", `Crit Rate is ${(Math.round(P.cr * 10) / 10)}%: anything over 100% is wasted, so swap a Crit Rate roll for Crit DMG.`]);
+  setWaste(setCounts(b.echoes.map(q => ({ n: q.set, c: 1 })))).forEach(w => tips.push(["warn", esc(w)]));
+  if (filled < 5) tips.push(["info", `${5 - filled} echo slot${5 - filled === 1 ? " is" : "s are"} empty on this card: fill ${5 - filled === 1 ? "it" : "them"} in for the full picture.`]);
+  const fix = x => {
+    const lines = [];
+    if (x.weak) {
+      const val = x.weak.k && (x.weak.k.endsWith("F") ? x.weak.v : x.weak.v.toFixed(1) + "%");
+      const stars = n => STAR_G.repeat(Math.max(1, n || 1));
+      if (x.g8 && x.aim) lines.push(`${x.weak.k ? `Reroll ${subLabel(x.weak.k)} ${val}${G.w[x.weak.k] ? " (" + stars(G.w[x.weak.k]) + ")" : " (not a priority)"}` : "Tune its empty substat slot"} and aim for <b>${subLabel(x.aim.k)}</b> (${stars(x.aim.stars)}).`);
+      else if (!x.g8 && x.aim && x.aim.g > 0) lines.push(`${x.weak.k ? `Reroll ${subLabel(x.weak.k)} ${val} (worth ${pctS(x.weak.gain)})` : "Tune its empty substat slot"} and aim for <b>${subLabel(x.aim.k)}</b>: an average roll is about ${pctS(x.aim.g)} ${kit.role === "heal" ? "healing" : "damage"}.`);
+    }
+    const ml = k => STAT_LABEL[k].replace(/ %$/, "%");
+    if (x.main && x.main.g8) lines.push(`Main stat: use <b>${x.main.opts.map(ml).join("</b> or <b>")}</b> on a ${x.e.cost}-cost, not ${ml(x.e.main)}.`);
+    else if (x.main) lines.push(`Main stat: <b>${ml(x.main.k)}</b> would beat ${ml(x.e.main)} here (${pctS(x.main.g)}).`);
+    const critMatters = G ? Math.max(G.w.cr || 0, G.w.cd || 0) >= 2 : kit.role !== "heal";
+    if (critMatters && !x.crit) lines.push(`No Crit Rate or Crit DMG on it: crit stats are at the top of ${name}'s priority.`);
+    return lines;
+  };
+  let lead;
+  if (!withSubs.length) lead = `<p class="note" style="margin:0">Add the substats of ${name}'s echoes below to see which ones to improve.</p>`;
+  else if (bad.length) lead = `<p class="adv-lead"><b class="t-bad">${bad.length === 1 ? "1 echo needs" : bad.length + " echoes need"} changing.</b> ${bad.length === 1 ? "It's" : "They're"} well below what that slot could give ${name}.</p>`;
+  else lead = `<p class="adv-lead"><b class="t-good">Your echoes are in good shape.</b> To min-max further, the weakest one is ${slotName(worst)}.</p>`;
+  const rowHtml = x => {
+    const lines = (x === worst || x.score < .3) ? fix(x) : [];
+    const xi = echoByName(x.e.echo), si = setIconSrc(x.e.set);
+    return `<div class="adv-echo ${x === worst ? "worst" : ""}">
+      <button type="button" class="bd-slot ${xi ? "has" : ""}" data-aslot="${x.i}" title="Open this echo">${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">${x.e.cost}</span>`}<span class="cost">${x.e.cost}</span>${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</button>
+      <div class="adv-main"><div class="adv-top"><b>${slotName(x)}</b>${x.score < .3 ? `<span class="adv-tag bad">Change this</span>` : x === worst ? `<span class="adv-tag">Weakest</span>` : ""}
+        ${x.g8 ? "" : `<span class="adv-num note">substats worth ${pctS(x.worth)}</span>`}</div>
+        <div class="adv-bar ${tier(x.score)}" title="${Math.round(x.score * 100)}% of the best substats this echo could have for ${esc(name)} (${x.ideal.map(subLabel).join(", ")})"><i style="width:${(x.score * 100).toFixed(1)}%"></i></div>
+        ${lines.length ? `<ul class="adv-list">${lines.map(l => `<li>${l}</li>`).join("")}</ul>` : ""}</div>
+      <span class="adv-score t-${tier(x.score)}">${Math.round(x.score * 100)}%</span></div>`;
+  };
+  const echoQi = G ? `Each bar is how close an echo's substats come to the best five for ${name} in their substat priority (${Object.keys(G.w).filter(k => ROLLS[k]).map(k => subLabel(k) + " " + STAR_G.repeat(G.w[k])).join(", ")}). A 3-star stat counts three times a 1-star one, and higher rolls count more.${num(kit.er, 0) ? `\n\nOnce Energy Regen reaches ${num(kit.er, 0)}%, more of it counts as 1 star.` : ""}\n\nThe worst echo always gets a tip, even when everything is good: that's where min-maxing pays off most.`
+    : null;
+  const echoHtml = `<h3 class="hq">Echoes${qi(echoQi || `Each bar is how close an echo's substats come to the best five ${name} could have on it (100% = five top rolls of their most useful stats). "Worth" is how much ${kit.role === "heal" ? "healing" : "damage"} its substats add.\n\nThe worst echo always gets a tip, even when everything is good: that's where min-maxing pays off most.`)}</h3>
+    ${lead}${tips.map(([c, t]) => `<p class="note ${c === "warn" ? "warn" : ""}" style="margin:0 0 8px">${t}</p>`).join("")}
+    ${withSubs.length ? `<div class="adv-echoes">${sorted.map(rowHtml).join("")}</div>` : ""}`;
+  // ---- weapon
+  const Wl = adviseWeapons(name, b, kit, P, I), curW = Wl.find(x => x.cur), best = Wl[0];
+  let wLead = "";
+  if (!b.wpn) wLead = `<p class="note" style="margin:0 0 12px">No weapon on the card: pick the one ${name} uses so it can be compared.</p>`;
+  else if (!curW) wLead = `<p class="note" style="margin:0 0 12px">There are no stats for ${esc(b.wpn)} yet.</p>`;
+  else if (G && Wl.some(x => x.g8r >= 0)) {
+    const ranked = Wl.filter(x => x.g8r >= 0), top = ranked[0], bestOwned = ranked.find(x => x.own);
+    const pos = x => x.g8r === 0 ? "top pick" : "#" + (x.g8r + 1) + " pick";
+    if (weaponSwitch(Wl, G)) wLead = `<p class="adv-lead"><b class="t-good">Use ${esc(bestOwned.n)}</b> (R${bestOwned.r}): it's the ${pos(bestOwned)} for ${name}${curW.g8r >= 0 ? `, above ${esc(curW.n)} (${pos(curW)})` : `; ${esc(curW.n)} isn't a recommended one`}.</p>`;
+    else if (curW.g8r >= 0) wLead = `<p class="adv-lead"><b class="t-good">${esc(curW.n)} is the best weapon you own for ${name}</b>: the ${pos(curW)}.</p>`;
+    else wLead = `<p class="adv-lead"><b class="t-bad">None of your weapons are recommended for ${name}.</b></p>`;
+    if (top && !top.own) wLead += `<p class="note" style="margin:-4px 0 12px">The top pick is ${esc(top.n)}${top.sig ? `, made for ${name}` : ""} (you don't have it).</p>`;
+  }
+  else {
+    const bestOwned = Wl.find(x => x.own);
+    const noun = kit.role === "heal" ? "healing" : "damage";
+    // the equipped weapon is the one their builds use and has effects that can't be counted: only a clear win beats it
+    const keepSig = curW.sig && curW.W.cond.length && bestOwned && !bestOwned.cur && bestOwned.gain < .08;
+    if (keepSig && bestOwned.gain > .005) wLead = `<p class="adv-lead"><b class="t-good">Keep ${esc(curW.n)}.</b> ${esc(bestOwned.n)} is ${pctS(bestOwned.gain)} on plain stats, but ${esc(curW.n)} is made for ${name} and its effects with a condition (not counted here) are usually worth more.</p>`;
+    else if (weaponSwitch(Wl, G)) wLead = `<p class="adv-lead"><b class="t-good">Use ${esc(bestOwned.n)}</b> (R${bestOwned.r}): about ${pctS(bestOwned.gain)} ${noun} over ${esc(curW.n)}${bestOwned.W.cond.length || curW.W.cond.length ? ", before effects with a condition" : ""}.</p>`;
+    else wLead = `<p class="adv-lead"><b class="t-good">${esc(curW.n)} is the best weapon you own for ${name}</b>${Wl.length > 1 ? "" : ""}.</p>`;
+    const sig = Wl.find(x => x.sig && !x.own);
+    if (sig) wLead += `<p class="note" style="margin:-4px 0 12px">${esc(sig.n)}, the weapon ${name}'s builds use, would be ${pctS(sig.gain)} at R1 (you don't have it)${sig.W.cond.length ? ", before its effects with a condition, which usually make it better still" : ""}.</p>`;
+  }
+  // one row per weapon: the guide's rank first, then the weapon with its tags under the name, its 2nd stat and the
+  // difference against the equipped one
+  const wRow = x => {
+    const ic = ICONS[x.n], WT = weaponTable()[nameKey(x.n)] || {}, q = +WT.q || 0, stat = x.W.st && x.W.sv ? esc(x.W.st.replace(/\.$/, "")) + " " + x.W.sv + "%" : "&ndash;";
+    const tip = `${x.n} R${x.r}: ${x.W.st && x.W.sv ? x.W.st.replace(/\.$/, "") + " " + x.W.sv + "%" : "no 2nd stat"}${x.W.atk ? ", Base ATK " + x.W.atk : ""}.`
+      + (x.W.plain.length ? `\n\nCounted: ${x.W.plain.join(" ")}` : "") + (x.W.cond.length ? `\n\nNot counted (has a condition): ${x.W.cond.join(" ")}` : "");
+    const tags = (x.sig ? `<span class="adv-tag">Their pick</span>` : "") + (x.cur ? `<span class="adv-tag">Equipped</span>` : "")
+      + (x.own ? `<span class="adv-tag dim">R${x.r}</span>` : `<span class="adv-tag dim">Not owned</span>`);
+    const gain = x.cur ? `<span class="muted">&ndash;</span>` : `<span class="${G ? "muted" : x.gain > .005 ? "t-good" : x.gain < -.005 ? "t-bad" : "muted"}">${pctS(x.gain)}</span>`;
+    return `<div class="wl-row${x.cur ? " cur" : ""}${x.own ? "" : " off"}">
+      ${G ? `<span class="wl-rank${x.g8r === 0 ? " top" : ""}">${x.g8r >= 0 ? x.g8r + 1 : ""}</span>` : ""}
+      <span class="wl-ic${q ? " q" + q : ""}">${ic ? `<img src="${esc(ic)}" alt="">` : ""}</span>
+      <span class="wl-main"><span class="wl-name">${esc(x.n)}${qi(tip)}</span><span class="wl-tags">${tags}</span></span>
+      <span class="wl-stat">${stat}</span><span class="wl-gain">${gain}</span></div>`;
+  };
+  const wQi = G ? `The recommended weapons for ${name}, best first (their own weapon at the top), then the other weapons you own. The best one you own is the one to use. The % on the right is ${kit.role === "heal" ? "healing" : "damage"} compared with the equipped weapon, from Base ATK, the 2nd stat and effects without a condition. The ranking also counts effects that need a condition, so a top pick can show lower here than it really is. Hover a weapon's "?" for its stats and effects.` : null;
+  const ranked = G ? Wl.filter(x => x.g8r >= 0) : Wl, others = G ? Wl.filter(x => x.g8r < 0) : [];
+  const wHead = (t, cls) => `<div class="wl-head${cls ? " " + cls : ""}${G ? "" : " norank"}"><span>${t}</span><span class="wl-stat">2nd stat</span><span class="wl-gain">vs equipped</span></div>`;
+  const weaponHtml = `<h3 class="hq" style="margin-top:28px">Weapon${qi(wQi || `Weapons you own that ${name} can equip, at the rank your pulls give them, plus the weapon their builds use. The % is ${kit.role === "heal" ? "healing" : "damage"} compared with the equipped one: Base ATK, the 2nd stat and passive effects without a condition. Hover a weapon's "?" for what was and wasn't counted.`)}</h3>
+    ${wLead}${Wl.length ? `<div class="wl${G ? "" : " norank"}">${ranked.length ? wHead(G ? "Recommended" : "Weapon") + ranked.map(wRow).join("") : ""}
+      ${others.length ? wHead(others.every(x => x.own) ? "Other weapons you own" : "Other weapons", "sub") + others.map(wRow).join("") : ""}</div>` : ""}`;
+  // ---- skills: their guide's levelling priority against the levels on this card
+  const SP = ((g8Char(name) || {}).skills) || {};
+  let skillHtml = "";
+  // skill-tree stat nodes still locked on this card, the ones whose stat matters to them first
+  const TRa = treeOf(name);
+  const lockedI = [0, 1].filter(u => !nodeOn(b, "forte" + u)).map(u => ({ l: "Inherent Skill " + (u + 1), sk: "Forte Circuit", inh: true }));
+  const lockedN = lockedI.concat(!TRa ? [] : Object.keys(TREE_COL).flatMap(k => [0, 1].filter(u => !nodeOn(b, k + u)).map(u => {
+    const [l, st, lo, hi] = TRa[TREE_COL[k]]; return { l, st, v: u ? +hi : +lo, sk: SKILLS.find(x => x[0] === k)[1] };
+  })).sort((a, c) => ((G && G.w[c.st]) || 0) - ((G && G.w[a.st]) || 0) || c.v - a.v));
+  const nodeHtml = lockedN.length ? `<p class="adv-lead"${Object.keys(SP).length >= 4 ? ' style="margin-top:14px"' : ""}><b class="t-bad">Unlock</b> ${lockedN.map(n => n.inh ? `<b>${n.l}</b> (on ${n.sk})` : `<b>${n.l} +${n.v}%</b> (above ${n.sk})`).join(lockedN.length > 2 ? ", " : " and ").replace(/, (?=[^,]*$)/, " and ")} on the skill tree: ${lockedI.length ? "one-time unlocks you keep for good" : lockedN.length === 1 ? "a stat bonus you unlock once and keep" : "stat bonuses you unlock once and keep"}.</p>` : "";
+  if (Object.keys(SP).length < 4 && nodeHtml) skillHtml = `<h3 class="hq" style="margin-top:28px">Skill tree</h3>${nodeHtml}`;
+  if (Object.keys(SP).length >= 4) {
+    const rows = SKILLS.filter(([k]) => SP[k]).map(([k, l]) => ({ k, l, st: +SP[k], lv: Math.max(1, Math.min(10, +(b.skills || {})[k] || 10)) }))
+      .sort((a, c) => c.st - a.st || SKILLS.findIndex(x => x[0] === a.k) - SKILLS.findIndex(x => x[0] === c.k));
+    const up = rows.filter(r => r.st >= 4 && r.lv < 10), next = rows.filter(r => r.st === 3 && r.lv < 10);
+    const list = l => l.map(r => `<b>${r.l}</b>`).join(l.length > 2 ? ", " : " and ").replace(/, (?=[^,]*$)/, " and ");
+    const sLead = up.length ? `<p class="adv-lead"><b class="t-bad">Level up</b> ${list(up)} first: ${up.length === 1 ? "it's" : "they're"} where most of ${name}'s ${kit.role === "heal" ? "healing" : "damage"} comes from.</p>`
+      : next.length ? `<p class="adv-lead"><b class="t-good">The key skills are maxed.</b> Next up: ${list(next)}.</p>`
+      : `<p class="adv-lead"><b class="t-good">Every skill that matters is maxed.</b></p>`;
+    const pips = n => `<span class="sk-stars">${STAR_G.repeat(n)}<i>${STAR_G.repeat(5 - n)}</i></span>`;
+    skillHtml = `<h3 class="hq" style="margin-top:28px">Skill levels${qi(`How much each skill is worth levelling for ${name}, from their build guide: 5 stars first, 1 star last. The levels are the ones set on this card under Skills; change them to match the game.`)}</h3>${sLead}
+      <div class="sk-rows">${rows.map(r => `<div class="sk-row"><span class="sk-name">${r.l}</span>${pips(r.st)}<span class="sk-lv ${r.lv >= 10 ? "max" : ""}">Lv ${r.lv}<small>/10</small></span>
+        <span>${r.lv >= 10 ? `<span class="adv-tag dim">Maxed</span>` : r.st >= 4 ? `<span class="adv-tag bad">Level up</span>` : r.st === 3 ? `<span class="adv-tag">After those</span>` : `<span class="adv-tag dim">Low priority</span>`}</span></div>`).join("")}</div>${nodeHtml}`;
+  }
+  const html = head + (P.real ? "" : `<p class="note" style="margin:-16px 0 16px">Worked out from the card's weapon and echoes. Type ${name}'s stats into Stats above for exact numbers.</p>`) + echoHtml + weaponHtml + skillHtml;
+  if (box.dataset.k !== key) { box.dataset.k = key; box.innerHTML = html; popIn(box.querySelectorAll(".adv-echo, .wl-row, .sk-row")); }
+  else if (box.innerHTML !== html) { box.innerHTML = html; playMotion(box, mE); }
+}
+function renderBuild() {
+  if (!DATA) return;   // drawn again once data.js has loaded
+  const items = collItems(), it = items.find(x => x.k === bld.key);
+  if (!bld.b) bld.b = BUILDS[bld.key] || newBuild(it ? it.name : bld.key);
+  const b = bld.b, I = buildInfo();
+  $("bdTitle").textContent = I.name;
+  const TR = treeOf(I.name);
+  // the skill tree as the game draws it: each skill at the bottom, its lower node above, the upper node on top.
+  // Forte Circuit's two diamonds are the inherent skills; the others are stat bonuses
+  const tNode = (k, u, l) => {
+    const id = k + u, on = nodeOn(b, id), forte = k === "forte";
+    if (!forte && !TR) return "";
+    const st = forte ? null : TR[TREE_COL[k]], name = forte ? "Inherent" : treeShort(st[0]), val = forte ? "Skill " + (u + 1) : "+" + (u ? st[3] : st[2]) + "%";
+    const full = forte ? "Inherent Skill " + (u + 1) : st[0] + " " + val;
+    return `<button type="button" class="st-node${forte ? " dia" : ""}${on ? " on" : ""}" data-node="${id}" aria-pressed="${on}" aria-label="${esc(full)}, ${esc(l)} column"><i></i><span>${esc(name)}</span><b>${val}</b></button><span class="st-lk"></span>`;
+  };
+  const LINK = { na: 6, skill: 18, forte: 30, lib: 18, intro: 6 };
+  // character panel: element, weapon, rank, skill levels
+  // only the weapons of the type they can equip, best rarity first
+  const wType = resWeaponType(I.name);
+  const weapons = Object.values(weaponTable()).filter(w => !wType || !w.t || w.t === wType)
+    .sort((x, y) => (y.q - x.q) || x.n.localeCompare(y.n)).map(w => [w.n, w.n + (w.q ? " (" + w.q + STAR + ")" : "")]);
+  const same = b.wpn && weapons.find(w => nameKey(w[0]) === nameKey(b.wpn));
+  const WREC = recWeapons(I.name, weapons);   // signature, then game8's picks
+  if (same) b.wpn = same[0]; else if (b.wpn) weapons.unshift([b.wpn, b.wpn]);
+  const plural = { Broadblade: "Broadblades", Sword: "Swords", Rectifier: "Rectifiers" };
+  const wHelp = (wType ? `Only ${plural[wType] || wType} are listed: the weapons ${I.name} can equip. ` : "") + "Level 90 is assumed for the character and the weapon. The rank starts from how many copies of the weapon you've pulled; change it if you got more elsewhere.";
+  $("bdChar").innerHTML = `<div class="panel-head"><h2 class="hq">Weapon &amp; skills${qi(wHelp)}</h2></div>
+    <div class="form" style="margin-bottom:20px">
+      <div class="field" style="grid-column:1/-1"><span>${wType ? "Weapon (" + wType + ")" : "Weapon"}</span>${bSel("wpn", recFirst([["", "None"], ...weapons], WREC), b.wpn, { search: true, rec: WREC })}</div>
+      <div class="field"><span>Rank</span>${bSel("wr", [1, 2, 3, 4, 5].map(r => [String(r), "R" + r + (r === I.autoR && !b.wr && I.fromPulls ? " (from your Collection)" : "")]), String(I.wr))}</div>
+      <div class="field"><span>Element</span>${bSel("el", ELEMENTS.map(e => [e, e]), I.el)}</div>
+    </div>
+    <h3 class="hq">Skill levels${qi("Laid out like the game's skill tree. Set each skill's level with - and +. The nodes above a skill are unlocked only once: they count as unlocked, so click any you haven't got yet to turn them off, and the stats and tips leave them out. The upper node needs the one below it.")}</h3>
+    <div class="st-wrap"><div class="stree">${SKILLS.map(([k, l, sh]) => { const lv = b.skills[k] || 10; return `<div class="st-col" style="--lk:${LINK[k]}px">${tNode(k, 1, l)}${tNode(k, 0, l)}
+      <div class="st-skill"><span class="st-name" title="${esc(l)}"><span class="lg">${l}</span><span class="sm">${sh}</span></span><div class="step">
+      <button type="button" data-step="${k}" data-d="-1" aria-label="Lower ${esc(l)}"${lv <= 1 ? " disabled" : ""}>&minus;</button><b>${lv}</b>
+      <button type="button" data-step="${k}" data-d="1" aria-label="Raise ${esc(l)}"${lv >= 10 ? " disabled" : ""}>+</button></div></div></div>`; }).join("")}</div></div>`;
+  // stats panel (optional, from the Attributes screen)
+  const S = b.stats || (b.stats = {});
+  $("bdStats").innerHTML = `<div class="panel-head"><h2 class="hq">Stats${qi("Optional: copy them from the character's Attributes screen to show them on the card. Left empty, the card shows what their echoes add instead (with a +).")}</h2></div>
+    <div class="form">${bInput("stats.hp", "HP", S.hp)}${bInput("stats.atk", "ATK", S.atk)}${bInput("stats.def", "DEF", S.def)}${bInput("stats.er", "Energy Regen %", S.er)}
+      ${bInput("stats.cr", "Crit Rate %", S.cr)}${bInput("stats.cd", "Crit DMG %", S.cd)}${bInput("stats.elem", I.el + " DMG Bonus %", S.elem)}${bInput("stats.heal", "Healing Bonus %", S.heal)}
+      ${bInput("stats.skillD", "Res. Skill DMG %", S.skillD)}${bInput("stats.basicD", "Basic Attack DMG %", S.basicD)}${bInput("stats.heavyD", "Heavy Attack DMG %", S.heavyD)}${bInput("stats.libD", "Liberation DMG %", S.libD)}</div>`;
+  // the five echoes: a row of round slots, and the editor of the selected one below
+  const sel = bld.slot = Math.max(0, Math.min(4, bld.slot | 0));
+  const e = b.echoes[sel], x = echoByName(e.echo), p = "echoes." + sel, sec = SECOND[e.cost];
+  const setLabel = ([n, pc]) => [n, n + (pc === 3 ? " (3-piece)" : pc === 1 ? " (1-piece)" : "")];
+  const REC = recSets(I.name);   // game8's picks for them go first
+  // with an echo picked, only the sets it can roll
+  const setOpts = [["", "No set"], ...SONATAS.filter(([n]) => !x || !(x.s || []).length || x.s.includes(n) || n === e.set).map(setLabel)];
+  const sets = setSummary(b.echoes), cvAll = b.echoes.reduce((a, q) => a + echoCV(q), 0);
+  const slots = b.echoes.map((q, i) => {
+    const xi = echoByName(q.echo), si = setIconSrc(q.set), done = q.echo && q.set && q.subs.every(s => s.k && s.v !== "" && s.v != null);
+    return `<div class="bd-slotw ${i === sel ? "on" : ""}"><button type="button" class="bd-slot ${xi ? "has" : ""} ${i === sel ? "on" : ""}" data-slot="${i}" title="${esc((xi ? xi.n : "Echo " + (i + 1)) + (q.set ? DOT + q.set : ""))}">
+      ${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">+</span>`}<span class="cost">${q.cost}</span>
+      ${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}${done ? "" : `<i class="todo"></i>`}</button><span>CV ${echoCV(q).toFixed(1)}</span></div>`;
+  }).join("");
+  const summary = sets.map(s => s.on + "pc " + s.n).join(DOT);
+  $("bdEchoes").innerHTML = `<div class="panel">
+    <div class="panel-head"><h2 class="hq">Echoes${qi("Click a slot to edit that echo. A dot on a slot means it still misses its echo, Sonata set or a substat. Main stat values are for a +25 echo; change them if yours is lower.")}</h2>
+      <span class="note">${esc(summary || "No set bonus yet")}${DOT}Crit Value ${cvAll.toFixed(1)}${DOT}<span class="cost-tot ${costSum(b.echoes) > COST_MAX ? "over" : ""}">Cost ${costSum(b.echoes)}/${COST_MAX}</span></span></div>
+    <div class="bd-slots">${slots}</div>
+    ${costSum(b.echoes) > COST_MAX ? `<p class="note warn" style="margin:0 0 12px">These echoes cost ${costSum(b.echoes)}, over the ${COST_MAX} the game allows. Swap one for a cheaper echo.</p>` : ""}
+    ${setWaste(setCounts(b.echoes.map(q => ({ n: q.set, c: 1 })))).map(w => `<p class="note warn" style="margin:0 0 12px">${esc(w)}</p>`).join("")}
+    <div class="bd-edit">
+      <div class="bd-left">
+        <button type="button" class="bd-pick ${x ? "has" : ""}" data-pick="${sel}" title="${x ? "Change echo" : "Select echo"}">${x && x.i ? `<img src="${esc(x.i)}" alt="">` : `<span class="plus">+</span>`}</button>
+        <div class="bd-ename">${x ? esc(x.n) : "Select Echo"}</div>
+        ${x ? `<span class="note">Cost ${e.cost}</span>` : `<div class="field"><span>Cost</span>${bSel(p + ".cost", [[4, "Cost 4"], [3, "Cost 3"], [1, "Cost 1"]].filter(([c]) => c === +e.cost || c <= costRoom(b, sel)), e.cost)}</div>`}
+        <div class="field"><span>Sonata</span>${bSel(p + ".set", recFirst(setOpts, REC), e.set || "", { search: true, icon: setIconSrc, rec: REC })}</div>
+        <button class="btn-sm" data-bclear="${sel}" style="margin-top:8px">Clear echo</button>
+      </div>
+      <div>
+        <h3>Main stat</h3>
+        <div class="erow">${bSel(p + ".main", MAINS[e.cost].map(([k]) => [k, STAT_LABEL[k]]), e.main, { search: true })}<input class="inp" type="number" step="any" data-b="${p}.mainV" value="${esc(e.mainV)}"></div>
+        <div class="erow"><span class="fixed">${STAT_LABEL[sec[0]]}</span><input class="inp" type="number" step="any" data-b="${p}.secV" value="${esc(e.secV)}"></div>
+        <h3 style="margin-top:16px">Substats</h3>
+        ${e.subs.map((s, j) => `<div class="erow">${bSel(`${p}.subs.${j}.k`, subOptsFor(e, j), s.k, { search: true })}${bSel(`${p}.subs.${j}.v`, rollOpts(s.k, s.v), s.v === "" || s.v == null ? "" : String(num(s.v)))}</div>`).join("")}
+      </div>
+    </div></div>`;
+  drawBuild(); renderAdvice();
+}
+
+// ---------- echo picker: a grid of echo pictures grouped by cost, filtered by Sonata set and name
+const ep = { slot: 0, set: "", q: "" };
+function openEchoPicker(i) {
+  const b = bld.b, cnt = {};
+  b.echoes.forEach(q => { if (q.set) cnt[q.set] = (cnt[q.set] || 0) + 1; });
+  // start on this slot's set, else the set most of the other echoes use
+  ep.slot = i; ep.q = "";
+  // (nothing picked yet: game8's best set for them)
+  const REC = recSets(buildInfo().name);
+  ep.set = b.echoes[i].set || (Object.entries(cnt).sort((a, c) => c[1] - a[1])[0] || [""])[0] || Object.keys(REC)[0] || "";
+  $("epFind").value = "";
+  $("epSetBox").innerHTML = csel('id="epSet"', recFirst([["", "All Sonatas"], ...SONATAS.map(([n]) => [n, n])], REC), ep.set, { search: true, icon: setIconSrc, rec: REC });
+  renderEchoPicker();
+  $("epModal").classList.remove("closing");
+  $("epModal").hidden = false; document.body.classList.add("noscroll");
+  popIn($("epBody").querySelectorAll(".ep-tile"), $("epBody"));
+  setTimeout(() => $("epFind").focus(), 0);
+}
+function renderEchoPicker() {
+  const q = ep.q.trim().toLowerCase(), cur = bld.b.echoes[ep.slot].echo;
+  const list = echoList().filter(x => (!ep.set || (x.s || []).includes(ep.set)) && (!q || x.n.toLowerCase().includes(q)));
+  const recN = recEchoes(buildInfo().name), recL = recN.map(n => list.find(x => x.n === n)).filter(Boolean);
+  const room = costRoom(bld.b, ep.slot), over = x => x.c > room && x.n !== cur;
+  const tile = x => `<button type="button" class="ep-tile ${x.n === cur ? "on" : ""}" data-echo="${esc(x.n)}"${over(x) ? ` disabled title="Over the ${COST_MAX} cost limit"` : ""}><span class="ep-pic">${x.i ? `<img src="${esc(x.i)}" alt="" loading="lazy">` : ""}</span>${esc(x.n)}</button>`;
+  $("epBody").innerHTML = (recL.length ? `<div class="ep-rec"><h3>Recommended main echo</h3><div class="ep-grid">${recL.map(tile).join("")}</div></div>` : "") + [4, 3, 1].map(c => {
+    const xs = list.filter(x => x.c === c);
+    return xs.length ? `<h3 class="${c > room ? "ep-over" : ""}">Cost ${c}${c > room ? `<span class="note">would go over ${COST_MAX} cost</span>` : ""}</h3><div class="ep-grid">${xs.map(x => `<button type="button" class="ep-tile ${x.n === cur ? "on" : ""}" data-echo="${esc(x.n)}"${over(x) ? ` disabled title="Over the ${COST_MAX} cost limit"` : ""}>
+      <span class="ep-pic">${x.i ? `<img src="${esc(x.i)}" alt="" loading="lazy">` : ""}</span>${esc(x.n)}</button>`).join("")}</div>` : "";
+  }).join("") || `<p class="note" style="margin-top:20px">No echoes match.</p>`;
+}
+function closeEchoPicker() {   // fades and shrinks out before it's hidden
+  const m = $("epModal");
+  if (m.hidden || m.classList.contains("closing")) return;
+  document.body.classList.remove("noscroll");
+  if (REDUCED) { m.hidden = true; return; }
+  m.classList.add("closing");
+  setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
+}
+function pickEcho(name) {
+  const b = bld.b, i = ep.slot, old = b.echoes[i], x = echoByName(name);
+  if (!x || x.c > costRoom(b, i)) return;
+  // the echo decides the cost; a new cost resets the main stat (its values differ) but keeps the substats
+  const e = x.c === old.cost ? old : (b.echoes[i] = Object.assign(newEcho(x.c), { subs: old.subs }));
+  e.echo = x.n;
+  const s = x.s || [], cnt = {};
+  b.echoes.forEach((q, j) => { if (j !== i && q.set) cnt[q.set] = (cnt[q.set] || 0) + 1; });
+  const common = (Object.entries(cnt).sort((a, c) => c[1] - a[1])[0] || [""])[0];
+  e.set = [ep.set, old.set, common].find(n => n && s.includes(n)) || s[0] || "";
+  BUILDS[bld.key] = b; buildSave();
+  closeEchoPicker(); renderBuild();
+  replayClass($("bdEchoes").querySelector(`.bd-slot[data-slot="${i}"]`), "ping");
+  replayClass($("bdEchoes").querySelector(".bd-edit"), "swap");
+}
+$("epModal").addEventListener("click", e => {
+  if (e.target === $("epModal") || e.target.closest("[data-close]")) { closeEchoPicker(); return; }
+  const t = e.target.closest(".ep-tile");
+  if (t) pickEcho(t.dataset.echo);
+});
+$("epModal").addEventListener("change", e => { if (e.target.id === "epSet") { ep.set = e.target.value; renderEchoPicker(); popIn($("epBody").querySelectorAll(".ep-tile"), $("epBody")); } });
+$("epFind").addEventListener("input", e => { ep.q = e.target.value; renderEchoPicker(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("epModal").hidden && !document.querySelector("#epModal .dd.open")) closeEchoPicker(); });
+function onBuildInput(e) {
+  const t = e.target, path = t.dataset && t.dataset.b;
+  if (!path || !bld.b) return;
+  const b = bld.b, v = t.value;
+  let m, re = false;
+  if ((m = /^echoes[.](\d)[.]cost$/.exec(path))) {
+    const old = b.echoes[m[1]];
+    if (+v !== +old.cost && +v > costRoom(b, +m[1])) { renderBuild(); return; }
+    b.echoes[m[1]] = Object.assign(newEcho(+v), { set: old.set, subs: old.subs }); re = true;
+  } else if ((m = /^echoes[.](\d)[.]echo$/.exec(path))) {   // an echo with only one possible set fills the set in
+    const ec = b.echoes[m[1]], x = echoByName(v);
+    ec.echo = v; if (x && x.s && x.s.length === 1) ec.set = x.s[0]; re = true;
+  } else if ((m = /^echoes[.](\d)[.]set$/.exec(path))) {    // a set that echo can't have clears the echo
+    const ec = b.echoes[m[1]], x = echoByName(ec.echo);
+    ec.set = v; if (v && x && !(x.s || []).includes(v)) ec.echo = ""; re = true;
+  } else if ((m = /^echoes[.](\d)[.]main$/.exec(path))) {
+    const ec = b.echoes[m[1]];
+    ec.main = v; ec.mainV = (MAINS[ec.cost].find(x => x[0] === v) || [0, ""])[1]; re = true;
+  } else if ((m = /^echoes[.](\d)[.]subs[.](\d)[.]k$/.exec(path))) {
+    const s = b.echoes[m[1]].subs[m[2]];
+    if (subTaken(b.echoes[m[1]], v, +m[2])) { renderBuild(); return; }
+    s.k = v; if (!(ROLLS[v] || []).includes(num(s.v, NaN))) s.v = ""; re = true;
+  } else {
+    setPath(b, path, path.indexOf("skills.") === 0 ? +v : v);
+    re = path === "el" || path === "wpn";
+  }
+  BUILDS[bld.key] = b; buildSave();
+  if (re) renderBuild(); else drawBuildSoon();
+}
+$("view-build").addEventListener("input", e => { if (e.target.tagName === "INPUT" && e.target.dataset.b) onBuildInput(e); });
+$("view-build").addEventListener("change", e => { if (e.target.classList && e.target.classList.contains("cs")) onBuildInput(e); });
+$("view-build").addEventListener("click", e => {
+  const as = e.target.closest("[data-aslot]");
+  if (as) {   // a recommendation's echo: open it in the editor above
+    bld.slot = +as.dataset.aslot; renderBuild();
+    $("bdEchoes").scrollIntoView({ behavior: REDUCED ? "auto" : "smooth", block: "start" });
+    replayClass($("bdEchoes").querySelector(`.bd-slot[data-slot="${bld.slot}"]`), "ping");
+    return;
+  }
+  const sl = e.target.closest("[data-slot]");
+  if (sl) {
+    const i = +sl.dataset.slot;
+    if (i !== bld.slot) { bld.slot = i; renderBuild(); replayClass($("bdEchoes").querySelector(".bd-edit"), "swap"); }
+    replayClass($("bdEchoes").querySelector(`.bd-slot[data-slot="${i}"]`), "ping");
+    return;
+  }
+  const pk = e.target.closest("[data-pick]");
+  if (pk) { openEchoPicker(+pk.dataset.pick); return; }
+  const nd = e.target.closest("[data-node]");
+  if (nd) {   // a skill-tree node on/off: turning the lower one off takes the upper one with it, and the upper one needs the lower
+    const id = nd.dataset.node, k = id.slice(0, -1), upper = id.endsWith("1"), L = new Set(bld.b.locked || []);
+    if (L.has(id)) { L.delete(id); if (upper) L.delete(k + "0"); } else { L.add(id); if (!upper) L.add(k + "1"); }
+    bld.b.locked = [...L]; BUILDS[bld.key] = bld.b; buildSave();
+    nd.closest(".st-col").querySelectorAll("[data-node]").forEach(x => { const on = !L.has(x.dataset.node); x.classList.toggle("on", on); x.setAttribute("aria-pressed", on); });
+    replayClass(nd, "bump"); drawBuildSoon(); return;
+  }
+  const st = e.target.closest("[data-step]");
+  if (st) {   // skill level -/+ : only the stepper and the card change
+    const k = st.dataset.step, lv = Math.max(1, Math.min(10, (bld.b.skills[k] || 10) + +st.dataset.d)), box = st.parentElement;
+    bld.b.skills[k] = lv; BUILDS[bld.key] = bld.b; buildSave();
+    box.querySelector("b").textContent = lv; replayClass(box.querySelector("b"), "bump");
+    box.querySelectorAll("button").forEach(x => { x.disabled = +x.dataset.d < 0 ? lv <= 1 : lv >= 10; });
+    drawBuildSoon(); return;
+  }
+  const c = e.target.closest("[data-bclear]");
+  if (!c) return;   // clears at once; the bar at the bottom can bring it back
+  const i = +c.dataset.bclear, key = bld.key, old = JSON.stringify(bld.b.echoes[i]);
+  bld.b.echoes[i] = Object.assign(newEcho(bld.b.echoes[i].cost), { set: "" });
+  BUILDS[bld.key] = bld.b; buildSave(); renderBuild();
+  undoBar("Echo cleared", () => {
+    const b = BUILDS[key]; if (!b) return;
+    b.echoes[i] = JSON.parse(old); buildSave();
+    if (bld.key === key) { bld.b = b; bld.slot = i; renderBuild(); }
+  });
+});
+$("bdReset").onclick = async () => {
+  const name = (buildInfo() || {}).name || "this resonator";
+  if (!await confirmBox({ title: `Clear ${name}'s build?`, ok: "Clear build",
+    text: `This removes their weapon, skill levels, stats and all five echoes, and can't be undone. Other resonators' builds stay as they are.` })) return;
+  delete BUILDS[bld.key]; buildSave(); bld.b = null; renderBuild();
+};
+
+// ---------- the card (drawn on a canvas, saved as PNG)
+// Pictures come from icons/data/*.js (data URLs written by the script) so the canvas can be exported even from file://
+const IMG_DATA = {}, imgCache = {};
+window.__img = (k, d) => { IMG_DATA[k] = d; };
+const loadImage = u => new Promise(res => { if (!u) return res(null); const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = u; });
+function cardImage(src) {
+  if (!src) return Promise.resolve({ img: null, safe: true });
+  if (imgCache[src]) return imgCache[src];
+  const file = String(src).split("/").pop();
+  return imgCache[src] = new Promise(res => {
+    const done = () => IMG_DATA[file] ? loadImage(IMG_DATA[file]).then(img => res({ img, safe: true }))
+      : loadImage(src).then(img => res({ img, safe: !img || location.protocol !== "file:" }));
+    const s = document.createElement("script");
+    s.src = "icons/data/" + encodeURIComponent(file) + ".js";
+    s.onload = () => { s.remove(); done(); }; s.onerror = () => { s.remove(); done(); };
+    document.head.appendChild(s);
+  });
+}
+const CARD_FONT = '"Inter","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif';
+const ELL = String.fromCharCode(8230);
+const SUB_SHORT = { cr: "Crit Rate", cd: "Crit DMG", atkP: "ATK", atkF: "ATK", hpP: "HP", hpF: "HP", defP: "DEF", defF: "DEF", er: "Energy Regen",
+  basic: "Basic Attack", heavy: "Heavy Attack", skill: "Res. Skill", lib: "Liberation", heal: "Healing Bonus" };
+const isPct = k => !/F$/.test(k);
+const statName = k => k.indexOf("el:") === 0 ? k.slice(3) + " DMG" : SUB_SHORT[k] || k;
+const statVal = (k, v) => isPct(k) ? num(v).toFixed(1) + "%" : fmt(Math.round(num(v)));
+const hexA = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+function rr(ctx, x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function drawCover(ctx, img, x, y, w, h, posY) {
+  const s = Math.max(w / img.width, h / img.height), iw = img.width * s, ih = img.height * s;
+  ctx.drawImage(img, x + (w - iw) / 2, y + (h - ih) * posY, iw, ih);
+}
+function drawContain(ctx, img, x, y, w, h) {
+  const s = Math.min(w / img.width, h / img.height), iw = img.width * s, ih = img.height * s;
+  ctx.drawImage(img, x + (w - iw) / 2, y + (h - ih) / 2, iw, ih);
+}
+function fitText(ctx, s, w) {
+  s = String(s);
+  if (ctx.measureText(s).width <= w) return s;
+  while (s.length > 1 && ctx.measureText(s + ELL).width > w) s = s.slice(0, -1);
+  return s + ELL;
+}
+function wrapLines(ctx, s, w, max) {
+  const words = String(s).split(" "), lines = [];
+  let cur = "";
+  words.forEach(word => { const t = cur ? cur + " " + word : word; if (ctx.measureText(t).width > w && cur) { lines.push(cur); cur = word; } else cur = t; });
+  if (cur) lines.push(cur);
+  if (lines.length > max) { lines.length = max; lines[max - 1] = fitText(ctx, lines[max - 1] + " " + words.slice(-1), w); }
+  return lines;
+}
+function panelBox(ctx, x, y, w, h) {
+  rr(ctx, x, y, w, h, 16); ctx.fillStyle = "rgba(255,255,255,.045)"; ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,.08)"; ctx.lineWidth = 1; ctx.stroke();
+}
+function setBadge(ctx, n, img, x, y, s) {
+  if (img) { drawContain(ctx, img, x, y, s, s); return; }
+  let h = 0; for (const c of n) h = (h * 31 + c.charCodeAt(0)) % 360;
+  ctx.beginPath(); ctx.arc(x + s / 2, y + s / 2, s / 2 - 2, 0, Math.PI * 2);
+  ctx.fillStyle = `hsla(${h},55%,45%,.35)`; ctx.fill(); ctx.strokeStyle = `hsla(${h},70%,70%,.8)`; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = "#fff"; ctx.font = `800 ${Math.round(s * .36)}px ${CARD_FONT}`; ctx.textAlign = "center";
+  ctx.fillText(n.split(" ").filter(w => w.length > 2 || w === n.split(" ")[0]).map(w => w[0]).join("").slice(0, 2).toUpperCase(), x + s / 2, y + s * .63);
+  ctx.textAlign = "left";
+}
+let drawSeq = 0, drawTimer = 0;
+const drawBuildSoon = () => { clearTimeout(drawTimer); drawTimer = setTimeout(() => { drawBuild(); renderAdvice(); }, 150); };
+async function drawBuild() {
+  const cv = $("bdCanvas");
+  if (!cv || !bld.b) return;
+  const seq = ++drawSeq, b = bld.b, I = buildInfo(), C = I.color, F = CARD_FONT;
+  const sets = setSummary(b.echoes);
+  const setIcon = n => (n && DATA && DATA.sonata && DATA.sonata[nameKey(n)]) || "";
+  const want = { art: ART[I.name] || ICONS[I.name], wpn: b.wpn ? ART[b.wpn] || ICONS[b.wpn] : "" };
+  [...b.echoes.map(e => e.set), ...sets.map(s => s.n)].forEach(n => { if (n) want["set:" + n] = setIcon(n); });
+  b.echoes.forEach(e => { const x = echoByName(e.echo); if (x && x.i) want["echo:" + x.n] = x.i; });
+  const got = {};
+  await Promise.all(Object.entries(want).map(([k, s]) => cardImage(s).then(r => { got[k] = r; })));
+  if (seq !== drawSeq) return;
+  bld.safe = Object.values(got).every(r => r.safe);
+  $("bdNote").textContent = bld.safe ? "" : "Run the script once more so the pictures are ready for the PNG (it saves a copy the page is allowed to export).";
+  const img = k => got[k] && got[k].img;
+
+  const ctx = cv.getContext("2d"), W = 1920, H = 960;
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.filter = "none";
+  const art = img("art"), wht = a => `rgba(255,255,255,${a})`, GOLD = "#ffd36a";
+  const spacing = s => { if ("letterSpacing" in ctx) ctx.letterSpacing = s; };
+  const glass = (x, y, w, h, r, a) => {
+    rr(ctx, x, y, w, h, r == null ? 16 : r); ctx.fillStyle = a == null ? "rgba(255,255,255,.06)" : a; ctx.fill();
+    ctx.strokeStyle = wht(.12); ctx.lineWidth = 1; ctx.stroke();
+  };
+  const right = (s, x, y) => { ctx.textAlign = "right"; ctx.fillText(s, x, y); ctx.textAlign = "left"; };
+  const center = (s, x, y) => { ctx.textAlign = "center"; ctx.fillText(s, x, y); ctx.textAlign = "left"; };
+  // how good a substat roll is: low green, mid blue, high purple, top roll gold
+  const rollColor = (k, v) => {
+    const r = ROLLS[k], i = r ? r.indexOf(num(v, NaN)) : -1;
+    if (i < 0) return "#fff";
+    const f = i / (r.length - 1);
+    return f >= 1 ? GOLD : f > .6 ? "#d79bff" : f > .3 ? "#6cc8ff" : "#8fe0a0";
+  };
+
+  // background: the portrait blown up and blurred, tinted with the element colour
+  ctx.fillStyle = "#0d0c13"; ctx.fillRect(0, 0, W, H);
+  if (art) { ctx.save(); ctx.globalAlpha = .6; ctx.filter = "blur(48px)"; drawCover(ctx, art, -120, -120, W + 240, H + 240, .3); ctx.restore(); ctx.filter = "none"; }
+  let g = ctx.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, hexA(C, .3)); g.addColorStop(.5, "rgba(13,12,19,.5)"); g.addColorStop(1, "rgba(13,12,19,.78)");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  [[W * .78, H * .18, 760, .2], [W * .55, H * 1.05, 700, .14]].forEach(([gx, gy, gr, ga]) => {
+    g = ctx.createRadialGradient(gx, gy, 10, gx, gy, gr); g.addColorStop(0, hexA(C, ga)); g.addColorStop(1, hexA(C, 0));
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  });
+
+  // ---- left column: portrait, weapon, crit value
+  const LX = 36, LW = 470;
+  ctx.save(); rr(ctx, LX, 36, LW, 590, 18); ctx.clip();
+  ctx.fillStyle = hexA(C, .18); ctx.fillRect(LX, 36, LW, 590);
+  if (art) drawCover(ctx, art, LX, 36, LW, 590, .12);
+  else { ctx.fillStyle = hexA(C, .4); ctx.font = `900 260px ${F}`; center(I.name.slice(0, 1), LX + LW / 2, 420); }
+  ctx.restore();
+  rr(ctx, LX, 36, LW, 590, 18); ctx.strokeStyle = wht(.25); ctx.lineWidth = 1.5; ctx.stroke();
+
+  const wc = I.wq === 4 ? "#c883ec" : I.wq === 3 ? "#6fa8ff" : GOLD;
+  glass(LX, 646, LW, 176);
+  g = ctx.createRadialGradient(LX + LW - 100, 734, 6, LX + LW - 100, 734, 100); g.addColorStop(0, hexA(wc, .3)); g.addColorStop(1, hexA(wc, 0));
+  ctx.fillStyle = g; ctx.fillRect(LX + LW - 210, 650, 206, 168);
+  if (img("wpn")) drawContain(ctx, img("wpn"), LX + LW - 182, 660, 164, 148);
+  if (b.wpn) {
+    ctx.font = `400 20px ${F}`; ctx.fillStyle = wc; spacing("4px"); ctx.fillText(STAR.repeat(I.wq || 5), LX + 26, 684); spacing("0px");
+    ctx.font = `700 26px ${F}`; ctx.fillStyle = "#fff";
+    wrapLines(ctx, b.wpn, 250, 2).forEach((l, i) => ctx.fillText(l, LX + 26, 722 + i * 32));
+    ctx.font = `500 19px ${F}`; ctx.fillStyle = wht(.8); ctx.fillText("Lv. 90/90", LX + 26, 798);
+    const rx = LX + 26 + ctx.measureText("Lv. 90/90").width + 16, rt = "Rank " + I.wr;
+    ctx.font = `600 16px ${F}`; const rw = ctx.measureText(rt).width + 20;
+    rr(ctx, rx, 777, rw, 28, 6); ctx.fillStyle = hexA(wc, .14); ctx.fill(); ctx.strokeStyle = hexA(wc, .7); ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.fillText(rt, rx + 10, 797);
+  } else { ctx.font = `600 22px ${F}`; ctx.fillStyle = wht(.4); ctx.fillText("No weapon", LX + 26, 742); }
+
+  const cvTot = b.echoes.reduce((a, e) => a + echoCV(e), 0);
+  glass(LX, 842, LW, 82);
+  ctx.font = `700 17px ${F}`; ctx.fillStyle = wht(.75); spacing("3px"); ctx.fillText("CRIT VALUE", LX + 26, 890); spacing("0px");
+  ctx.font = `800 38px ${F}`; ctx.fillStyle = GOLD; right(cvTot.toFixed(1), LX + LW - 26, 897);
+
+  // ---- header: element, name, level / sequence; watermark
+  const RX = 552, RW = W - 36 - RX;
+  ctx.beginPath(); ctx.arc(RX + 26, 84, 24, 0, Math.PI * 2); ctx.fillStyle = hexA(C, .16); ctx.fill(); ctx.strokeStyle = C; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.font = `800 22px ${F}`; ctx.fillStyle = C; center(I.el.slice(0, 1), RX + 26, 92);
+  let ns = 46; ctx.font = `800 ${ns}px ${F}`;
+  while (ns > 30 && ctx.measureText(I.name).width > 820) { ns -= 2; ctx.font = `800 ${ns}px ${F}`; }
+  ctx.fillStyle = "#fff"; ctx.fillText(I.name, RX + 66, 92);
+  ctx.font = `500 20px ${F}`; ctx.fillStyle = wht(.78);
+  ctx.fillText("Lv. 90/90" + DOT + I.el + DOT + (I.seq < 0 ? "Not owned" : "S" + I.seq), RX + 68, 124);
+  ctx.font = `700 15px ${F}`; ctx.fillStyle = wht(.6); spacing("3px"); right("WUWA COMPANION", W - 36, 58); spacing("0px");
+
+  // ---- stats panel with the sequence nodes down its left side
+  const SY = 150, SW = 880, SH = 330;
+  glass(RX, SY, SW, SH, 18, "rgba(255,255,255,.07)");
+  for (let i = 0; i < 6; i++) {
+    const cy = SY + 40 + i * 50, on = i < I.seq;
+    ctx.beginPath(); ctx.arc(RX + 44, cy, 18, 0, Math.PI * 2);
+    ctx.fillStyle = on ? hexA(C, .3) : "rgba(13,12,19,.35)"; ctx.fill();
+    ctx.strokeStyle = on ? C : wht(.18); ctx.lineWidth = on ? 2 : 1.5; ctx.stroke();
+    ctx.font = `700 15px ${F}`; ctx.fillStyle = on ? "#fff" : wht(.3); center(String(i + 1), RX + 44, cy + 5);
+  }
+  ctx.fillStyle = wht(.12); ctx.fillRect(RX + 88, SY + 22, 1, SH - 44);
+  // what they typed from the Attributes screen; otherwise what the echoes add (shown with a +)
+  const S = b.stats || {}, has = k => S[k] !== "" && S[k] != null, tot = {};
+  b.echoes.forEach(e => Object.entries(echoVec(e, I.el)).forEach(([k, v]) => { tot[k] = (tot[k] || 0) + v; }));
+  const pct = v => (+v.toFixed(1)) + "%";
+  const flatPct = (k) => {
+    if (has(k)) return fmt(Math.round(num(S[k])));
+    const p = tot[k + "P"] || 0, f = tot[k + "F"] || 0;
+    return p || f ? [p ? "+" + pct(p) : "", f ? "+" + fmt(Math.round(f)) : ""].filter(Boolean).join("  ") : "";
+  };
+  const pctOf = (k, t) => has(k) ? pct(num(S[k])) : tot[t] ? "+" + pct(tot[t]) : "";
+  const cols = [
+    [["HP", flatPct("hp")], ["ATK", flatPct("atk")], ["DEF", flatPct("def")], ["Energy Regen", pctOf("er", "er")], ["Crit. Rate", pctOf("cr", "cr")], ["Crit. DMG", pctOf("cd", "cd")]],
+    [["Skill DMG", pctOf("skillD", "skill")], ["Basic Attack DMG", pctOf("basicD", "basic")], ["Heavy Attack DMG", pctOf("heavyD", "heavy")],
+     ["Liberation DMG", pctOf("libD", "lib")], [I.el + " DMG Bonus", pctOf("elem", "elem")], ["Healing Bonus", pctOf("heal", "heal")]],
+  ];
+  const colW = (SW - 110 - 60) / 2;
+  cols.forEach((rows, c) => rows.forEach(([l, v], j) => {
+    const x = RX + 112 + c * (colW + 36), y = SY + 47 + j * 50;
+    ctx.font = `600 19px ${F}`; ctx.fillStyle = v ? "#fff" : wht(.35); ctx.fillText(l, x, y);
+    const lw = ctx.measureText(l).width;
+    ctx.font = `600 19px ${F}`; const vt = v || "-", vw = ctx.measureText(vt).width;
+    ctx.fillStyle = v ? GOLD : wht(.3); right(vt, x + colW, y);
+    if (x + lw + 14 < x + colW - vw - 14) { ctx.fillStyle = wht(.14); ctx.fillRect(x + lw + 14, y - 7, colW - lw - vw - 28, 1); }
+  }));
+
+  // ---- skill levels as a little skill tree
+  const TX = RX + SW + 24, TW = W - 36 - TX;
+  const tree = [["na", "Normal", [196, 286]], ["skill", "Skill", [172, 262]], ["forte", "Forte", [150, 244]], ["lib", "Liberation", [172, 262]], ["intro", "Intro", [196, 286]]];
+  tree.forEach(([k, label, ys], i) => {
+    const cx = TX + TW / 10 + i * TW / 5, lv = b.skills[k] || 10, forte = k === "forte";
+    ctx.strokeStyle = wht(.35); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx, ys[0]); ctx.lineTo(cx, 372); ctx.stroke();
+    ys.forEach((y, yi) => {
+      const lit = nodeOn(b, k + (yi ? "0" : "1"));
+      ctx.beginPath();
+      if (forte) { ctx.moveTo(cx, y - 26); ctx.lineTo(cx + 26, y); ctx.lineTo(cx, y + 26); ctx.lineTo(cx - 26, y); ctx.closePath(); }
+      else ctx.arc(cx, y, 21, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(13,12,19,.55)"; ctx.fill(); ctx.strokeStyle = lit ? hexA(C, .9) : wht(.22); ctx.lineWidth = 2; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx, y - 8); ctx.lineTo(cx + 3, y - 3); ctx.lineTo(cx + 8, y); ctx.lineTo(cx + 3, y + 3); ctx.lineTo(cx, y + 8);
+      ctx.lineTo(cx - 3, y + 3); ctx.lineTo(cx - 8, y); ctx.lineTo(cx - 3, y - 3); ctx.closePath(); ctx.fillStyle = lit ? "#fff" : wht(.25); ctx.fill();
+    });
+    ctx.beginPath(); ctx.arc(cx, 372, 7, 0, Math.PI * 2); ctx.fillStyle = C; ctx.fill();
+    ctx.font = `700 19px ${F}`; ctx.fillStyle = lv >= 10 ? "#fff" : wht(.75); center("Lv. " + lv, cx, 414);
+    ctx.font = `500 16px ${F}`; ctx.fillStyle = wht(.7); center(label, cx, 438);
+  });
+
+  // ---- crit value pill + active Sonata sets
+  const PY = 496;
+  ctx.font = `600 18px ${F}`;
+  const cvT = "CV: ", cvV = cvTot.toFixed(1), cvW = ctx.measureText(cvT + cvV).width + 28;
+  rr(ctx, RX, PY, cvW, 38, 8); ctx.fillStyle = "rgba(13,12,19,.35)"; ctx.fill(); ctx.strokeStyle = hexA(GOLD, .7); ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = "#fff"; ctx.fillText(cvT, RX + 14, PY + 26); ctx.fillStyle = GOLD; ctx.fillText(cvV, RX + 14 + ctx.measureText(cvT).width, PY + 26);
+  let px = W - 36;
+  sets.slice(0, 3).forEach(s => {
+    ctx.font = `600 17px ${F}`; const t = s.n + " (" + s.on + ")", tw = ctx.measureText(t).width + 58;
+    px -= tw;
+    rr(ctx, px, PY, tw, 38, 8); ctx.fillStyle = "rgba(13,12,19,.35)"; ctx.fill(); ctx.strokeStyle = wht(.3); ctx.lineWidth = 1.5; ctx.stroke();
+    setBadge(ctx, s.n, img("set:" + s.n), px + 10, PY + 6, 26);
+    ctx.fillStyle = "#fff"; ctx.fillText(t, px + 44, PY + 26);
+    px -= 12;
+  });
+  if (!sets.length) { ctx.font = `500 17px ${F}`; ctx.fillStyle = wht(.4); right("No Sonata set bonus yet", W - 36, PY + 26); }
+
+  // ---- the five echoes
+  const EY = 548, EH = 372, EW = (RW - 4 * 14) / 5;
+  b.echoes.forEach((e, i) => {
+    const x = RX + i * (EW + 14), x2 = x + EW;
+    glass(x, EY, EW, EH, 12, "rgba(13,12,19,.38)");
+    ctx.save(); rr(ctx, x, EY, EW, EH, 12); ctx.clip();
+    ctx.fillStyle = wht(.07); ctx.fillRect(x, EY, EW, 30);
+    ctx.font = `600 12px ${F}`; ctx.fillStyle = wht(.78); spacing("1px");
+    center(fitText(ctx, (e.echo || "No echo").toUpperCase(), EW - 24), x + EW / 2, EY + 20); spacing("0px");
+    // picture, set icon, main stat
+    g = ctx.createRadialGradient(x + 70, EY + 96, 4, x + 70, EY + 96, 80); g.addColorStop(0, hexA(C, .22)); g.addColorStop(1, hexA(C, 0));
+    ctx.fillStyle = g; ctx.fillRect(x, EY + 30, EW, 124);
+    const eImg = img("echo:" + e.echo);
+    if (eImg) drawContain(ctx, eImg, x + 6, EY + 34, 120, 110);
+    else setBadge(ctx, e.set || "?", e.set ? img("set:" + e.set) : null, x + 34, EY + 62, 60);
+    if (e.set && eImg) {
+      ctx.beginPath(); ctx.arc(x2 - 32, EY + 56, 18, 0, Math.PI * 2); ctx.fillStyle = "rgba(13,12,19,.7)"; ctx.fill();
+      ctx.strokeStyle = wht(.25); ctx.lineWidth = 1; ctx.stroke();
+      setBadge(ctx, e.set, img("set:" + e.set), x2 - 46, EY + 42, 28);
+    }
+    ctx.font = `500 17px ${F}`; ctx.fillStyle = wht(.85); right(fitText(ctx, statName(e.main), EW - 140), x2 - 14, EY + 104);
+    ctx.font = `800 30px ${F}`; ctx.fillStyle = "#fff"; right(statVal(e.main, e.mainV), x2 - 14, EY + 138);
+    // substats in striped rows, values coloured by roll
+    e.subs.forEach((s, j) => {
+      const y = EY + 150 + j * 34;
+      ctx.fillStyle = j % 2 ? wht(.025) : wht(.06); ctx.fillRect(x + 4, y, EW - 8, 32);
+      if (!s.k) { ctx.font = `500 15px ${F}`; ctx.fillStyle = wht(.22); ctx.fillText("-", x + 14, y + 22); return; }
+      const hv = s.v !== "" && s.v != null, vt = hv ? statVal(s.k, s.v) : "?";
+      ctx.font = `700 16px ${F}`; const vw = ctx.measureText(vt).width;
+      ctx.font = `500 16px ${F}`; ctx.fillStyle = s.k === "cr" || s.k === "cd" ? "#fff" : wht(.82);
+      ctx.fillText(fitText(ctx, statName(s.k), EW - 40 - vw), x + 14, y + 22);
+      ctx.font = `700 16px ${F}`; ctx.fillStyle = hv ? rollColor(s.k, s.v) : wht(.4); right(vt, x2 - 14, y + 22);
+    });
+    ctx.restore();
+    // crit value of this echo
+    const cvE = echoCV(e);
+    ctx.fillStyle = wht(.1); ctx.fillRect(x + 12, EY + EH - 44, EW - 24, 1);
+    ctx.font = `700 13px ${F}`; ctx.fillStyle = wht(.6); spacing("2px"); ctx.fillText("CV", x + 14, EY + EH - 17); spacing("0px");
+    ctx.font = `800 22px ${F}`; ctx.fillStyle = cvE ? GOLD : wht(.3); right(cvE.toFixed(1), x2 - 14, EY + EH - 15);
+  });
+}
+$("bdPng").onclick = async () => {
+  if (!bld.b) return;
+  await drawBuild();
+  if (!bld.safe) return;
+  try {
+    $("bdCanvas").toBlob(blob => {
+      if (!blob) return;
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = buildInfo().name.replace(/[^\w &'-]+/g, "") + " build.png";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    }, "image/png");
+  } catch (err) { $("bdNote").textContent = "The browser blocked the export: run the script once more so the pictures are ready."; }
+};
+
+// ================================================================== Home: what's on now, what to do next, the account at a glance
+const AVG5 = (() => { let s = 0, surv = 1; for (let n = 1; n <= HARD5; n++) { s += surv; surv *= 1 - rate5(n); } return s; })();   // average pulls per 5-star
+const verN = v => (String(v || "").match(/\d+/g) || []).slice(0, 3).reduce((a, x, i) => a + (+x) * [1e6, 1e3, 1][i], 0);
+const fmtDay = t => { const m = /(\d{4})-(\d\d)-(\d\d)/.exec(t || ""); return m ? MON[+m[2] - 1] + " " + (+m[3]) : ""; };
+const hmSvg = (p, s) => `<svg width="${s || 18}" height="${s || 18}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const HM_P = {
+  code: '<path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h15A1.5 1.5 0 0 1 21 7.5V10a2 2 0 0 0 0 4v2.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 16.5V14a2 2 0 0 0 0-4Z"/><path d="M15 6.5v2M15 11v2M15 15.5v2"/>',
+  coral: '<path d="M12 3c3.5 4 6 7.2 6 10.2A6 6 0 0 1 6 13.2C6 10.2 8.5 7 12 3Z"/><path d="M9.5 14.5a2.5 2.5 0 0 0 2.5 2.5"/>',
+  moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/>',
+  pulls: '<path d="M12 3c.6 4.6 3.4 7.4 8 8-4.6.6-7.4 3.4-8 8-.6-4.6-3.4-7.4-8-8 4.6-.6 7.4-3.4 8-8Z"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  cal: '<rect x="3" y="4.5" width="18" height="16" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/>',
+  go: '<path d="m9 6 6 6-6 6"/>',
+  dl: '<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V17"/>',
+};
+const home = { allTodo: false };
+function appUpdate() {
+  const u = DATA && DATA.update, v = DATA && DATA.app && DATA.app.version;
+  return u && u.tag && v && verN(u.tag) > verN(v) ? u : null;
+}
+const KIND_NAME = { featured: "Featured", collab: "Collab", reverb: "Reverb", anniversary: "Anniversary" };
+function homeNow(C) {
+  const pic = n => { const s = ICONS[n] || resPic(n); return s ? `<img src="${esc(s)}" alt="" title="${esc(n)}">` : ""; };
+  const rows = Object.keys(OFFICIAL_POOL).map(Number).map(type => {
+    const live = liveBanners(type); if (!live.length) return null;
+    const W = OFFICIAL_POOL[type][0] === "weapon";
+    return { type, W, p: pools.find(x => x.type === type), feat: uniqNames(live.flatMap(b => arr(b.five))), end: live.map(b => b.end).sort()[0], kind: live[0].kind };
+  }).filter(Boolean);
+  const ban = r => {
+    const pity = r.p ? r.p.p5 : 0, label = r.kind === "reverb" ? (r.W ? "Weapon" : "Resonator") + " Reverb Convene" : (KIND_NAME[r.kind] || "Featured") + (r.W ? " Weapon" : " Resonator") + " Convene";
+    const g = r.type !== FEATURED_RES ? "" : r.p && r.p.guaranteed ? `<span class="tm-chip ok">Guaranteed</span>` : `<span class="tm-chip">50/50</span>`;
+    return `<a class="hn-ban" href="#tracker" data-pool="${r.type}">
+      <span class="hn-pics">${r.feat.slice(0, r.W ? 2 : 3).map(pic).join("")}</span>
+      <span class="hn-mid"><b>${esc(label)}</b><span>${esc(r.feat.join(", "))}</span></span>
+      <span class="hn-pity"><b>${pity}<small>/${HARD5}</small></b><span>5${STAR} pity</span></span>
+      <span class="hn-side">${g}<span class="hn-left">${timeLeft(r.end, true)}</span></span></a>`;
+  };
+  const cls = C.chance >= .9 ? "t-good" : C.chance >= .5 ? "t-mid" : "t-bad";
+  const what = goalLabel(C.W, C.goal) + (C.W ? " featured weapon" : C.goal > 1 ? " featured resonator" : "");
+  const meta = [`${hmSvg(HM_P.clock, 13)}Daily reset <b class="hm-rd">${esc($("rDaily").textContent)}</b>`, `${hmSvg(HM_P.cal, 13)}Weekly reset <b class="hm-rw">${esc($("rWeekly").textContent)}</b>`];
+  if (plan.subEnd) meta.push(`${hmSvg(HM_P.moon, 13)}Lunite Subscription <b>${C.subLeft ? C.subLeft + " day" + (C.subLeft === 1 ? "" : "s") + " left" : "ended"}</b>`);
+  return `<div class="panel-head"><h2>Right now</h2></div>
+    ${rows.length ? `<div class="hn-list">${rows.map(ban).join("")}</div>` : `<p class="note" style="margin:0">The banners on now show up once the tracker has run while online.</p>`}
+    <a class="hn-chance" href="#planner"><span class="v ${cls}">${planPct(C.chance)}</span>
+      <span class="hn-cm"><b>Chance for ${esc(what)}</b><span>with the ${fmt(C.have)} pulls you'll have${C.D ? " in " + C.D + " day" + (C.D === 1 ? "" : "s") : ""}</span></span>
+      <span class="td-go">${hmSvg(HM_P.go, 16)}</span></a>
+    <div class="hn-meta">${meta.map(m => `<span>${m}</span>`).join("")}</div>
+    <h3 class="hm-sec hq">Coming next${qi("Banners that are announced but haven't started. New ones are usually announced a few days before the current banners end, and show up here once the tracker has run after that.")}</h3>
+    ${homeUpcoming(C)}`;
+}
+function homeUpcoming(C) {
+  const o = (DATA && DATA.official) || {}, now = srvNow().slice(0, 16), all = arr(o.banners);
+  const pic = n => { const s = ICONS[n] || resPic(n); return s ? `<img src="${esc(s)}" alt="" title="${esc(n)}">` : ""; };
+  const soon = all.filter(b => String(b.start).slice(0, 16) > now), by = {}, items = [];
+  soon.forEach(b => { (by[b.start] = by[b.start] || []).push(b); });
+  Object.keys(by).sort().forEach(st => {
+    const L = by[st], res = uniqNames(L.filter(b => b.item === "resonator").flatMap(b => arr(b.five)));
+    const names = res.length ? res : uniqNames(L.flatMap(b => arr(b.five)));
+    const d = Math.max(0, Math.ceil((srvToMs(st) - Date.now()) / 864e5));
+    items.push({ names, ver: L[0].version, when: "Starts " + fmtSrv(st), sub: d ? "in " + d + " day" + (d === 1 ? "" : "s") : "today" });
+  });
+  // new 5-stars from the next version's maintenance notice, before their banner notice is out
+  const maxV = Math.max(0, ...all.map(b => verN(b.version))), ann = {};
+  arr(o.upcoming).filter(x => x && x.name && verN(x.version) > maxV && !soon.some(b => arr(b.five).some(n => nameKey(n) === nameKey(x.name))))
+    .forEach(x => { (ann[x.version] = ann[x.version] || []).push(x.name); });
+  Object.keys(ann).sort((a, b) => verN(a) - verN(b)).forEach(v => items.push({ names: uniqNames(ann[v]), ver: v, when: "New 5" + STAR, sub: "dates not out yet" }));
+  if (!items.length) return `<div class="hn-none">Not announced yet${C.endB ? DOT + "these banners end " + esc(fmtSrv(C.endB)) : ""}</div>`;
+  return `<div class="hn-list">${items.map(x => `<div class="hn-up"><span class="hn-pics">${x.names.slice(0, 3).map(pic).join("")}</span>
+    <span class="hn-mid"><b>${esc(x.names.join(", "))}</b><span>${x.ver ? "Version " + esc(x.ver) : ""}</span></span>
+    <span class="hn-when"><b>${esc(x.when)}</b><span>${esc(x.sub)}</span></span></div>`).join("")}</div>`;
+}
+function homeTodo(C, F) {
+  const T = [], add = (w, ic, t, s, href) => T.push({ w, ic, t, s, href });
+  const icon = k => `<span class="td-ic">${hmSvg(HM_P[k])}</span>`;
+  const face = n => `<span class="td-ic pic">${resPic(n) ? `<img src="${esc(resPic(n))}" alt="">` : ""}</span>`;
+  if (DATA && !pools.length) add(120, icon("pulls"), "Get your pulls", "Open Convene, then History in game, and run the tracker", "#tracker");
+  const codes = rcList().filter(x => !rcUsed.has(x.c));
+  if (codes.length) {
+    const a = codes.reduce((s, x) => s + x.ast, 0);
+    add(100, icon("code"), codes.length === 1 ? "Redeem a code" : "Redeem " + codes.length + " codes", codes.slice(0, 3).map(x => esc(x.c)).join(", ") + (a ? DOT + "+" + fmt(a) + " Astrites" : ""), "#planner/codes");
+  }
+  if (plan.subEnd && !plan.renew && C.subLeft > 0 && C.subLeft <= 3) add(90, icon("moon"), "Your Lunite Subscription runs out", C.subLeft + " day" + (C.subLeft === 1 ? "" : "s") + " left", "#planner");
+  const ob = plan.b === 2 ? 2 : 1, osc = Math.floor(num(coral.osc)), left = Math.max(0, 7 - (plan.oscB[ob] || 0)), k = Math.min(left, Math.floor(osc / 70));
+  if (k > 0) add(80, icon("coral"), `Buy ${k} ${ob === 2 ? "Forging" : "Radiant"} Tide${k === 1 ? "" : "s"} with Oscillated Coral`, `You have ${fmt(osc)}${DOT}${left} left in the shop this version`, "#planner");
+  if (F.length && !F[0].Q) {
+    const f = F[0], why = [f.tier ? f.tier + " on the tier list" : "", f.limited ? "limited 5" + STAR : "", f.nTeams ? "in " + f.nTeams + " of your teams" : ""].filter(Boolean).join(DOT);
+    add(70, face(f.name), "Build next: " + esc(f.name), "Fill in their build card for tips" + (why ? DOT + why : ""), "#build/" + esc(f.x.k));
+  }
+  let n = 0;
+  F.filter(f => f.Q).slice(0, 6).forEach((f, i) => {   // the built ones the Teams page ranks highest
+    if (n >= 5) return;
+    const Q = f.Q, b = BUILDS[f.x.k] || {}, nm = esc(f.name), fixes = [];
+    if (Q.wBest) fixes.push([`Equip ${esc(Q.wBest.n)} on ${nm}`, `You own it${DOT}${wSwitchWhy(Q)}`]);
+    if (Q.filled < 5) fixes.push([`Fill ${nm}'s empty echo slots`, `${5 - Q.filled} of 5 empty`]);
+    else if (Q.worst && Q.worst.score < .45) fixes.push([`Replace ${nm}'s weakest echo`, `${esc(Q.worst.e.echo || "Slot " + (Q.worst.i + 1))} is at ${Math.round(Q.worst.score * 100)}% of ideal`]);
+    const lk = (b.locked || []).length;
+    if (lk) fixes.push([`Unlock ${lk} skill tree node${lk === 1 ? "" : "s"} on ${nm}`, "Stats they're still missing"]);
+    if (Q.skill < 9) fixes.push([`Level up ${nm}'s skills`, `Average Lv ${Q.skill.toFixed(1)} of 10`]);
+    fixes.slice(0, 2).forEach(([t, s]) => { if (n < 5) { add(60 - i, face(f.name), t, s, "#build/" + esc(f.x.k)); n++; } });
+  });
+  T.sort((a, b) => b.w - a.w);
+  const show = home.allTodo ? T : T.slice(0, 6);
+  const help = "Things worth doing now, most useful first. Each one clears by itself once it's done: mark codes as used, update your Oscillated Coral in the Planner, or change the build card."
+    + "\n\nBuild tips cover the resonators the Teams page says to focus on.";
+  return `<div class="panel-head"><h2 class="hq">To do${qi(help)}</h2>${T.length > 6 ? `<button class="btn-sm" type="button" data-hm-all>${home.allTodo ? "Show fewer" : "Show all " + T.length}</button>` : ""}</div>
+    ${T.length ? `<div class="td-list">${show.map(x => `<a class="td" href="${x.href}">${x.ic}<span class="td-b"><span class="td-t">${x.t}</span><span class="td-s">${x.s}</span></span><span class="td-go">${hmSvg(HM_P.go, 16)}</span></a>`).join("")}</div>`
+      : `<div class="td-done">${TICK_SVG}All caught up</div>`}`;
+}
+function homeAcct(F) {
+  const all = pools.reduce((a, p) => a + p.total, 0);
+  const fives = pools.filter(p => !PITY_CAP[p.type]).flatMap(p => p.fives);   // beginner banners have their own pity
+  const avg = fives.length ? fives.reduce((a, f) => a + f.pity, 0) / fives.length : null, diff = avg == null ? 0 : AVG5 - avg;
+  const luck = avg == null ? "No 5" + STAR + " yet" : diff >= .5 ? diff.toFixed(1) + " pulls luckier than average" : diff <= -.5 ? (-diff).toFixed(1) + " pulls unluckier than average" : "Right on average";
+  const lc = avg == null ? "" : diff >= .5 ? "t-good" : diff <= -.5 ? "t-bad" : "";
+  const f1 = pools.find(p => p.type === FEATURED_RES), n50 = f1 ? f1.won + f1.lost : 0;
+  const items = collItems(), res = items.filter(x => !x.weapon && x.count > 0).length, resAll = items.filter(x => !x.weapon).length;
+  const built = F.filter(f => f.Q).length;
+  const last = allRows.filter(r => r.q === 5).slice(0, 12);
+  return `<div class="panel-head"><h2>Your account</h2><a class="lnk" href="#tracker">Pull Tracker &rsaquo;</a></div>
+    <div class="tiles hm-tiles">
+      <div class="tile"><span class="l">Total pulls</span><span class="v">${fmt(all)}</span><span class="s">${fmt(all * 160)} Astrites</span></div>
+      <div class="tile"><span class="l hq">5${STAR} average pity${qi("Across every banner except the beginner ones. With the community-estimated odds, a 5-star takes about " + AVG5.toFixed(1) + " pulls on average.")}</span><span class="v">${avg == null ? "-" : avg.toFixed(1)}</span><span class="s ${lc}">${luck}</span></div>
+      <div class="tile"><span class="l">50/50s won</span><span class="v">${n50 ? Math.round(f1.won / n50 * 100) + "%" : "-"}</span><span class="s">${n50 ? f1.won + " won" + DOT + f1.lost + " lost" : "None yet"}</span></div>
+      <div class="tile"><span class="l">Resonators owned</span><span class="v">${res} of ${resAll}</span><span class="s">${built} with a build card</span></div>
+    </div>
+    ${last.length ? `<h3 class="hm-sec">Latest 5${STAR}s</h3><div class="hm-last">${last.map(r => `<div class="hm-l">${avatar(r.n, 5, { pity: r.pity, spark: r.status === "won",
+      title: `${r.n}\n${r.t}\nPity ${r.pity}${r.status === "lost" ? DOT + "lost 50/50" : r.status === "won" ? DOT + "won 50/50" : r.status === "guar" ? DOT + "guaranteed" : ""}` })}<span>${esc(fmtDay(r.t))}</span></div>`).join("")}</div>` : ""}`;
+}
+// first visit: how to get going; steps tick themselves off, and the card can be hidden
+function homeWelcome() {
+  if (store.get("wuwa._welcome")) return "";
+  const me = profCur(), TS = window.THEME_SW, th = document.documentElement.dataset.theme || "discord";
+  const step = (done, n, t, tip, body) => `<div class="hm-step${done ? " done" : ""}"><span class="hm-n">${done ? TICK_SVG : n}</span><b class="hq">${t}${tip ? qi(tip) : ""}</b>${body}</div>`;
+  const canDisk = !!window.showDirectoryPicker, diskOk = typeof disk !== "undefined" && disk.state === "ok";
+  return `<div class="hm-wel" id="hmWel">
+    <button class="modal-x hm-x" type="button" data-hm-hide aria-label="Hide" title="Hide">&times;</button>
+    <h2>Welcome to WuWa Companion</h2>
+    <div class="hm-steps">
+      ${step(pools.length > 0, 1, "Get your pulls", "In the game, open Convene, then History, and leave it open. Then double-click run-wuwa.bat in the app folder: it finds the history link in the game's files and fetches every banner. Run it again whenever you want your newest pulls.\n\nThe game only keeps about 6 months of history, but everything fetched once stays saved here.\n\nUsed wuwatracker before? Put its exported file (the one ending in wuwatracker-pulls.json) next to run-wuwa.bat and your older pulls are added on the next run.",
+        `<p>Open Convene &rsaquo; History in game, then run <code>run-wuwa.bat</code>.</p>`)}
+      ${step(!!(me.name || me.uid), 2, "Your profile", "Sharing this PC? Each player gets a profile with their own pulls, builds and settings. The UID is at the bottom of the screen in game.",
+        `<p>Give it a name and your UID.</p><button class="btn-sm" type="button" data-pf-open>Profiles</button>`)}
+      ${step(diskOk, 3, "Save to this PC", "Your builds, Collection edits and settings are then also written to saved.js in the wuwa-data folder, so clearing the browser's data loses nothing. Pick the wuwa-data folder this page is in.",
+        canDisk ? `<p>Pick the wuwa-data folder once.</p>${diskOk ? "" : `<button class="btn-sm" type="button" data-hm-disk>Save to PC</button>`}` : `<p>Needs Chrome or Edge.</p>`)}
+      ${step(!!store.get("wuwa.theme"), 4, "Pick a theme", "", TS ? `<div class="hm-sws">${TS.T.map(t => `<button type="button" class="hm-sw${t[0] === th ? " on" : ""}" data-theme="${esc(t[0])}" title="${esc(t[1])}" aria-label="${esc(t[1])}"><img src="${TS.swatch(t[0])}" alt=""></button>`).join("")}</div>` : "")}
+      ${step(false, 5, "From another PC?", "Made a backup on another PC (Profiles, then Download backup)? Restore it here to bring over every profile's builds, Collection edits, plans and settings.",
+        `<p>Bring your builds and settings over.</p><button class="btn-sm" type="button" data-bk-in>Restore a backup</button>`)}
+    </div></div>`;
+}
+function homeWelcomeSync() {
+  const el = $("hmWelcome"); if (!el) return;
+  const w = homeWelcome();
+  if (homeWelcomeSync.last !== w) { homeWelcomeSync.last = w; el.innerHTML = w; }
+}
+// an update started from the page: kept in sessionStorage, so it survives the reloads while the new version installs
+const upd = { on: false, msg: "", slow: false, from: "" };
+(() => { const v = sessionStorage.getItem("wuwa.upd"); if (v) { const [from, at] = v.split("|"); if (Date.now() - +at < 10 * 6e4) Object.assign(upd, { on: true, from }); else sessionStorage.removeItem("wuwa.upd"); } })();
+function updStart() {
+  Object.assign(upd, { on: true, msg: "", slow: false, from: DATA.app.version });
+  sessionStorage.setItem("wuwa.upd", upd.from + "|" + Date.now());
+  clearTimeout(upd.t); upd.t = setTimeout(() => { if (upd.on && !upd.msg) { upd.slow = true; renderHomeUpd(); } }, 20000);
+  renderHomeUpd();
+}
+function updEnd(msg) { Object.assign(upd, { on: false, msg: "", slow: false }); sessionStorage.removeItem("wuwa.upd"); if (msg) undoBar(msg, null); renderHomeUpd(); }
+function renderHomeUpd() { if ($("hmUpd")) $("hmUpd").innerHTML = homeUpdate(); }
+function homeUpdate() {
+  const u = appUpdate(); if (!u) return "";
+  return `<div class="hm-upd">${hmSvg(HM_P.dl, 22)}<div class="hm-ut"><b>Version ${esc(String(u.tag).replace(/^v/i, ""))} is out</b><span>You have ${esc(DATA.app.version)}${u.published ? DOT + "released " + esc(fmtDay(u.published)) : ""}</span></div>
+    ${u.url ? `<a class="btn-sm" href="${esc(u.url)}" target="_blank" rel="noopener">What's new</a>` : ""}
+    ${upd.on ? `<span class="hm-uping"><span class="spin"></span>${esc(upd.msg || "Starting the update\u2026")}</span>`
+      : `<a class="hm-upbtn" href="wuwacompanion://update" data-hm-update>Update now</a>`}
+    ${qi(upd.slow ? "Nothing happening? Your browser may have blocked it. Close this page, then double-click update-wuwa.bat in the app folder: it does the same."
+      : "Downloads the new version and installs it, then this page reloads by itself. Everything in wuwa-data (your pulls, builds and settings) stays as it is.\n\nThe first time, your browser asks whether to open WuWa Companion: allow it (and tick \"Always allow\" so it doesn't ask again).\n\nIf the button doesn't work, close this page and double-click update-wuwa.bat in the app folder.")}
+    ${upd.slow ? `<span class="hm-upslow">Nothing happening? Close this page and run update-wuwa.bat.</span>` : ""}</div>`;
+}
+// bits outside the Home page: the dot on its tab when an update is out, the version in the footer
+function homeChrome() {
+  const a = document.querySelector('.nav a[data-view="home"]');
+  if (a) a.classList.toggle("upd", !!appUpdate());
+  if ($("appVer")) $("appVer").textContent = DATA && DATA.app && DATA.app.version ? " \u00b7 WuWa Companion " + DATA.app.version : "";
+}
+function renderHome() {
+  if (!$("view-home")) return;
+  const me = profCur(), acc = acctOf(me.uid);
+  $("hmSub").textContent = DATA ? [profLabel(me), me.name && me.uid ? "UID " + me.uid : "", acc ? "updated " + acc.updated : ""].filter(Boolean).join("  \u00b7  ") : "Waiting for data...";
+  $("hmUpd").innerHTML = homeUpdate();
+  homeWelcomeSync();
+  if (!DATA) {
+    $("hmNow").innerHTML = `<div class="hm-wait"><span class="spin"></span>Waiting for the tracker&hellip;</div>`;
+    $("hmTodo").innerHTML = ""; $("hmAcct").innerHTML = ""; return;
+  }
+  const C = planCalc(), own = ownedRes();
+  let F = [];
+  if (G8() && G8().chars) F = focusList(own, allTeams().map(t => fitTeam(t, own)).filter(t => !t.miss.length));
+  const mN = snapMotion($("hmNow")), mA = snapMotion($("hmAcct"));
+  $("hmNow").innerHTML = homeNow(C);
+  $("hmTodo").innerHTML = homeTodo(C, F);
+  $("hmAcct").innerHTML = homeAcct(F);
+  playMotion($("hmNow"), mN); playMotion($("hmAcct"), mA);
+}
+$("view-home").addEventListener("click", e => {
+  const pb = e.target.closest("[data-pool]");
+  if (pb) {   // the link opens the Pull Tracker on that banner
+    const t = +pb.dataset.pool;
+    if (pools.some(p => p.type === t)) { state.pool = t; state.recentPage = 0; state.histPool = String(t); state.histPage = 0; renderBanners(); renderPanels(); renderRecent(); renderHistPool(); renderHist(); }
+    return;
+  }
+  if (e.target.closest("[data-hm-update]")) { updStart(); return; }   // the link itself opens the updater
+  if (e.target.closest("[data-hm-all]")) { home.allTodo = !home.allTodo; renderHome(); if (home.allTodo) popIn(document.querySelectorAll("#hmTodo .td")); return; }
+  const sw = e.target.closest(".hm-sw");   // not [data-theme]: <html> has that attribute too
+  if (sw) { if (window.themePick) themePick(sw.dataset.theme); return; }
+  if (e.target.closest("[data-hm-disk]")) { disk.msg = ""; if (disk.state === "ask") diskAllow(); else if (disk.state === "err") diskSave(); else diskPick(); return; }
+  if (e.target.closest("[data-hm-hide]")) {
+    const el = $("hmWelcome"), done = () => { store.set("wuwa._welcome", "1"); el.style.cssText = ""; homeWelcomeSync(); };
+    if (REDUCED) { done(); return; }
+    el.style.height = el.offsetHeight + "px"; el.style.overflow = "hidden"; void el.offsetHeight;
+    el.style.transition = "height .32s var(--ease), opacity .2s"; el.style.height = "0px"; el.style.opacity = "0";
+    setTimeout(done, 330);
+  }
+});
+
+// ---------- backup: every profile's settings, builds, Collection edits and plans in one file (for another PC, or to keep safe)
+function backupDownload() {
+  const data = {};
+  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^wuwa\.(?!_)/.test(k)) data[k] = localStorage.getItem(k); }
+  const blob = new Blob([JSON.stringify({ app: "WuWa Companion", kind: "backup", v: 1, at: Date.now(), data })], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = "wuwa-backup-" + new Date().toISOString().slice(0, 10) + ".json";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  undoBar("Backup downloaded", null);
+}
+async function backupRestore(file) {
+  let B = null;
+  try { B = JSON.parse(await file.text()); } catch (e) { }
+  if (!B || B.kind !== "backup" || !B.data || typeof B.data !== "object") { undoBar("That file isn't a WuWa Companion backup", null); return; }
+  let P = null; try { P = JSON.parse(B.data["wuwa.profiles"] || "null"); } catch (e) { }
+  const n = P && Array.isArray(P.list) ? P.list.length : 1;
+  const when = new Date(+B.at || Date.now()).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  const ok = await confirmBox({ title: "Restore this backup?", ok: "Restore",
+    text: `It's from ${when} and has ${n} profile${n === 1 ? "" : "s"}. It replaces the settings, builds, Collection edits and plans of every profile on this PC. Your pulls aren't affected: they come from the game.` });
+  if (!ok) return;
+  Object.keys(localStorage).filter(k => /^wuwa\.(?!_)/.test(k)).forEach(k => localStorage.removeItem(k));
+  Object.entries(B.data).forEach(([k, v]) => { if (/^wuwa\.(?!_)/.test(k) && typeof v === "string") localStorage.setItem(k, v); });
+  localStorage.setItem("wuwa._stamp", String(Date.now()));   // newer than saved.js, so the restored copy is what gets saved
+  location.reload();
+}
+function backupPick() {
+  const inp = document.createElement("input");
+  inp.type = "file"; inp.accept = ".json,application/json";
+  inp.onchange = () => { if (inp.files && inp.files[0]) backupRestore(inp.files[0]); };
+  inp.click();
+}
+// "Copy debug info" (footer): what someone pastes into a problem report. No UID, no login links, no folder paths.
+function debugInfo() {
+  const ls = localStorage, P = profs(), app = (DATA && DATA.app) || {};
+  let L = []; try { L = JSON.parse(ls.getItem("wuwa._log") || "[]"); } catch (e) { }
+  const when = t => new Date(t).toISOString().replace("T", " ").slice(0, 19) + " UTC";
+  const keys = [];
+  for (let i = 0; i < ls.length; i++) { const k = ls.key(i); if (/^wuwa\./.test(k)) keys.push(k.replace(/^wuwa\.prof\..*/, "wuwa.prof.*") + " " + (ls.getItem(k) || "").length); }
+  let pulls = 0; try { pulls = acctPools().reduce((n, p) => n + arr(p.records).length, 0); } catch (e) { }
+  return [
+    "WuWa Companion " + (app.version || "?") + (DATA && DATA.update && DATA.update.tag ? " (newest: " + DATA.update.tag + ")" : ""),
+    "Pulls fetched: " + ((DATA && DATA.generated) || "never") + (DATA && DATA.fresh === false ? " (from saved file)" : ""),
+    "Browser: " + navigator.userAgent,
+    "Opened from: " + (location.protocol === "file:" ? "file on the PC" : location.protocol),
+    "Page: " + state.view + " | theme " + (document.documentElement.dataset.theme || "?") + " | server " + (store.get("wuwa.server") || "?"),
+    "Profiles: " + P.list.length + " | pulls shown: " + pulls + " | Save to PC: " + (window.showDirectoryPicker ? disk.state || "off" : "not supported") + (upd.on ? " | updating" : ""),
+    "Stored: " + (keys.sort().join(", ") || "nothing"),
+    "Recent page errors:" + (L.length ? "" : " none"),
+    ...L.slice(-20).map(x => "  " + when(x.t) + " [" + x.k + "]" + (x.n > 1 ? " x" + x.n : "") + " " + x.m)
+  ].join("\n");
+}
+function debugCopy() {
+  const t = debugInfo(), done = () => undoBar("Debug info copied. Paste it into your report", null);
+  const fallback = () => { const a = document.createElement("textarea"); a.value = t; a.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(a); a.select(); try { document.execCommand("copy"); } catch (x) { } a.remove(); done(); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, fallback); else fallback();
+}
+document.addEventListener("click", e => {
+  if (e.target.closest("[data-dbg]")) { debugCopy(); return; }
+  if (e.target.closest("[data-bk-out]")) backupDownload();
+  else if (e.target.closest("[data-bk-in]")) backupPick();
+});
+
+// ================================================================== page tabs
+const VIEWS = ["home", "tracker", "planner", "collection", "echoes", "teams", "build"];
+function renderView() {
+  if (state.view === "home") renderHome();
+  else if (state.view === "planner") renderPlanner();
+  else if (state.view === "collection") renderCollection();
+  else if (state.view === "echoes") renderEchoes();
+  else if (state.view === "teams") renderTeams();
+  else if (state.view === "build") renderBuild();
+}
+function showView(v) {
+  let [base, arg] = String(v || "").split("/");
+  if (base === "build") {
+    if (!arg) base = "collection";
+    else if (bld.key !== arg) { bld.key = arg; bld.b = null; bld.slot = 0; }
+  }
+  state.view = VIEWS.includes(base) ? base : "home";
+  document.querySelectorAll(".view").forEach(s => s.classList.toggle("on", s.id === "view-" + state.view));
+  document.querySelectorAll(".nav a").forEach(a => a.classList.toggle("on", a.dataset.view === (state.view === "build" ? "collection" : state.view)));
+  if (state.view === "build") scrollTo(0, 0);
+  moveInk(!navInk || !navInk.dataset.ready); if (navInk) navInk.dataset.ready = "1";
+  renderView();
+  enterView();
+  if (state.view === "tracker") requestAnimationFrame(updateMore);
+  if (state.view === "planner" && arg === "codes" && $("rcPanel")) setTimeout(() => $("rcPanel").scrollIntoView({ behavior: REDUCED ? "auto" : "smooth", block: "center" }), 60);
+}
+window.addEventListener("hashchange", () => showView(location.hash.slice(1)));
+
+function renderAll() {
+  document.body.classList.toggle("nodata", !pools.length);
+  document.body.classList.toggle("nopulls", !!DATA && !pools.length);
+  renderProfBox();
+  if (DATA && !pools.length) {
+    const me = profCur();
+    $("bootEmpty").innerHTML = `<b>No pulls for ${esc(profLabel(me))} yet${qi(me.uid
+      ? `Pulls show up once the tracker has fetched them for UID ${me.uid}: open Convene > History in game on that account, then run the tracker.`
+      : "Add this profile's UID (shown in game at the bottom of the screen), then open Convene > History in game on that account and run the tracker. The Collection, Echoes and Teams pages work without pulls: add the resonators you own in Collection > Edit.")}</b>
+      <button class="btn-sm" type="button" data-pf-open>Manage profiles</button>`;
+  }
+  renderHeader(); renderBanners(); renderPanels(); renderRecent(); renderHistPool(); renderHist();
+  homeChrome();
+  renderView();
+  if (!motion.first && pools.length) { motion.first = true; enterView(); }
+}
+
+// ---------- saving to the PC: everything the page remembers is written to wuwa-data\saved.js (Chrome/Edge),
+// so clearing the browser's data loses nothing. The folder is picked once; the browser keeps that choice.
+const disk = { h: null, state: "off", timer: 0, busy: false, again: false, prevDone: false, msg: "" };
+function idbKV(mode, fn) {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open("wuwa", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("kv");
+    r.onerror = () => rej(r.error);
+    r.onsuccess = () => { const t = r.result.transaction("kv", mode), q = fn(t.objectStore("kv")); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); };
+  });
+}
+const diskStamp = () => +(localStorage.getItem("wuwa._stamp") || 0);
+let diskAt = +((window.__wuwaSaved || {}).at || 0);   // when the file on the PC was last written
+function diskPayload() {
+  const data = {};
+  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^wuwa\.(?!_)/.test(k)) data[k] = localStorage.getItem(k); }
+  const at = diskStamp() || Date.now();
+  return { at, txt: "// WuWa Companion: your settings, Collection edits, builds and plans, written by the page.\n// The page loads it back if the browser forgets them. saved-prev.js is the copy from before your last visit.\nwindow.__wuwaSaved = " + JSON.stringify({ at, data }) + ";\n" };
+}
+async function diskWriteFile(name, txt) {
+  const w = await (await disk.h.getFileHandle(name, { create: true })).createWritable();
+  await w.write(txt); await w.close();
+}
+async function diskRead(name) { try { return await (await (await disk.h.getFileHandle(name)).getFile()).text(); } catch (e) { return null; } }
+async function diskSave() {
+  if (!disk.h || disk.state === "ask" || disk.state === "off") return;
+  if (disk.busy) { disk.again = true; return; }
+  disk.busy = true; diskShow("saving");
+  try {
+    const p = diskPayload();
+    if (!disk.prevDone) {   // once per visit, keep the file as it was before, in case something goes wrong today
+      const old = await diskRead("saved.js");
+      if (old && old.length > 60) await diskWriteFile("saved-prev.js", old);
+      disk.prevDone = true;
+    }
+    await diskWriteFile("saved.js", p.txt);
+    diskAt = p.at; diskShow("ok");
+  } catch (e) {
+    diskShow(e && e.name === "NotAllowedError" ? "ask" : "err", e && e.message);
+  }
+  disk.busy = false;
+  if (disk.again) { disk.again = false; diskSave(); }
+}
+window.__wuwaDirty = () => {
+  if (disk.state === "ok" || disk.state === "saving" || disk.state === "err") { clearTimeout(disk.timer); disk.timer = setTimeout(diskSave, 500); }
+  else diskShow(disk.state);
+};
+async function diskPick() {
+  try {
+    const h = await showDirectoryPicker({ id: "wuwa-data", mode: "readwrite" });
+    try { await h.getFileHandle("report.html"); } catch (e) { diskShow(disk.state, "That folder isn't wuwa-data. Pick the wuwa-data folder this page is in."); return; }
+    disk.h = h; disk.prevDone = false;
+    await idbKV("readwrite", s => s.put(h, "dir"));
+    // the folder may hold newer data than this browser has (e.g. saved from another browser): use it
+    const txt = await diskRead("saved.js"), S = txt ? JSON.parse(txt.slice(txt.indexOf("{"), txt.lastIndexOf("}") + 1)) : null;
+    if (S && S.data && +S.at > diskStamp()) { window.__wuwaSaved = S; location.reload(); return; }
+    disk.state = "ok"; diskSave();
+  } catch (e) { if (!e || e.name !== "AbortError") diskShow(disk.state, (e && e.message) || "Couldn't open the folder"); }
+}
+async function diskAllow() {
+  try { const p = await disk.h.requestPermission({ mode: "readwrite" }); if (p === "granted") { disk.state = "ok"; diskSave(); } else diskShow("ask"); }
+  catch (e) { diskShow("ask"); }
+}
+function diskShow(state, msg) {
+  disk.state = state; if (msg !== undefined) disk.msg = msg || "";
+  const box = $("diskBox"); if (!box) return;
+  const pending = diskStamp() > diskAt;
+  const ico = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H10l2 2.5h5.5A2.5 2.5 0 0 1 20 10v6.5a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5Z"/></svg>`;
+  let cls, label, tip;
+  if (!window.showDirectoryPicker) { cls = "bad"; label = "Saved in browser only"; tip = "Saving to your PC needs Chrome or Edge. In this browser, your settings and edits are only kept in the browser."; }
+  else if (state === "off") { cls = "warn"; label = "Save to PC"; tip = "Click and pick the wuwa-data folder (the one this page is in). Your settings, Collection edits, builds and plans are then written to saved.js there, so clearing the browser loses nothing. You only do this once."; }
+  else if (state === "ask") { cls = "warn"; label = pending ? "Unsaved \u2013 click to save" : "Click to keep saving"; tip = "Chrome asks again after a restart before the page may write to wuwa-data. Click, then choose \"Allow on every visit\" so it stops asking."; }
+  else if (state === "saving") { cls = "ok"; label = "Saving\u2026"; tip = "Writing wuwa-data\\saved.js"; }
+  else if (state === "err") { cls = "bad"; label = "Couldn't save \u2013 retry"; tip = "Writing saved.js failed" + (disk.msg ? ": " + disk.msg : "") + ". Click to try again."; }
+  else { cls = "ok"; label = "Saved to PC"; tip = "Everything is in wuwa-data\\saved.js and loads back if the browser forgets it. The copy from before this visit is saved-prev.js."; }
+  if (disk.msg && state !== "err") tip = disk.msg + "\n\n" + tip;
+  const html = `<button class="disk ${cls}" id="diskBtn" data-tip="${esc(tip)}">${ico}<span>${label}</span></button>`;
+  if (box.innerHTML !== html) {
+    const was = box.firstElementChild && box.firstElementChild.className;
+    box.innerHTML = html;
+    if (was && was !== `disk ${cls}`) replayClass(box.firstElementChild, "flip");
+  }
+  homeWelcomeSync();
+}
+$("diskBox").addEventListener("click", e => {
+  if (!e.target.closest("#diskBtn") || !window.showDirectoryPicker) return;
+  disk.msg = "";
+  if (disk.state === "ask") diskAllow();
+  else if (disk.state === "err") diskSave();
+  else if (disk.state === "off") diskPick();
+});
+(async () => {
+  diskShow("off");
+  if (!window.showDirectoryPicker || !window.indexedDB) return;
+  try {
+    const h = await idbKV("readonly", s => s.get("dir"));
+    if (!h) return diskShow("off");
+    disk.h = h;
+    const p = await h.queryPermission({ mode: "readwrite" });
+    if (p === "granted") { disk.state = "ok"; if (diskStamp() > diskAt) diskSave(); else diskShow("ok"); }
+    else diskShow("ask");
+  } catch (e) { diskShow("off"); }
+})();
+
+// ---------- profile switcher (top bar) and the Profiles window
+function renderProfBox() {
+  const P = profs(), opts = P.list.map(p => [p.id, profLabel(p)]).concat([["__manage", "Manage profiles"]]);
+  const html = csel('id="prof" title="Profile"', opts, P.cur, { cls: "srv-dd prof-dd" });
+  if ($("profBox").innerHTML !== html && !$("profBox").querySelector(".dd.open")) $("profBox").innerHTML = html;
+}
+$("profBox").addEventListener("change", e => {
+  if (e.target.id !== "prof") return;
+  if (e.target.value === "__manage") { $("profBox").innerHTML = ""; renderProfBox(); openProfiles(); }
+  else profSwitch(e.target.value);
+});
+function renderProfiles() {
+  const P = profs(), many = P.list.length > 1;
+  $("pfHead").innerHTML = "Profiles" + qi("For more than one player on this PC. Each profile shows the pulls of the game account with its UID, and keeps its own settings, Collection edits, builds and plans. When the tracker fetches an account that has no profile yet, one is made for it.");
+  $("pfBody").innerHTML = P.list.map(p => {
+    const n = acctPulls(p.uid), a = acctOf(p.uid), on = p.id === P.cur;
+    return `<div class="pf-row" data-id="${esc(p.id)}">
+      <div class="field"><span>Name</span><input class="inp" type="text" data-pf="name" value="${esc(p.name)}" placeholder="${esc(p.uid ? "UID " + p.uid : "Name")}" maxlength="24" autocomplete="off"></div>
+      <div class="field"><span>UID</span><input class="inp" type="text" data-pf="uid" value="${esc(p.uid)}" placeholder="9 digits" inputmode="numeric" maxlength="12" autocomplete="off"></div>
+      <div class="pf-act">${on ? `<span class="pf-on">In use</span>` : `<button class="btn-sm" type="button" data-pf-use>Use</button>`}${many ? `<button class="btn-sm" type="button" data-pf-del>Delete</button>` : ""}</div>
+      <div class="pf-meta">${a ? fmt(n) + " pulls \u00b7 updated " + esc(a.updated) : p.uid ? "No pulls fetched for this UID yet" : "No UID yet"}</div>
+    </div>`;
+  }).join("") + `<button class="btn-sm pf-add" type="button" id="pfAdd">+ Add profile</button>`
+    + `<div class="pf-bk"><b class="hq">Backup${qi("One file with every profile's settings, builds, Collection edits and plans. Use it to move to another PC, or keep it somewhere safe.\n\nPulls aren't in it: they come from the game, and are kept in the <uid>.json files in wuwa-data.")}</b>
+      <div class="pf-bk-b"><button class="btn-sm" type="button" data-bk-out>Download backup</button><button class="btn-sm" type="button" data-bk-in>Restore backup</button></div></div>`;
+}
+// confirm window for big, hard-to-undo actions: confirmBox({ title, text, ok }) -> Promise<true | false>
+function confirmBox({ title, text, ok }) {
+  const m = $("cfModal");
+  $("cfHead").textContent = title; $("cfText").textContent = text; $("cfOk").textContent = ok;
+  m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  setTimeout(() => m.querySelector('.cf-btns [data-cf="0"]').focus(), 0);   // Cancel has focus, so Enter can't clear by accident
+  return new Promise(res => { confirmBox.done = res; });
+}
+function confirmEnd(yes) {
+  const m = $("cfModal");
+  if (m.hidden || m.classList.contains("closing")) return;
+  document.body.classList.remove("noscroll");
+  const res = confirmBox.done; confirmBox.done = null; if (res) res(yes);
+  if (REDUCED) { m.hidden = true; return; }
+  m.classList.add("closing");
+  setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
+}
+$("cfModal").addEventListener("click", e => {
+  const b = e.target.closest("[data-cf]");
+  if (b) confirmEnd(b.dataset.cf === "1"); else if (e.target === $("cfModal")) confirmEnd(false);
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("cfModal").hidden) { e.stopImmediatePropagation(); confirmEnd(false); } }, true);
+function openProfiles() {
+  renderProfiles();
+  const m = $("pfModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+}
+function closeProfiles() {
+  const m = $("pfModal");
+  if (m.hidden || m.classList.contains("closing")) return;
+  document.body.classList.remove("noscroll");
+  if (REDUCED) { m.hidden = true; return; }
+  m.classList.add("closing");
+  setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
+}
+document.addEventListener("click", e => { if (e.target.closest("[data-pf-open]")) openProfiles(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("pfModal").hidden) closeProfiles(); });
+$("pfModal").addEventListener("click", e => {
+  if (e.target === $("pfModal") || e.target.closest("[data-close]")) { closeProfiles(); return; }
+  if (e.target.closest("#pfAdd")) {
+    profNew(""); renderProfiles(); renderProfBox();
+    const rows = $("pfBody").querySelectorAll(".pf-row"), r = rows[rows.length - 1];
+    popIn([r], $("pfBody")); r.querySelector('[data-pf="name"]').focus();
+    return;
+  }
+  const row = e.target.closest(".pf-row"); if (!row) return;
+  const id = row.dataset.id;
+  if (e.target.closest("[data-pf-use]")) { profSwitch(id); return; }
+  const del = e.target.closest("[data-pf-del]");
+  if (del && armed(del, "Click again to delete")) {
+    const P = profs();
+    if (id === P.cur) { profSwitch(P.list.find(p => p.id !== id).id, true); return; }
+    P.list = P.list.filter(p => p.id !== id); profSave(P); localStorage.removeItem("wuwa.prof." + id);
+    renderProfiles(); renderProfBox();
+  }
+});
+$("pfModal").addEventListener("input", e => {
+  const inp = e.target.closest("[data-pf]"), row = inp && inp.closest(".pf-row"); if (!row) return;
+  const P = profs(), p = P.list.find(x => x.id === row.dataset.id); if (!p) return;
+  const meta = row.querySelector(".pf-meta");
+  if (inp.dataset.pf === "name") { p.name = inp.value.trim().slice(0, 24); profSave(P); renderProfBox(); renderHeader(); return; }
+  const uid = inp.value.replace(/\D/g, ""); if (uid !== inp.value) inp.value = uid;
+  const twin = uid && P.list.find(x => x.id !== p.id && x.uid === uid);
+  meta.classList.toggle("bad", !!twin);
+  if (twin) { meta.textContent = "Profile " + profLabel(twin) + " already has this UID"; return; }
+  p.uid = uid; profSave(P);
+  const a = acctOf(uid);
+  meta.textContent = a ? fmt(acctPulls(uid)) + " pulls \u00b7 updated " + a.updated : uid ? "No pulls fetched for this UID yet" : "No UID yet";
+  inp.closest(".pf-row").querySelector('[data-pf="name"]').placeholder = uid ? "UID " + uid : "Name";
+  renderProfBox();
+  if (p.id === P.cur && DATA) setData(DATA);   // the pulls shown follow the UID
+});
+
+// ---------- live updates: the PowerShell script writes data.js + status.js next to this page
+function setData(d) {
+  if (upd.on && d && d.app && d.app.version && d.app.version !== upd.from) { sessionStorage.removeItem("wuwa.upd"); location.reload(); return; }   // the new version is in
+  DATA = d;
+  if (profOnData()) return;   // switching to the account that was just fetched
+  computePools();
+  if (!pools.some(p => p.type === state.pool)) state.pool = (pools.find(p => p.type === FEATURED_RES) || pools[0] || {}).type;
+  if (state.histPool && !pools.some(p => String(p.type) === state.histPool)) state.histPool = "";
+  if (plan.mine) planFromHistory();
+  followG8();
+  renderAll();
+}
+function loadScript(src) {
+  const el = document.createElement("script");
+  el.src = src + "?t=" + Date.now();
+  el.onload = el.onerror = () => el.remove();
+  document.head.appendChild(el);
+}
+let gotData = false, lastStatus = null, toastTimer = null;
+window.__wuwaData = d => { gotData = true; if (d) setData(d); else renderAll(); };
+window.__wuwaStatus = s => {
+  if (!s) return;
+  if (s.state === "error" && window.__wuwaLog) __wuwaLog("tracker", s.msg);
+  if (upd.on) {   // progress of an update started from the page
+    if (s.state === "loading" && s.msg && upd.msg !== s.msg) { upd.msg = s.msg; upd.slow = false; renderHomeUpd(); }
+    else if (s.state === "error" && /^Update failed/.test(s.msg || "")) updEnd(s.msg);
+    else if (s.state === "done" && /newest version/.test(s.msg || "")) updEnd("You already have the newest version");
+  }
+  const key = s.state + "|" + s.t + "|" + s.msg;
+  if (key === lastStatus) return;
+  lastStatus = key;
+  const el = $("status"), msg = $("statusMsg");
+  el.className = "status";
+  $("loadbar").classList.toggle("on", s.state === "loading");
+  $("bootMsg").textContent = s.msg || "";
+  if (s.state === "loading") {
+    el.classList.add("busy"); msg.textContent = s.msg || "Fetching new pulls...";
+  } else if (s.state === "error") {
+    if (s.t && (!DATA || DATA.t !== s.t)) loadScript("data.js");
+    el.classList.add("err"); msg.textContent = s.msg || "Something went wrong";
+  } else if (s.state === "done") {
+    if (!DATA || DATA.t !== s.t) loadScript("data.js");   // new data is ready
+    el.classList.add("ok"); msg.textContent = s.msg || "Up to date";
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { if (lastStatus === key) el.className = "status hidden"; }, 4000);
+  }
+};
+loadScript("data.js");
+setInterval(() => loadScript("status.js"), 1000);
+loadScript("status.js");
+showView(location.hash.slice(1));
+renderAll();
+</script>
+</body>
+</html>
+'@
+
+# ---------------------------------------------------------------- wuwatracker import
+
+function Import-WuwaTracker([string]$file, $history) {
+    Write-Host "Importing $file ..." -ForegroundColor Cyan
+    $j = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+    $items = @($j.pulls)
+    if ($items.Count -eq 0) { throw "No pulls found in that file. Use the *pulls* export, not the profile one." }
+
+    $ci = [Globalization.CultureInfo]::InvariantCulture
+    $parsed = New-Object System.Collections.ArrayList
+    $styles = [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal
+    foreach ($x in $items) {
+        $tv = $x.time
+        if ($tv -is [DateTime]) { $utc = $tv.ToUniversalTime() }
+        elseif ($tv -is [DateTimeOffset]) { $utc = $tv.UtcDateTime }
+        else {
+            $ts = ([string]$tv).Trim()
+            $dto = [DateTimeOffset]::MinValue
+            if ([DateTimeOffset]::TryParse($ts, $ci, $styles, [ref]$dto)) { $utc = $dto.UtcDateTime }
+            else { throw "Can't read the time '$ts'" }
+        }
+        [void]$parsed.Add([pscustomobject]@{
+            type = [int]$x.cardPoolType
+            utc  = $utc
+            g    = [int]$x.group
+            x    = $x
+        })
+    }
+
+    # wuwatracker stores UTC; the game API uses server time. Find the offset by matching pulls we already have.
+    $keys = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($t in $history.Keys) { foreach ($r in @($history[$t])) { [void]$keys.Add("$t|$($r.name)|$($r.time)") } }
+    $sample = @($parsed | Sort-Object utc -Descending | Select-Object -First 600)
+    $best = 0; $bestHits = 0
+    if ($keys.Count -gt 0) {
+        for ($m = -12 * 60; $m -le 14 * 60; $m += 30) {
+            $hits = 0
+            foreach ($pp in $sample) {
+                if ($keys.Contains("$($pp.type)|$($pp.x.name)|$($pp.utc.AddMinutes($m).ToString('yyyy-MM-dd HH:mm:ss', $ci))")) { $hits++ }
+            }
+            if ($hits -gt $bestHits) { $bestHits = $hits; $best = $m }
+        }
+    }
+    if ($bestHits -eq 0) {
+        Write-Host "Couldn't line up times with the game's data; keeping wuwatracker's UTC times." -ForegroundColor Yellow
+    }
+
+    $byType = @{}
+    foreach ($pp in ($parsed | Sort-Object type, utc, g)) {
+        $rid = [long]$pp.x.resourceId
+        $kind = "Weapons"; if ($rid -lt 100000) { $kind = "Resonators" }
+        $rec = [pscustomobject]@{
+            cardPoolType = $pp.type; resourceId = $rid; qualityLevel = [int]$pp.x.qualityLevel
+            resourceType = $kind; name = [string]$pp.x.name; count = 1
+            time = $pp.utc.AddMinutes($best).ToString('yyyy-MM-dd HH:mm:ss', $ci)
+        }
+        $tk = [int]$pp.type
+        if (-not $byType.ContainsKey($tk)) { $byType[$tk] = New-Object System.Collections.ArrayList }
+        [void]$byType[$tk].Add($rec)
+    }
+
+    # Keep only imported pulls older than what we already have for each banner.
+    $added = 0
+    foreach ($tk in @($byType.Keys)) {
+        $t = [int]$tk
+        $imp = $byType[$t].ToArray()
+        $local = @()
+        if ($history.ContainsKey($t)) { $local = @($history[$t]) }
+        if ($local.Count -gt 0) {
+            $earliest = $local[0].time
+            $keep = @($imp | Where-Object { $_.time -lt $earliest })
+        } else {
+            $keep = $imp
+        }
+        $merged = New-Object System.Collections.ArrayList
+        foreach ($r in $keep) { [void]$merged.Add($r) }
+        foreach ($r in $local) { [void]$merged.Add($r) }
+        $history[$t] = $merged.ToArray()
+        $added += $keep.Count
+    }
+    $h = [math]::Round($best / 60, 1)
+    $note = "Imported $added older pull(s) (server time = UTC$(if ($h -ge 0) {'+'})$h, matched $bestHits)"
+    Write-Host $note -ForegroundColor Green
+    return $note
+}
+
+# ---------------------------------------------------------------- log
+# Every run is written to wuwa-data\logs\<date>.log, one file per day, so when something goes wrong for someone the newest
+# file shows what happened. Files older than 14 days are deleted, and the oldest ones too once the folder is over 5 MB.
+# A run is recorded to a temporary file first and copied in when it ends, with login links, the Windows user name and
+# the PC's name left out. A run that never ended (window closed) is copied in by the next one.
+$LogDays = 14
+$LogMaxBytes = 5MB
+function Hide-Private([string]$t) {
+    $t = [regex]::Replace($t, 'https?://[^\s"''<>]*(gacha|record)[^\s"''<>]*', '<convene link>')
+    $t = [regex]::Replace($t, '(?i)\b(record_?id|svr_?id|resources_?id)=[^&\s"]+', '$1=...')
+    if ($env:USERPROFILE) { $t = $t.Replace($env:USERPROFILE, '%USERPROFILE%') }
+    $t
+}
+# a finished (or abandoned) run's recording, without PowerShell's own header and footer, added to its day's file
+function Save-LogPart([string]$tmp, [string]$note) {
+    $t = [IO.File]::ReadAllText($tmp)
+    $t = [regex]::Replace($t, '(?s)\*{10,}\r?\n(Windows )?PowerShell transcript (start|end).*?\*{10,}\r?\n?', '')
+    $t = [regex]::Replace($t, '(?m)^Transcript started, output file is .*\r?\n', '')
+    $t = (Hide-Private $t).TrimEnd()
+    if ($note) { $t += "`r`n($note)" }
+    $day = (Get-Item -LiteralPath $tmp).LastWriteTime.ToString("yyyy-MM-dd")
+    [IO.File]::AppendAllText([IO.Path]::Combine([IO.Path]::GetDirectoryName($tmp), "$day.log"), $t + "`r`n`r`n", (New-Object Text.UTF8Encoding($false)))
+    Remove-Item -LiteralPath $tmp -Force
+}
+function Start-Log {
+    try {
+        $dir = [IO.Path]::Combine($OutDir, "logs")
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $old = [IO.Path]::Combine($OutDir, "last-run.log")   # the single log of older versions
+        if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
+        foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter "run-*.tmp" -File)) {   # runs that never ended (skipped while still running)
+            try { $h = [IO.File]::Open($f.FullName, "Open", "ReadWrite", "None"); $h.Close() } catch { continue }
+            try { Save-LogPart $f.FullName "this run stopped before it finished: the window was closed or the PC shut down" } catch { }
+        }
+        $kept = 0L
+        foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter "*.log" -File | Sort-Object LastWriteTime -Descending)) {
+            if ($f.LastWriteTime -lt (Get-Date).AddDays(-$LogDays) -or $kept + $f.Length -gt $LogMaxBytes) { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue }
+            else { $kept += $f.Length }
+        }
+        $script:LogTmp = [IO.Path]::Combine($dir, "run-$PID.tmp")
+        Start-Transcript -LiteralPath $script:LogTmp -Force | Out-Null
+        $os = "Windows"
+        try { $cv = Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"; $os = "$($cv.ProductName) $($cv.DisplayVersion) (build $($cv.CurrentBuild))" } catch { }
+        $folder = Hide-Private $ScriptDir
+        Write-Host ("==== " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + " | WuWa Companion $AppVersion | $os | PowerShell $($PSVersionTable.PSVersion) | " + [Globalization.CultureInfo]::CurrentCulture.Name + " | options: " + $(if ($script:RunArgs) { $script:RunArgs } else { "none" }) + " | folder: $folder") -ForegroundColor DarkGray
+    } catch { $script:LogTmp = $null }
+}
+function Stop-Log {
+    if (-not $script:LogTmp) { return }
+    try { Stop-Transcript | Out-Null } catch { }
+    try { Save-LogPart $script:LogTmp "" } catch { }
+    $script:LogTmp = $null
+}
+
+# ---------------------------------------------------------------- main
+
+function Invoke-Main {
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+Open-Page $OutDir
+Register-UpdateLink
+
+# wuwatracker exports to import: -Import <file>, or any *wuwatracker-pulls*.json next to the script / in wuwa-data
+$importFiles = @()
+if ($Import) { $importFiles += (Resolve-Path -LiteralPath $Import).Path }
+foreach ($dir in @($ScriptDir, $OutDir)) {
+    $importFiles += @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -like "*wuwatracker-pulls*" -and $_.Extension -eq ".json" } |
+        ForEach-Object { $_.FullName })
+}
+$importFiles = @($importFiles | Select-Object -Unique)
+Write-Host "Looking for wuwatracker exports in: $ScriptDir ; $OutDir -> found $($importFiles.Count)" -ForegroundColor DarkGray
+foreach ($f in $importFiles) { Write-Host "  $f" -ForegroundColor DarkGray }
+$importNote = ""
+
+# ---- find a working convene link (optional: without one we still import + build the report)
+Set-Status "loading" "Looking for your convene link..."
+$params = $null
+$candidates = @()
+if ($Url) { $candidates = @($Url) } else { $candidates = @(Find-GachaUrls) }
+if ($candidates.Count -eq 0) {
+    Write-Host "Couldn't find a convene link in the game logs." -ForegroundColor Yellow
+} else {
+    $lastErr = $null
+    foreach ($u in $candidates) {
+        try {
+            $p = ConvertFrom-GachaUrl $u
+            $null = Get-PoolRecords $p 1      # test the link
+            $params = $p
+            Write-Host "Link works (gacha_id=$($p['gacha_id']))." -ForegroundColor Green
+            break
+        } catch {
+            $lastErr = $_.Exception.Message
+            $gid = ""
+            if ($u -match 'gacha_id=(\d+)') { $gid = $matches[1] }
+            Write-Host "Link with gacha_id=$gid rejected, trying next..." -ForegroundColor DarkGray
+        }
+    }
+    if (-not $params) { Write-Host "None of the $($candidates.Count) link(s) worked. Last error: $lastErr" -ForegroundColor Yellow }
+}
+if (-not $params) {
+    Write-Host "Not fetching new pulls this time (open Convene -> History in game, keep it open, and run again to update)." -ForegroundColor Yellow
+}
+
+# ---- which player?
+$player = $null
+if ($params) { $player = $params["player_id"] }
+if (-not $player -and $importFiles.Count -gt 0) {
+    try { $player = [string]((Get-Content -LiteralPath $importFiles[0] -Raw -Encoding UTF8 | ConvertFrom-Json).playerId) } catch { }
+}
+if (-not $player) {
+    $existing = Get-ChildItem -LiteralPath $OutDir -Filter *.json -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.BaseName -match '^\d+$' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($existing) { $player = $existing.BaseName }
+}
+if (-not $player) {
+    Write-Host "No game link, no saved data and no wuwatracker export - nothing to show yet." -ForegroundColor Red
+    Set-Status "error" "No convene link found. Open Convene > History in game and run again."
+    $script:HadError = $true
+    return
+}
+$historyFile = [IO.Path]::Combine($OutDir, "$player.json")
+
+# Load saved history so pulls older than the API's ~6-month window are kept.
+$history = Read-History $historyFile
+
+# ---- fetch from the game
+if ($params) {
+    Write-Host "Player $player - fetching..." -ForegroundColor Cyan
+    foreach ($type in 1..15) {
+        $pn = $PoolNames[$type]; if (-not $pn) { $pn = "banner $type" }
+        Set-Status "loading" "Fetching $pn..."
+        try {
+            $fresh = Get-PoolRecords $params $type
+        } catch {
+            if ($type -eq 1) { Write-Host "Fetch failed: $($_.Exception.Message)" -ForegroundColor Yellow; break }
+            continue   # pool type doesn't exist / not available
+        }
+        if ($fresh.Count -eq 0) { continue }
+
+        $old = @()
+        if ($history.ContainsKey($type)) { $old = @($history[$type]) }
+        $earliest = $fresh[0].time
+        $keep = @($old | Where-Object { $_.time -lt $earliest })
+        $history[$type] = @($keep + $fresh)
+        Start-Sleep -Milliseconds 100
+    }
+}
+
+# ---- import
+foreach ($f in $importFiles) {
+    Set-Status "loading" "Importing wuwatracker data..."
+    try {
+        $importNote = [string](@(Import-WuwaTracker $f $history) | Select-Object -Last 1)
+        Rename-Item -LiteralPath $f -NewName ([IO.Path]::GetFileName($f) + ".imported") -ErrorAction SilentlyContinue
+    } catch {
+        $importNote = "Import failed: $($_.Exception.Message)"
+        $script:HadError = $true
+        Write-Host "Import failed for ${f}: $($_.Exception.Message)" -ForegroundColor Red
+        Write-Host $_.InvocationInfo.PositionMessage -ForegroundColor DarkGray
+        Write-Host $_.ScriptStackTrace -ForegroundColor DarkGray
+    }
+}
+
+# Save JSON (keys as strings)
+$out = [ordered]@{}
+foreach ($k in ($history.Keys | Sort-Object)) { $out["$k"] = $history[$k] }
+$out | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $historyFile -Encoding UTF8
+
+# Build CSV + summary
+$rows = New-Object System.Collections.Generic.List[object]
+Write-Host ""
+foreach ($type in ($history.Keys | Sort-Object)) {
+    $name = $PoolNames[$type]; if (-not $name) { $name = "Pool $type" }
+    $recs = @($history[$type])
+    $p5 = 0; $p4 = 0
+    $fives = @()
+    foreach ($r in $recs) {
+        $p5++; $p4++
+        $rows.Add([pscustomobject]@{
+            Banner = $name; Time = $r.time; Name = $r.name; Rarity = $r.qualityLevel
+            Type = $r.resourceType; Pity = $p5
+        })
+        if ($r.qualityLevel -eq 5) { $fives += [pscustomobject]@{ Name = $r.name; Pity = $p5; Time = $r.time }; $p5 = 0; $p4 = 0 }
+        elseif ($r.qualityLevel -eq 4) { $p4 = 0 }
+    }
+
+    Write-Host "== $name ==" -ForegroundColor Yellow
+    Write-Host ("  Total pulls: {0}   Current 5* pity: {1}/80   4* pity: {2}/10" -f $recs.Count, $p5, $p4)
+    if ($fives.Count -gt 0) {
+        $avg = ($fives | Measure-Object Pity -Average).Average
+        foreach ($f in $fives) { Write-Host ("    {0,-22} pity {1,2}   {2}" -f $f.Name, $f.Pity, $f.Time) -ForegroundColor Magenta }
+        Write-Host ("  Avg 5* pity: {0:N1}" -f $avg)
+    }
+    Write-Host ""
+}
+
+$csv = [IO.Path]::Combine($OutDir, "$player.csv")
+$rows | Export-Csv -LiteralPath $csv -NoTypeInformation -Encoding UTF8
+Write-Host "Saved: $historyFile" -ForegroundColor Green
+Write-Host "Saved: $csv" -ForegroundColor Green
+$stamp = Write-Report $player $history $OutDir -Fresh:([bool]$params)
+$doneMsg = "Up to date"
+if (-not $params) { $doneMsg = "Showing saved data (couldn't reach the game)" }
+if ($importNote) { $doneMsg = "$doneMsg - $importNote" }
+if ($script:HadError) { Set-Status "error" $doneMsg $stamp } else { Set-Status "done" $doneMsg $stamp }
+Write-Host "Report updated: $([IO.Path]::Combine($OutDir, 'report.html'))" -ForegroundColor Green
+$u = $script:UpdateInfo
+if ($u -and $u.tag -and (Test-NewerVersion $u.tag $AppVersion)) {
+    Write-Host ""
+    Write-Host "A new version is out: $($u.tag) (you have $AppVersion). Click Update now on the Home page (or double-click update-wuwa.bat) to install it." -ForegroundColor Cyan
+}
+}
+
+$script:HadError = $false
+$script:UpdateInfo = $null
+$script:RunArgs = (@($PSBoundParameters.Keys) | ForEach-Object { "-$_" }) -join " "
+Start-Log
+if ($Update) {
+    if ($FromPage) { $script:PageDir = $OutDir; Set-Status "loading" "Downloading the new version..." }
+    try { $did = [bool](Update-App | Select-Object -Last 1) } catch {
+        Write-Host ""; Write-Host "Update failed: $($_.Exception.Message)" -ForegroundColor Red
+        Write-Host "Nothing was changed. You can also download the newest version from GitHub by hand." -ForegroundColor Yellow
+        Write-Host $_.ScriptStackTrace -ForegroundColor DarkGray
+        if ($FromPage) { Set-Status "error" ("Update failed: " + $_.Exception.Message) }
+        Stop-Log; exit 1
+    }
+    if ($FromPage) {   # run the new version (this process still has the old one loaded): it rewrites the page, which then reloads
+        if ($did) {
+            Set-Status "loading" "Installed - starting the new version..."
+            Start-Process -FilePath ([IO.Path]::Combine($PSHOME, "powershell.exe")) -WindowStyle Minimized -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ('"' + [IO.Path]::Combine($ScriptDir, "wuwa-pulls.ps1") + '"'), "-NoOpen")
+        } else { Set-Status "done" "You already have the newest version" }
+    }
+    Stop-Log; exit 0
+}
+try {
+    Invoke-Main
+} catch {
+    Write-Host ""
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    Set-Status "error" ("Error: " + $_.Exception.Message)
+    $script:HadError = $true
+    Write-Host $_.InvocationInfo.PositionMessage -ForegroundColor DarkGray
+    Write-Host $_.ScriptStackTrace -ForegroundColor DarkGray
+}
+Stop-Log
+if ($script:HadError) { exit 1 } else { exit 0 }

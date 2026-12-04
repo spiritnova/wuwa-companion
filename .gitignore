@@ -1,0 +1,4 @@
+# your own data: pulls, builds, settings, downloaded pictures
+wuwa-data/
+# local backups of the script
+*.bak-*.ps1
