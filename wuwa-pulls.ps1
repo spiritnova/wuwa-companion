@@ -28,7 +28,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.0.1"
+$AppVersion = "1.0.2"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -3594,6 +3594,8 @@ function collItems() {
   });
   return Object.values(m).map(x => Object.assign(x, { wb: coral.wb[x.k] || 0, count: Math.max(0, x.pulled + (coral.wb[x.k] || 0) + (coll.adj[x.k] || 0)) }));
 }
+// owned first, most copies first, then by name (re-sorted when you leave Edit)
+const collOrder = (a, b) => (b.count > 0) - (a.count > 0) || b.count - a.count || a.name.localeCompare(b.name);
 function renderCollection() {
   const items = collItems(), W = coll.kind === "wp", q = coll.q.toLowerCase();
   $("coKind").querySelectorAll(".pill").forEach(x => x.classList.toggle("on", x.dataset.k === coll.kind));
@@ -3646,7 +3648,9 @@ function renderCollection() {
     </div>`;
   };
   const sec = (q5) => {
-    const l = list.filter(x => x.q === q5).sort((a, b) => (b.count > 0) - (a.count > 0) || b.count - a.count || a.name.localeCompare(b.name));
+    // while editing, cards keep the places they had when Edit was pressed, so the one you're changing doesn't run away
+    const at = x => coll.edit && coll.ord && x.k in coll.ord ? coll.ord[x.k] : 1e9;
+    const l = list.filter(x => x.q === q5).sort((a, b) => at(a) - at(b) || collOrder(a, b));
     if (!l.length) return "";
     const got = l.filter(x => x.count > 0).length;
     return `<div class="coll-sec"><h3>${q5}${STAR} ${W ? "Weapons" : "Resonators"} &middot; ${got}${coll.unowned ? " / " + l.length : ""}</h3>
@@ -3686,7 +3690,7 @@ const collSnap = () => JSON.stringify({ adj: coll.adj, wr: coll.wr });
 const collChanged = () => coll.snap != null && collSnap() !== coll.snap;
 const collLoad = snap => { const o = JSON.parse(snap); coll.adj = o.adj; coll.wr = o.wr; store.set("wuwa.collection", JSON.stringify(coll.adj)); store.set("wuwa.wrank", JSON.stringify(coll.wr)); };
 $("coEdit").onclick = () => {
-  if (!coll.edit) { coll.snap = collSnap(); coll.edit = true; renderCollection(); return; }
+  if (!coll.edit) { coll.snap = collSnap(); coll.ord = {}; collItems().sort(collOrder).forEach((x, i) => coll.ord[x.k] = i); coll.edit = true; renderCollection(); return; }
   const before = coll.snap, changed = collChanged();
   coll.edit = false; coll.snap = null; renderCollection();
   if (changed) undoBar("Collection changes saved", () => { collLoad(before); renderCollection(); });
