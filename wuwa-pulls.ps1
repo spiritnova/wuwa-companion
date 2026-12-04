@@ -28,7 +28,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.0.0"
+$AppVersion = "1.0.1"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -1622,6 +1622,9 @@ $ReportTemplate = @'
   .av{--s:64px;position:relative;width:var(--s);height:var(--s);flex:none}
   .av .img{position:absolute;inset:0;border-radius:50%;overflow:hidden;background:color-mix(in oklab,var(--card),var(--accent))}
   .av .img i{position:absolute;inset:0;background-repeat:no-repeat;background-size:cover;background-position:center}
+/* Rover: both looks in one picture, split on a slant (each shifted toward its side, then cut along the line) */
+.av .img i.rv-l{transform:translateX(-20%);clip-path:polygon(0 0,75% 0,65% 100%,0 100%)}
+.av .img i.rv-r{transform:translateX(20%);clip-path:polygon(35% 0,100% 0,100% 100%,25% 100%)}
   .av.wp .img i{background-size:80%}
   .av .img .ini{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--fg-50);font-size:calc(var(--s) * .3)}
   .av .badge{position:absolute;right:-4px;bottom:-2px;min-width:24px;height:24px;padding:0 4px;border-radius:99px;
@@ -1644,6 +1647,11 @@ $ReportTemplate = @'
   .pill svg{width:13px;height:13px}
   .pill:hover{background:var(--accent)}
   .pill.on{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
+.bd-rover{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:10px 0 4px}
+.bd-rover[hidden]{display:none}
+.bd-rover .pills{align-items:center;flex-wrap:wrap}
+.bd-rover .pill{display:inline-flex;align-items:center;gap:6px}
+.el-dot{width:8px;height:8px;border-radius:50%;flex:none}
   /* Pull History rarity filters keep their rarity colours */
   #histPills .pill.on.q5{background:var(--five);border-color:var(--five);color:#1d1600}
   #histPills .pill.on.q4{background:var(--four);border-color:var(--four);color:#1e0d29}
@@ -2199,7 +2207,9 @@ $ReportTemplate = @'
   .cv.q5::after{background:var(--five)} .cv.q4::after{background:var(--four)}
   .cv .pic{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 12%}
   .cv .pic.wp{object-fit:contain;object-position:center 40%;padding:14% 14% 30%}
-  .cv .pic.ic{inset:12% 15% auto;width:70%;height:auto;aspect-ratio:1;border-radius:50%}
+  .cv .pic.rv-l{transform:translateX(-22%);clip-path:polygon(0 0,77% 0,67% 100%,0 100%)}
+.cv .pic.rv-r{transform:translateX(22%);clip-path:polygon(33% 0,100% 0,100% 100%,23% 100%)}
+.cv .pic.ic{inset:12% 15% auto;width:70%;height:auto;aspect-ratio:1;border-radius:50%}
   .cv .ini{position:absolute;inset:0 0 25%;display:flex;align-items:center;justify-content:center;font-size:40px;font-weight:800;color:var(--fg-10)}
   .cv-rank{position:absolute;top:10px;right:10px;font-size:20px;line-height:28px;font-weight:800;padding:0 10px;border-radius:var(--r);
            background:rgba(12,12,16,.72);backdrop-filter:blur(4px);font-variant-numeric:tabular-nums}
@@ -2671,6 +2681,7 @@ $ReportTemplate = @'
     <div>
       <a class="lnk back" href="#collection">&larr; Collection</a>
       <h1 id="bdTitle">Build</h1>
+      <div class="bd-rover" id="bdRover" hidden></div>
       <div class="sub">Fill in their weapon, skills and echoes, then save the card as a picture to share.</div>
     </div>
     <div class="head-right">
@@ -2717,7 +2728,9 @@ const STAR = "\u2726";
 const nameKey = s => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 // lookups by display name, matched on a normalized key (e.g. "Yangyang: Xuanling" == "Yangyang Xuanling")
 // image files spell "&" as "and" (e.g. Lux & Umbra -> lux-and-umbra)
-const imgFor = (map, n) => { map = map || {}; return map[nameKey(n)] || map[nameKey(String(n || "").replace(/&/g, " and "))]; };
+// Rover has one picture per look; "Rover" and "Rover (Spectro)" etc. use the one picked on the Build page
+const roverLook = () => store.get("wuwa.rover") === "m" ? "m" : "f";
+const imgFor = (map, n) => { map = map || {}; if (/^Rover( \(|$)/.test(String(n || ""))) n = roverLook() === "m" ? "Male Rover" : "Female Rover"; return map[nameKey(n)] || map[nameKey(String(n || "").replace(/&/g, " and "))]; };
 const ICONS = new Proxy({}, { get: (_, n) => imgFor(DATA && DATA.icons, n) });
 const ART = new Proxy({}, { get: (_, n) => imgFor(DATA && DATA.art, n) });
 
@@ -2807,7 +2820,9 @@ function avatar(name, q, opts = {}) {
   const src = ICONS[name];
   const wp = src ? /\/weapon-/.test(src) : false;
   const ini = esc(String(name || "?").split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase());
-  const img = src ? `<i style="background-image:url(&quot;${esc(src)}&quot;)"></i>` : `<span class="ini">${ini}</span>`;
+  const duo = name === "Rover" && DATA ? [imgFor(DATA.icons, "Male Rover"), imgFor(DATA.icons, "Female Rover")] : null;
+  const img = duo && duo[0] && duo[1] ? `<i class="rv-l" style="background-image:url(&quot;${esc(duo[0])}&quot;)"></i><i class="rv-r" style="background-image:url(&quot;${esc(duo[1])}&quot;)"></i>`
+    : src ? `<i style="background-image:url(&quot;${esc(src)}&quot;)"></i>` : `<span class="ini">${ini}</span>`;
   const badge = opts.pity != null ? `<b class="badge bg-${tier(opts.pity, q)}">${opts.pity}</b>` : "";
   const spark = opts.spark ? `<svg class="spark" viewBox="0 0 24 24" fill="#ffd21f"><path d="M14 3.5c.5 4 3 6.5 7 7-4 .5-6.5 3-7 7-.5-4-3-6.5-7-7 4-.5 6.5-3 7-7Z"/><path d="M6 2c.25 1.9 1.4 3.05 3.3 3.3C7.4 5.55 6.25 6.7 6 8.6 5.75 6.7 4.6 5.55 2.7 5.3 4.6 5.05 5.75 3.9 6 2Z"/></svg>` : "";
   return `<div class="av q${q} ${wp ? "wp" : "ch"} ${opts.cls || ""}" title="${esc(opts.title || name)}"><div class="img">${img}</div>${badge}${spark}</div>`;
@@ -3567,9 +3582,11 @@ function collItems() {
     (m[k] = m[k] || { k, name: r.n, q: r.q, weapon: !/resonator/i.test(r.k), pulled: 0 }).pulled++;
   }));
   Object.entries((DATA && DATA.roster) || {}).forEach(([k, v]) => {
-    if (v.weapon || m[k] || NOT_UNITS.test(v.name)) return;
+    if (v.weapon || m[k] || NOT_UNITS.test(v.name) || /rover/i.test(v.name)) return;
     m[k] = { k, name: v.name, q: FOUR_STAR_RES.includes(v.name) ? 4 : 5, weapon: false, pulled: 0 };
   });
+  // everyone has Rover (one card for both looks; their resonance chain comes from the story, so it can be set in Edit)
+  m.rover = { k: "rover", name: "Rover", q: 5, weapon: false, pulled: 1, free: true };
   // every 4- and 5-star weapon too, so ones from the story, events or the shop can be added by hand
   Object.entries(weaponTable()).forEach(([k, v]) => {
     if (m[k] || v.q < 4) return;
@@ -3598,7 +3615,7 @@ function renderCollection() {
   const card = x => {
     const rank = x.count ? (W ? "R" + wRank(x) : "S" + Math.min(6, x.count - 1)) : "";
     const extra = W ? 0 : Math.max(0, x.count - max), a = coll.adj[x.k] || 0;
-    const tip = `${x.name} - pulled ${x.pulled}${x.wb ? ", " + x.wb + " bought with Coral" : ""}${a ? ", manual " + (a > 0 ? "+" : "") + a : ""}${extra ? ", " + extra + " extra beyond max" : ""}`;
+    const tip = `${x.name} - ${x.free ? "everyone has Rover" : "pulled " + x.pulled}${x.wb ? ", " + x.wb + " bought with Coral" : ""}${a ? ", manual " + (a > 0 ? "+" : "") + a : ""}${extra ? ", " + extra + " extra beyond max" : ""}`;
     return `<div class="ci q${x.q} ${x.count ? "" : "off"}" title="${esc(tip)}">
       ${rank ? `<span class="rk ${(W ? wRank(x) >= 5 : x.count >= max) ? "max" : ""}">${rank}</span>` : ""}
       ${avatar(x.name, x.q)}
@@ -3612,13 +3629,15 @@ function renderCollection() {
     const rank = x.count ? (W ? "R" + wRank(x) : "S" + Math.min(6, x.count - 1)) : "";
     const lit = W ? (x.count ? wRank(x) : 0) : Math.max(0, Math.min(6, x.count - 1));
     const extra = W ? 0 : Math.max(0, x.count - max), spare = W && x.count ? wSpare(x) : 0;
-    const art = ART[x.name], icon = ICONS[x.name];
-    const pic = art ? `<img class="pic ${W ? "wp" : ""}" src="${esc((DATA.thumbs && DATA.thumbs[art]) || art)}" alt="" loading="lazy" decoding="async">`
+    const art = ART[x.name], icon = ICONS[x.name], th = a => esc((DATA.thumbs && DATA.thumbs[a]) || a);
+    const duo = x.free ? [ART["Male Rover"], ART["Female Rover"]] : null;
+    const pic = duo && duo[0] && duo[1] ? `<img class="pic rv-l" src="${th(duo[0])}" alt="" loading="lazy" decoding="async"><img class="pic rv-r" src="${th(duo[1])}" alt="" loading="lazy" decoding="async">`
+      : art ? `<img class="pic ${W ? "wp" : ""}" src="${esc((DATA.thumbs && DATA.thumbs[art]) || art)}" alt="" loading="lazy" decoding="async">`
       : icon ? `<img class="pic ${W ? "wp" : "ic"}" src="${esc(icon)}" alt="" loading="lazy">`
       : `<span class="ini">${esc(x.name.slice(0, 1))}</span>`;
     const tip = W && !x.count ? `${x.name} - not owned` : W ? `${x.name} - ${x.count === 1 ? "1 copy" : x.count + " copies"}: ${rank}${spare ? " and " + spare + " more at R1" : ""}. Set the rank you refined it to in Edit.`
       : `${x.name}${rank ? " - " + rank : " - not owned"}${x.count ? " (" + x.count + (x.count === 1 ? " copy" : " copies") + ")" : ""}`;
-    const bdAttr = W ? "" : ` data-build="${esc(x.k)}"`, bdTag = !W && BUILDS[x.k] ? `<span class="cv-bd">Build</span>` : "";
+    const bdAttr = W ? "" : ` data-build="${esc(x.k)}"`, bdTag = !W && (x.free ? roverEls().some(e => BUILDS[roverKey(e)]) : BUILDS[x.k]) ? `<span class="cv-bd">Build</span>` : "";
     return `<div class="cv q${x.q} ${x.count ? "" : "off"}" title="${esc(W ? tip : tip + DOT + "click to edit their build")}"${bdAttr}>${pic}${bdTag}
       ${rank ? `<span class="cv-rank ${(W ? wRank(x) >= 5 : x.count >= max) ? "max" : ""}">${rank}</span>` : ""}
       <div class="cv-foot"><div class="cv-name">${esc(x.name)}</div>
@@ -3654,7 +3673,7 @@ $("coList").addEventListener("click", e => {
     store.set("wuwa.wrank", JSON.stringify(coll.wr)); renderCollection(); return;
   }
   const a = (coll.adj[it.k] || 0) + +b.dataset.d;
-  if (it.pulled + it.wb + a < 0) return;
+  if (it.pulled + it.wb + a < (it.free ? 1 : 0)) return;   // Rover can't go below one
   if (a) coll.adj[it.k] = a; else delete coll.adj[it.k];
   store.set("wuwa.collection", JSON.stringify(coll.adj));
   renderCollection();
@@ -4382,9 +4401,20 @@ function weaponTable() {
 }
 // the weapon type a resonator can equip ("" = unknown, then every weapon is offered)
 const resWeaponType = name => (((DATA && DATA.wtypes) || {}).resonators || {})[nameKey(name)] || (/rover/i.test(name) ? "Sword" : "");
+// Rover's elements, oldest first (from the build guide when it lists them)
+const ROVER_ORDER = ["Spectro", "Havoc", "Aero", "Electro"];
+function roverEls() {
+  const g = G8(), l = g && g.chars ? Object.keys(g.chars).map(n => (n.match(/^Rover \((\w+)\)$/) || [])[1]).filter(Boolean) : [];
+  const o = e => { const i = ROVER_ORDER.indexOf(e); return i < 0 ? 99 : i; };
+  return (l.length ? l : ROVER_ORDER.slice()).sort((a, b) => o(a) - o(b));
+}
+const roverKey = e => "rover" + e.toLowerCase();
+const roverName = key => { const e = roverEls().find(x => roverKey(x) === key); return e ? "Rover (" + e + ")" : ""; };
+// the Collection item a build belongs to (every Rover element is the one Rover)
+const bldItem = items => items.find(x => x.k === bld.key) || (roverName(bld.key) ? items.find(x => x.free) : null);
 function buildInfo() {
-  const b = bld.b, items = collItems(), it = items.find(x => x.k === bld.key);
-  const name = (it && it.name) || b.name || bld.key;
+  const b = bld.b, items = collItems(), it = bldItem(items);
+  const name = roverName(bld.key) || (it && it.name) || b.name || bld.key;
   const kit = KITS[name] ? defaultKit(name) : null;
   const el = b.el || (EC.kits[bld.key] && EC.kits[bld.key].el) || (kit && kit.el) || "Spectro";
   const seq = it && it.count ? Math.min(6, it.count - 1) : -1;
@@ -4612,7 +4642,7 @@ function renderTeams() {
   // ---- teams
   const memHtml = m => {
     const sets = (m.s || []).map(s => { const sm = /^(.*) (\d)-pc$/.exec(s); return sm ? [sm[1], sm[2]] : null; }).filter(Boolean);
-    const pic = resPic(m.c), k = nameKey(m.c), owned = m.has && !/^Rover/.test(m.c);
+    const pic = resPic(m.c), k = nameKey(m.c), owned = m.has;
     const inner = `<span class="tm-pic ${m.has ? "" : "miss"}">${pic ? `<img src="${esc(pic)}" alt="">` : ""}</span>
       <span class="tm-name">${esc(m.c)}</span><span class="tm-role">${esc(m.r)}</span>
       ${m.instead ? `<span class="tm-sub">instead of ${esc(m.instead)}</span>` : ""}
@@ -4999,10 +5029,15 @@ function renderAdvice() {
 }
 function renderBuild() {
   if (!DATA) return;   // drawn again once data.js has loaded
-  const items = collItems(), it = items.find(x => x.k === bld.key);
-  if (!bld.b) bld.b = BUILDS[bld.key] || newBuild(it ? it.name : bld.key);
+  const items = collItems(), it = bldItem(items);
+  if (!bld.b) bld.b = BUILDS[bld.key] || newBuild(roverName(bld.key) || (it ? it.name : bld.key));
   const b = bld.b, I = buildInfo();
   $("bdTitle").textContent = I.name;
+  // Rover: which element this build is for, and the look used on the card
+  const rv = roverName(bld.key), mR = snapMotion($("bdRover"));
+  $("bdRover").innerHTML = rv ? `<div class="pills">${roverEls().map(e => `<button class="pill${roverKey(e) === bld.key ? " on" : ""}" data-rel="${roverKey(e)}"><i class="el-dot" style="background:${EL_COLOR[e] || "var(--fg-50)"}"></i>${e}</button>`).join("")}</div>
+    <div class="pills">${[["f", "Female"], ["m", "Male"]].map(([v, l]) => `<button class="pill${roverLook() === v ? " on" : ""}" data-rlook="${v}">${l}</button>`).join("")}${qi("Each element of Rover has its own build. The look is the picture used for Rover everywhere in the app, and on the build card.")}</div>` : "";
+  $("bdRover").hidden = !rv; playMotion($("bdRover"), mR);
   const TR = treeOf(I.name);
   // the skill tree as the game draws it: each skill at the bottom, its lower node above, the upper node on top.
   // Forte Circuit's two diamonds are the inherent skills; the others are stat bonuses
@@ -5028,7 +5063,7 @@ function renderBuild() {
     <div class="form" style="margin-bottom:20px">
       <div class="field" style="grid-column:1/-1"><span>${wType ? "Weapon (" + wType + ")" : "Weapon"}</span>${bSel("wpn", recFirst([["", "None"], ...weapons], WREC), b.wpn, { search: true, rec: WREC })}</div>
       <div class="field"><span>Rank</span>${bSel("wr", [1, 2, 3, 4, 5].map(r => [String(r), "R" + r + (r === I.autoR && !b.wr && I.fromPulls ? " (from your Collection)" : "")]), String(I.wr))}</div>
-      <div class="field"><span>Element</span>${bSel("el", ELEMENTS.map(e => [e, e]), I.el)}</div>
+      ${rv ? "" : `<div class="field"><span>Element</span>${bSel("el", ELEMENTS.map(e => [e, e]), I.el)}</div>`}
     </div>
     <h3 class="hq">Skill levels${qi("Laid out like the game's skill tree. Set each skill's level with - and +. The nodes above a skill are unlocked only once: they count as unlocked, so click any you haven't got yet to turn them off, and the stats and tips leave them out. The upper node needs the one below it.")}</h3>
     <div class="st-wrap"><div class="stree">${SKILLS.map(([k, l, sh]) => { const lv = b.skills[k] || 10; return `<div class="st-col" style="--lk:${LINK[k]}px">${tNode(k, 1, l)}${tNode(k, 0, l)}
@@ -5787,6 +5822,8 @@ function debugCopy() {
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, fallback); else fallback();
 }
 document.addEventListener("click", e => {
+  const rel = e.target.closest("[data-rel]"); if (rel) { location.hash = "#build/" + rel.dataset.rel; return; }
+  const rl = e.target.closest("[data-rlook]"); if (rl) { store.set("wuwa.rover", rl.dataset.rlook); renderBuild(); return; }
   if (e.target.closest("[data-dbg]")) { debugCopy(); return; }
   if (e.target.closest("[data-bk-out]")) backupDownload();
   else if (e.target.closest("[data-bk-in]")) backupPick();
@@ -5805,6 +5842,7 @@ function renderView() {
 function showView(v) {
   let [base, arg] = String(v || "").split("/");
   if (base === "build") {
+    if (arg === "rover") arg = roverKey(roverEls().find(e => BUILDS[roverKey(e)]) || roverEls()[0]);
     if (!arg) base = "collection";
     else if (bld.key !== arg) { bld.key = arg; bld.b = null; bld.slot = 0; }
   }
