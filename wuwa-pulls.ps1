@@ -836,22 +836,26 @@ function Get-WeaponTypes([string]$outDir, [switch]$CacheOnly) {
 # Each resonator's 8 once-only stat nodes on the skill tree (the small nodes above Normal Attack, Resonance Skill,
 # Resonance Liberation and Intro Skill), from encore.moe's game data. Two stats per resonator: A sits on the Normal
 # Attack and Intro Skill columns, B on Resonance Skill and Liberation; the lower node gives the small value, the upper
-# one the big value. Cached in official\skill-trees.json as { trees: { key: [[label, stat, low, high] x2] }, fetched }.
+# one the big value. Also each resonator's Resonance Chain: six nodes, [name, effect], from the same game data.
+# Cached in official\skill-trees.json as { trees: { key: [[label, stat, low, high] x2] }, chains: { key: [[name, text] x6] }, fetched }.
 function Get-SkillTrees([string]$outDir, [switch]$CacheOnly) {
     $dir = [IO.Path]::Combine($outDir, "official")
     $index = [IO.Path]::Combine($dir, "skill-trees.json")
     $old = $null
     if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
-    if ($CacheOnly -or ($old -and [string]$old.fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    if ($CacheOnly -or ($old -and $old.chains -and [string]$old.fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
     try {
         $enc = "https://api-v2.encore.moe/api/en/character"
-        $out = [ordered]@{}
+        $out = [ordered]@{}; $chains = [ordered]@{}
         foreach ($c in @((Get-OfficialText $enc | ConvertFrom-Json).roleList)) {
             $nm = ([string]$c.Name) -replace '^Rover:\s*(.+)$', 'Rover ($1)'
             $k = Get-NameKey $nm
             if (-not $k -or $out.Contains($k)) { continue }
             try {
                 $d = Get-OfficialText "$enc/$($c.Id)" | ConvertFrom-Json
+                $rc = @($d.ResonantChain | Sort-Object { [int]$_.GroupIndex } | ForEach-Object {
+                    , @((([string]$_.NodeName) -replace '\s+', ' ').Trim(), (([string]$_.AttributesDescription -replace '<[^>]+>', '') -replace '\s+', ' ').Trim()) })
+                if ($rc.Count -eq 6 -and -not $chains.Contains($k)) { $chains[$k] = @($rc) }
                 $nodes = @($d.SkillTree | ForEach-Object {
                     [pscustomobject]@{ id = [int]$_.Id; t = ([string]$_.PropertyNodeTitle -replace '\s*(\+|Up)\s*$', '' -replace 'Crit\.', 'Crit').Trim()
                                        v = [double]([regex]::Match([string]$_.PropertyNodeDescribe, '([\d.]+)%').Groups[1].Value) } })
@@ -870,7 +874,7 @@ function Get-SkillTrees([string]$outDir, [switch]$CacheOnly) {
         }
         if ($out.Count -lt 30) { throw "only $($out.Count) resonators came back" }
         New-Item -ItemType Directory -Force $dir | Out-Null
-        [pscustomobject]@{ trees = $out; fetched = (Get-Date -Format "yyyy-MM-dd") } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $index -Encoding UTF8
+        [pscustomobject]@{ trees = $out; chains = $chains; fetched = (Get-Date -Format "yyyy-MM-dd") } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $index -Encoding UTF8
         return (Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json)
     } catch { Write-Host "Couldn't load skill trees ($($_.Exception.Message)) - using the saved ones." -ForegroundColor DarkGray; return $old }
 }
@@ -1154,6 +1158,24 @@ function Read-G8Character([string]$text, [string[]]$names, [string[]]$weapons, [
         $o = [regex]::Match($seg, '^Rankings Overall Role Endgame \[\[(SS|S\+|S|A|B|C) Rank\]\]'); if ($o.Success) { $out.roles.all = $o.Groups[1].Value }
         foreach ($m in [regex]::Matches($seg, '(Main DPS|Sub-DPS|Support|Healer): \[\[(SS|S\+|S|A|B|C) Rank\]\]')) { $out.roles[$m.Groups[1].Value] = $m.Groups[2].Value }
     }
+    # their Resonance Chain ratings: "Recommended Sequence Nodes Why We Recommend It S1 (stars) - Okay <why> S2 ..."
+    $out.seq = @()
+    $i = $text.IndexOf("Recommended Sequence Nodes")
+    if ($i -ge 0) {
+        $e = $text.IndexOf("All Sequence Node Effects", $i); if ($e -lt 0) { $e = [Math]::Min($text.Length, $i + 6000) }
+        $seg = $text.Substring($i, $e - $i)
+        $st = "[" + [char]0x2605 + [char]0x2606 + "]{5}"
+        $rows = @([regex]::Matches($seg, "S([1-6]) ($st) - "))
+        for ($r = 0; $r -lt $rows.Count; $r++) {
+            $a = $rows[$r].Index + $rows[$r].Length; $b = $(if ($r + 1 -lt $rows.Count) { $rows[$r + 1].Index } else { $seg.Length })
+            $body = $seg.Substring($a, $b - $a).Trim()
+            $lbl = [regex]::Match($body, '^(Must[- ]Have|Amazing|Excellent|Great|Good|Decent|Okay|Average|Mediocre|Poor|Bad|Weak|Useless)')
+            $label = $(if ($lbl.Success) { $lbl.Groups[1].Value } else { ($body -split ' ')[0] })
+            $why = $body.Substring([Math]::Min($body.Length, $label.Length)).Trim()
+            $stars = ($rows[$r].Groups[2].Value.ToCharArray() | Where-Object { $_ -eq [char]0x2605 }).Count
+            $out.seq += , @([int]$rows[$r].Groups[1].Value, $stars, $label, $why)
+        }
+    }
     # recommended Sonata sets, best first: "Dream of the Lost (3-pc) Havoc Eclipse (2-pc) *** - Best ... Recommended Main Echo: Nightmare: Hecate"
     $out.sets = @()
     $i = $text.IndexOf("Best Sonata Effects")
@@ -1329,7 +1351,7 @@ function Get-Game8([string]$outDir, $wstats, $setFx, $echoList, [switch]$CacheOn
     $index = [IO.Path]::Combine($dir, "game8.json")
     $old = $null
     if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
-    $G8V = 2   # raise when Read-G8Character reads something new, so the saved guides are fetched again
+    $G8V = 3   # raise when Read-G8Character reads something new, so the saved guides are fetched again
     if ($CacheOnly -or ($old -and [int]$old.v -ge $G8V -and [string]$old.fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
     try {
         $base = "https://game8.co/games/Wuthering-Waves/archives/"
@@ -1459,7 +1481,7 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
     $stamp = [string](Get-Date).Ticks
     $data = [pscustomobject]@{ player = [string]$player; fresh = [bool]$Fresh; generated = (Get-Date -Format "yyyy-MM-dd HH:mm"); t = $stamp
                                accounts = $accounts; icons = $imgs.icons; art = $imgs.art; roster = $imgs.names; banners = $banners; official = $official
-                               sonata = $sonata; wtypes = $wtypes; echoes = $echoes; thumbs = $thumbs; setFx = $setFx; wstats = $wstats; g8 = $game8; trees = $(if ($trees) { $trees.trees } else { $null })
+                               sonata = $sonata; wtypes = $wtypes; echoes = $echoes; thumbs = $thumbs; setFx = $setFx; wstats = $wstats; g8 = $game8; trees = $(if ($trees) { $trees.trees } else { $null }); chains = $(if ($trees -and $trees.chains) { $trees.chains } else { $null })
                                codes = $(if ($codes) { @($codes.codes) } else { @() })
                                app = [pscustomobject]@{ version = $AppVersion; repo = $UpdateRepo }; update = $upd; leaks = $leaks; items = $items }
     $json = ($data | ConvertTo-Json -Depth 8 -Compress).Replace('</', '<\/')
@@ -1739,6 +1761,11 @@ $ReportTemplate = @'
   .panel:hover{box-shadow:var(--hl-lg)}
   .panel h2{margin:0;font-size:20px;line-height:28px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .panel-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;min-height:28px;margin-bottom:32px}
+  /* title | toggle in the middle | the rest on the right; on narrow screens the toggle gets its own centred row */
+  .panel-head.ph3{display:grid;grid-template-columns:minmax(max-content,1fr) auto minmax(max-content,1fr);gap:10px 16px}
+  .panel-head.ph3 > .seg{justify-self:center}
+  .panel-head.ph3 > .ev-right{justify-self:end;flex-wrap:nowrap}
+  @media (max-width:980px){.panel-head.ph3{grid-template-columns:minmax(0,1fr) auto}.panel-head.ph3 > .ev-right{flex-wrap:wrap}.panel-head.ph3 > .seg{grid-row:2;grid-column:1/-1}}
   .row2{display:grid;grid-template-columns:1fr 1fr;gap:24px}
   /* overview card (256px tall, 16px rows) */
   .panel.ov{padding:14px 16px;min-height:256px;display:flex;flex-direction:column}
@@ -1791,13 +1818,27 @@ $ReportTemplate = @'
   .grid-av .cell{cursor:default}
 
   /* ---------- toggles / buttons */
-  .pills{display:flex;gap:8px}
+  .pills{display:flex;gap:8px;flex-wrap:wrap}
   .pill{height:28px;padding:0 11px;border-radius:var(--r);border:1px solid var(--accent);background:var(--bg);
         font-weight:600;font-size:14px;cursor:pointer;display:flex;align-items:center;gap:4px;color:var(--fg);
-        transition:background .15s,border-color .15s,color .15s;user-select:none}
+        transition:background .15s,border-color .15s,color .15s;user-select:none;white-space:nowrap;flex:none}
   .pill svg{width:13px;height:13px}
   .pill:hover{background:var(--accent)}
   .pill.on{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
+  @media (max-width:860px){.head-right:has(> #ecTabs){flex:1 1 100%}#ecTabs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));width:100%}#ecTabs .pill{justify-content:center;height:32px}}
+  @media (max-width:380px){#ecTabs{grid-template-columns:repeat(2,minmax(0,1fr))}#ecTabs .pill{padding:0 6px}}
+  .seg{position:relative;display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;flex:none;padding:2px;border-radius:var(--r);
+       border:1px solid var(--accent);background:var(--bg);isolation:isolate}
+  .seg-ind{position:absolute;z-index:0;top:2px;bottom:2px;left:2px;width:calc((100% - 4px) / var(--n));transform:translateX(calc(var(--i) * 100%));
+           border-radius:calc(var(--r) - 2px);background:var(--primary);box-shadow:0 1px 4px rgba(0,0,0,.18);transition:transform .34s cubic-bezier(.3,.85,.25,1)}
+  .seg-b{position:relative;z-index:1;height:24px;padding:0 13px;border:0;background:none;border-radius:calc(var(--r) - 2px);font:inherit;
+         font-weight:600;font-size:14px;color:var(--fg-75);cursor:pointer;white-space:nowrap;user-select:none;transition:color .25s}
+  .seg-b:hover:not(.on){color:var(--fg)}
+  .seg-b.on{color:var(--on-primary);cursor:default}
+  .seg-b:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+  .seg.sm .seg-b{height:20px;padding:0 10px;font-size:12px}
+  :root[data-theme="aurora"] .seg-ind{background:var(--grad)}
+  @media (prefers-reduced-motion:reduce){.seg-ind{transition:none}}
 .bd-rover{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:10px 0 4px}
 .bd-rover[hidden]{display:none}
 .bd-rover .pills{align-items:center;flex-wrap:wrap}
@@ -2150,6 +2191,7 @@ $ReportTemplate = @'
   .tc-link{margin-left:auto;display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--fg-50);text-decoration:none;flex:none;transition:color .2s var(--ease)}
   .tc-link:hover{color:var(--fg)}
   .tc-mems{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .tc-aka{margin-top:10px;font-size:11.5px;color:var(--fg-50)}
   .tm-mem{display:flex;flex-direction:column;align-items:center;text-align:center;gap:3px;padding:8px 4px;border-radius:10px;color:inherit;text-decoration:none;transition:background .2s var(--ease)}
   a.tm-mem:hover{background:var(--fg-10)}
   .tm-mem .tm-pic{width:52px;height:52px;margin-bottom:4px}
@@ -2164,6 +2206,100 @@ $ReportTemplate = @'
   .tm-pull{display:flex;gap:12px;align-items:center;padding:10px 12px;border-radius:12px;background:var(--input);border:1px solid var(--accent)}
   .tm-pull .tm-pic{width:44px;height:44px}
   .tm-pull .note{display:block;margin-top:3px}
+  .tm-pull{flex-wrap:wrap;cursor:pointer;align-self:start;transition:border-color .2s}
+  .tm-pull:hover,.tm-pull:focus-visible,.tm-pull.on{border-color:color-mix(in oklab,var(--primary) 45%,var(--accent));outline:none}
+  .tm-pull .tp-body{flex:1;min-width:0}
+  .tm-pull .sf-chev{margin-left:auto}
+  .tm-pull.on .sf-chev{transform:rotate(180deg);color:var(--primary)}
+  .tm-pull>.sf-det{flex:1 1 100%;margin-top:-12px}
+  .tm-pull>.sf-det.on{margin-top:0}
+  .tp-list{display:flex;flex-direction:column;gap:6px;padding-top:4px}
+  .tp-t{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 8px;border-radius:10px;background:color-mix(in oklab,var(--fg) 4%,transparent)}
+  .tp-t b{font-size:12.5px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tp-m{display:flex;gap:4px;flex:none}
+  .tp-m .tm-pic{width:30px;height:30px;border-width:1.5px}
+  .fc-meta{margin-top:6px;font-size:11.5px;color:var(--fg-50)}
+  .fc-steps{margin:8px 0 0;padding:0;list-style:none;counter-reset:st;display:flex;flex-direction:column;gap:6px}
+  .fc-steps li{counter-increment:st;display:grid;grid-template-columns:18px minmax(0,1fr);column-gap:8px;font-size:12.5px;line-height:18px}
+  .fc-steps li::before{content:counter(st);grid-row:span 2;width:18px;height:18px;border-radius:50%;display:grid;place-items:center;font-size:10.5px;font-weight:700;
+    color:var(--primary);background:color-mix(in oklab,var(--primary) 15%,transparent)}
+  .fc-steps b{font-weight:600}
+  .fc-steps small{font-size:11.5px;line-height:16px;color:var(--fg-75)}
+  #hmPull{margin-bottom:24px}
+  #hmPull .panel-head{margin-bottom:18px}
+  .pn-secs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,600px),1fr));gap:22px 24px}
+  .pn-sec{min-width:0;display:flex;flex-direction:column}
+  .pn-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:12px;flex:1}
+  .pn-h{display:flex;align-items:baseline;gap:8px;margin:2px 0 10px;font-size:14px;line-height:20px;font-weight:600;color:var(--fg-75)}
+  .pn-h small{margin-left:auto;font-size:12px;font-weight:500;color:var(--fg-50)}
+  .pn-card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:12px;background:var(--input);border:1px solid var(--accent);min-width:0}
+  :root.light .pn-card{background:var(--bg)}
+  .pn-ban{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-50)}
+  .pn-ban small{font-size:10.5px;font-weight:600;letter-spacing:0;text-transform:none;white-space:nowrap}
+  .pn-top{display:flex;align-items:center;gap:10px;min-width:0}
+  .pn-pic{width:48px;height:48px;border-radius:50%;overflow:hidden;flex:none;background:var(--card);border:2px solid var(--accent)}
+  .pn-pic.w{border-radius:12px}
+  .pn-pic img{width:100%;height:100%;object-fit:cover;display:block}
+  .pn-nm{display:flex;flex-direction:column;min-width:0;flex:1}
+  .pn-nm b{font-size:15px;line-height:20px;overflow-wrap:anywhere}
+  .pn-node{font-weight:600;color:var(--fg);text-decoration:underline dotted color-mix(in oklab,var(--fg) 40%,transparent);text-underline-offset:3px;cursor:help}
+  .pn-nm small{font-size:11.5px;color:var(--fg-50)}
+  .pn-v{flex:none;display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:99px;font-size:11.5px;font-weight:700;white-space:nowrap}
+  .pn-v.sm{height:17px;padding:0 6px;font-size:10px;vertical-align:1px}
+  .pn-v.v1{color:var(--good-t);background:color-mix(in oklab,var(--good) 16%,transparent)}
+  .pn-v.v2{color:var(--primary);background:color-mix(in oklab,var(--primary) 16%,transparent)}
+  .pn-v.v3{color:var(--mid-t);background:color-mix(in oklab,var(--mid) 16%,transparent)}
+  .pn-v.v4{color:var(--fg-50);background:color-mix(in oklab,var(--fg) 8%,transparent)}
+  .pn-why{margin:0;padding-left:16px;font-size:12.5px;line-height:19px;color:var(--fg-75);display:flex;flex-direction:column;gap:6px}
+  .pn-pics{display:flex;flex:none}
+  .pn-pics .pn-pic{box-shadow:0 0 0 2px var(--input)}
+  :root.light .pn-pics .pn-pic{box-shadow:0 0 0 2px var(--bg)}
+  .pn-pics .pn-pic + .pn-pic{margin-left:-14px}
+  .pn-nm .pn-pre{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mid-t)}
+  .pn-pic.xs{width:28px;height:28px;border-width:1px}
+  .pn-pic.xs.w{border-radius:8px}
+  .pn-or{display:flex;align-items:center;gap:10px;font-size:12.5px;line-height:18px;color:var(--fg-75)}
+  .pn-or b{color:var(--fg);font-weight:600}
+  .pn-keep{font-size:12px;line-height:17px;color:var(--fg-50)}
+  .pn-now{display:flex;flex-direction:column;gap:10px;margin-top:2px;padding:12px;border-radius:10px;background:color-mix(in oklab,var(--fg) 4%,transparent);border:1px solid color-mix(in oklab,var(--fg) 6%,transparent)}
+  .pn-now-h{display:flex;align-items:center;gap:8px;min-width:0;font-size:12.5px;line-height:18px;color:var(--fg-50)}
+  .pn-now-h b{color:var(--fg-75);font-weight:600}
+  .pn-now .pn-why{color:var(--fg-50)}
+  .pn-why b{color:var(--fg);font-weight:600}
+  .nx-each{font-size:12.5px;color:var(--fg-50);cursor:help;text-decoration:underline dotted color-mix(in oklab,var(--fg) 30%,transparent);text-underline-offset:3px}
+  .cm-sum.nx-sum{margin:0 0 14px}
+  .nx-sum b{display:inline}
+  .nx-list{columns:560px 2;column-gap:24px}
+  .nx-list > .nx-row{break-inside:avoid;margin-bottom:6px}
+  .nx-row{display:grid;grid-template-columns:22px 28px minmax(140px,1.3fr) minmax(50px,1fr) 62px 66px;align-items:center;gap:12px;padding:8px 12px;border-radius:10px;background:var(--input);border:1px solid transparent;min-width:0;transition:border-color .25s,background-color .25s}
+  :root.light .nx-row{background:var(--bg)}
+  .nx-row.on{border-color:color-mix(in oklab,var(--good) 65%,var(--accent))}
+  .nx-n{font-size:13px;font-weight:700;color:var(--fg-50);text-align:right;font-variant-numeric:tabular-nums}
+  .nx-nm{display:flex;flex-direction:column;min-width:0}
+  .nx-nm b{font-size:13.5px;line-height:18px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .nx-nm small{font-size:11.5px;line-height:16px;color:var(--fg-50);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .nx-nm small .pn-node{color:var(--fg-50);font-weight:500}
+  .nx-bar{display:block;min-width:0}
+  .nx-bar .track{display:block;height:6px}
+  .nx-bar .track i{background:var(--primary)}
+  .nx-row.on .nx-bar .track i{background:var(--good)}
+  .nx-row.sup .nx-bar .track i{background:var(--fg-50)}
+  .nx-g{font-size:15px;font-weight:700;text-align:right;font-variant-numeric:tabular-nums;text-decoration-color:color-mix(in oklab,var(--fg) 25%,transparent)}
+  .nx-row.sup .nx-g{color:var(--fg-50)}
+  .nx-rt{font-size:11px;text-align:right;white-space:nowrap}
+  .nx-rt .pn-node{text-decoration:none}
+  .nx-h{margin:18px 0 8px}
+  @media (max-width:560px){.nx-row{grid-template-columns:18px 28px minmax(0,1fr) 56px;row-gap:6px}.nx-bar{grid-column:3/5;grid-row:2}.nx-rt{display:none}}
+  .cm-st{color:var(--five);letter-spacing:1px}
+  .cm-sum{margin:16px 0 0;font-size:13.5px;line-height:21px;color:var(--fg-75)}
+  .cm-sum b{color:var(--fg);font-weight:600}
+  .pn-also{display:flex;flex-direction:column;gap:8px;margin-top:auto;border-top:1px solid var(--accent);padding-top:12px}
+  .pn-also-h{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-50)}
+  .pn-ar{display:flex;align-items:center;gap:10px;min-width:0}
+  .pn-an{display:flex;flex-direction:column;min-width:0;flex:1}
+  .pn-an b{font-size:12.5px;line-height:17px;font-weight:600;color:var(--fg-75);overflow-wrap:anywhere}
+  .pn-an small{font-size:11px;line-height:15px;color:var(--fg-50)}
+  .pn-ar .pn-v{cursor:help}
   .dd-menu li .rec{display:inline-flex;align-items:center;gap:4px;height:18px;margin:0 auto 0 -6px;padding:0 7px 0 6px;border-radius:99px;flex:none;
     font-style:normal;font-size:10.5px;font-weight:700;letter-spacing:.01em;color:var(--primary);
     background:color-mix(in oklab,var(--primary) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--primary) 35%,transparent);transition:background-color .2s}
@@ -2532,6 +2668,17 @@ $ReportTemplate = @'
   .ev-rar.r5 .w,.ev-rar.r6 .w{background:linear-gradient(90deg,var(--five),var(--four),var(--five));background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:rarShine 3s linear infinite}
   .ev-rar.r6{background:color-mix(in oklab,var(--four) 18%,transparent)}
   @keyframes rarShine{to{background-position:-200% 0}}
+  /* Mythic and up: the pill's gradient runs round the card's border, with a faint wash of it behind the content */
+  .rk-card.my,.rk-row.my,.ev-card.my{position:relative;isolation:isolate;border-color:transparent}
+  .rk-card.my::before,.rk-row.my::before,.ev-card.my::before{content:"";position:absolute;inset:-1px;border-radius:inherit;padding:1.5px;pointer-events:none;
+    background:linear-gradient(90deg,var(--five),var(--four),var(--five));background-size:200% 100%;animation:rarShine 3s linear infinite;
+    -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+  .rk-card.my::after,.rk-row.my::after,.ev-card.my::after{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;opacity:.15;
+    background:linear-gradient(115deg,var(--five),var(--four),var(--five),var(--four));background-size:300% 300%;animation:myWash 8s ease-in-out infinite alternate}
+  .rk-row.my::after{opacity:.09}
+  :root.light .rk-card.my::after,:root.light .rk-row.my::after,:root.light .ev-card.my::after{opacity:.16}
+  @keyframes myWash{from{background-position:0% 50%}to{background-position:100% 50%}}
+  @media (prefers-reduced-motion:reduce){.rk-card.my::before,.rk-row.my::before,.ev-card.my::before,.rk-card.my::after,.rk-row.my::after,.ev-card.my::after{animation:none}}
   @keyframes rarGlow{50%{box-shadow:var(--hl),0 0 0 1px color-mix(in oklab,var(--four) 55%,transparent),0 0 18px color-mix(in oklab,var(--four) 25%,transparent)}}
   .ev-card.ur{border-color:color-mix(in oklab,var(--five) 40%,transparent)}
   .ev-card.my{border-color:color-mix(in oklab,var(--five) 55%,transparent);animation:rarGlow 4s ease-in-out infinite}
@@ -2572,7 +2719,7 @@ $ReportTemplate = @'
   .rk-sub.t3 b{color:var(--five)} .rk-sub.t2 b{color:var(--four)}
   :root.light .rk-sub.t3 b{color:color-mix(in oklab,var(--five) 55%,var(--fg))} :root.light .rk-sub.t2 b{color:color-mix(in oklab,var(--four) 70%,var(--fg))}
   .rk-list{display:flex;flex-direction:column;gap:6px}
-  .rk-row{display:grid;grid-template-columns:30px 46px minmax(0,1.2fr) minmax(0,1fr) minmax(0,2fr) 120px 70px;align-items:center;gap:12px;padding:8px 12px;border-radius:10px;cursor:pointer;
+  .rk-row{display:grid;grid-template-columns:30px 46px minmax(0,1.2fr) minmax(0,1fr) minmax(0,2fr) 120px;align-items:center;gap:12px;padding:8px 12px;border-radius:10px;cursor:pointer;
     background:var(--bg);box-shadow:var(--hl);border:1px solid transparent;transition:border-color .2s,transform .2s var(--ease)}
   .rk-row:hover,.rk-row:focus-visible{border-color:var(--accent);transform:translateX(3px);outline:none}
   .rk-row.ur{border-color:color-mix(in oklab,var(--five) 30%,transparent)}
@@ -2586,7 +2733,170 @@ $ReportTemplate = @'
   .rk-rar{display:flex;flex-direction:column;align-items:flex-end;gap:3px;min-width:0}
   .rk-rar .ev-rar{margin-left:0}
   .rk-none{font-size:11px;color:var(--fg-50)}
-  .rk-g{display:flex;justify-content:flex-end}
+  .rk-g{display:flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:3px}
+  .rk-pct{font-size:12px;font-weight:700;color:var(--fg-75);font-variant-numeric:tabular-nums}
+  #rkSort{flex:none}
+  .rk-sum{display:flex;flex-wrap:wrap;align-items:stretch;gap:8px;margin:-4px 0 28px}
+  .rk-fl{margin-left:auto;align-self:center}
+  /* bag */
+  #ecBag .bd-slots{justify-content:flex-start;gap:18px 20px}
+  .bg-on{display:flex;align-items:center;gap:5px}
+  .bg-on .av{--s:18px}
+  .bd-slot.bg-add{border-style:dashed;background:transparent}
+  .bd-slot.bg-add:hover{border-color:var(--primary)}
+  .bg-fits{display:flex;flex-wrap:wrap;gap:8px}
+  .bd-slot .dupw{position:absolute;right:-3px;top:-3px;width:20px;height:20px;border-radius:50%;background:var(--mid);color:var(--card);font-style:normal;
+                 font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px var(--card)}
+  .bd-slot .dupw.in{animation:dupIn .45s cubic-bezier(.3,1.6,.5,1)}
+  .bd-slot .disw{position:absolute;right:-3px;top:-3px;width:20px;height:20px;border-radius:50%;background:var(--fg-50);color:var(--card);font-style:normal;
+                 display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px var(--card)}
+  .bd-slot .disw svg{width:11px;height:11px}
+  .bd-slotw.dis .bd-slot .pic{opacity:.45;filter:grayscale(.75)}
+  .bd-slotw.dis .bd-slot .pic,.bd-slotw.dis .bd-slot.on .pic{transition:opacity .25s,filter .25s}
+  .bd-slotw.dis .bd-slot.on .pic,.bd-slotw.dis .bd-slot:hover .pic{opacity:.85;filter:grayscale(.3)}
+  .bg-disn{color:var(--fg)}
+  .bg-rern{color:var(--primary);font-weight:600}
+  .bd-slot .rerw{position:absolute;right:-3px;top:-3px;width:20px;height:20px;border-radius:50%;background:var(--primary);color:var(--card);font-style:normal;
+                 display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px var(--card)}
+  .bd-slot .rerw svg{width:12px;height:12px}
+  .bg-rer{display:flex;align-items:flex-start;gap:8px;margin:0 0 12px}
+  .bg-rer svg{width:15px;height:15px;flex:none;margin-top:2px;color:var(--primary)}
+  .td-edge{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:99px;font-size:10.5px;font-weight:700;white-space:nowrap;
+           color:var(--fg-75);background:color-mix(in oklab,var(--fg) 8%,transparent)}
+  .td-edge.hi{color:var(--five);background:color-mix(in oklab,var(--five) 14%,transparent)}
+  .td-edge.mid{color:var(--four);background:color-mix(in oklab,var(--four) 14%,transparent)}
+  :root.light .td-edge.hi{color:color-mix(in oklab,var(--five) 55%,var(--fg))} :root.light .td-edge.mid{color:color-mix(in oklab,var(--four) 70%,var(--fg))}
+  .bg-dis{display:flex;align-items:flex-start;gap:8px;margin:0 0 12px}
+  .bg-dis svg{width:15px;height:15px;flex:none;margin-top:2px;color:var(--fg-50)}
+  .bg-dup.in{animation:rise .35s var(--ease)}
+  @keyframes dupIn{from{transform:scale(0)}}
+  @media (prefers-reduced-motion:reduce){.bd-slot .dupw.in,.bg-dup.in{animation:none}}
+  .bg-fit{display:inline-flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;border-radius:99px;background:color-mix(in oklab,var(--fg) 5%,transparent);font-size:13px;transition:opacity .2s}
+  .bg-fit .av{--s:26px}
+  .bg-fit small{font-size:11.5px;font-weight:700;color:var(--fg-75);font-variant-numeric:tabular-nums}
+  .bg-fit.off{opacity:.45;cursor:help}
+  .sf-bag,.td-bag{display:flex;align-items:center;justify-content:center;flex:none;border-radius:50%;background:color-mix(in oklab,var(--primary) 16%,transparent);color:var(--primary)}
+  .sf-bag{width:40px;height:40px} .sf-bag svg{width:20px;height:20px}
+  .td-bag{width:20px;height:20px} .td-bag svg{width:12px;height:12px}
+  .sf-card:hover .sf-swap.bag svg{transform:translateY(-2px)}
+  .sf-side.bag .sf-nm small{cursor:default}
+  .sf-ec .bd-slot.none{border-style:dashed}
+  /* transducer */
+  .tdr-st{flex-direction:column;align-items:flex-start;gap:3px;padding:9px 14px 10px}
+  .tdr-st b{font-size:16px} .tdr-st small{font-size:11.5px;color:var(--fg-50)}
+  .tdr-list{display:flex;flex-direction:column;gap:8px;container-type:inline-size}
+  .td-row{display:grid;grid-template-columns:30px 46px minmax(0,1fr) 112px 128px 124px;align-items:center;gap:10px 20px;padding:10px 12px;border-radius:10px;cursor:pointer;
+          background:var(--bg);box-shadow:var(--hl);border:1px solid transparent;transition:border-color .2s,transform .2s var(--ease)}
+  .td-row:hover,.td-row:focus-visible{border-color:color-mix(in oklab,var(--primary) 40%,transparent);transform:translateX(2px);outline:none}
+  .td-row .bd-slot{width:44px;height:44px}
+  .td-nm{display:flex;flex-direction:column;gap:4px;min-width:0}
+  .td-nm > b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .td-plan > small .td-edge{margin-left:6px}
+  .td-who{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--fg-75);min-width:0;white-space:nowrap;overflow:hidden}
+  .td-who .av{--s:20px;flex:none}
+  .td-whon{min-width:0;overflow:hidden;text-overflow:ellipsis} .td-who .sim-grade{flex:none}
+  .td-plan{display:flex;flex-direction:column;gap:5px;min-width:0;grid-column:3/-1;grid-row:2}
+  @container (min-width:1100px){.td-row{grid-template-columns:30px 46px minmax(0,1.1fr) minmax(0,2.2fr) 112px 128px 124px}.td-plan{grid-column:auto;grid-row:auto}}
+  .td-plan > small{display:flex;align-items:center;gap:4px;font-size:11.5px;color:var(--fg-50)}
+  .td-subs{display:flex;flex-wrap:wrap;gap:4px}
+  .td-sub{display:inline-flex;align-items:center;gap:4px;font-size:11px;line-height:19px;padding:0 7px;border-radius:99px;white-space:nowrap}
+  .td-sub.lk{background:color-mix(in oklab,var(--primary) 16%,transparent);color:var(--fg)}
+  .td-sub.lk svg{width:10px;height:10px;color:var(--primary)}
+  .td-sub.rr{background:color-mix(in oklab,var(--fg) 5%,transparent);color:var(--fg-50);text-decoration:line-through;text-decoration-color:color-mix(in oklab,var(--fg) 30%,transparent)}
+  .td-odds,.td-gain,.td-cost{display:flex;flex-direction:column;align-items:flex-end;gap:2px;text-align:right}
+  .td-odds b,.td-gain b,.td-cost b{font-size:18px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.1}
+  .td-odds b{color:var(--primary)} .td-gain b{color:var(--good-t,var(--good))}
+  .td-odds small,.td-gain small,.td-cost small{font-size:11px;color:var(--fg-50);white-space:nowrap;max-width:100%}
+  .td-cost{cursor:help}
+  #ecTd .rk-more{margin:14px auto 0;display:block}
+  @media (max-width:760px){.td-row{grid-template-columns:30px 46px minmax(0,1fr) 92px 104px 104px;column-gap:12px}.td-odds small,.td-gain small,.td-cost small{white-space:normal;line-height:1.25}}
+  @media (max-width:640px){.td-row{grid-template-columns:26px 42px minmax(0,1fr) 80px}.td-gain,.td-cost{display:none}}
+  /* swap finder */
+  .sf-list{display:flex;flex-direction:column;gap:12px}
+  .sf-card{display:grid;grid-template-columns:minmax(0,1fr) 140px minmax(0,1fr);gap:16px;align-items:center;padding:16px;border-radius:14px;background:var(--bg);box-shadow:var(--hl);
+           border:1px solid transparent;transition:border-color .25s,transform .25s var(--ease)}
+  .sf-card:hover{border-color:color-mix(in oklab,var(--primary) 35%,transparent)}
+  .sf-card>.sf-side{align-self:start}
+  .sf-ec[data-sfo]{cursor:pointer;transition:box-shadow .15s,background .15s}
+  .sf-ec[data-sfo]:hover,.sf-ec[data-sfo]:focus-visible{box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--primary) 50%,transparent);outline:none}
+  .sf-chev{flex:none;margin-left:2px;color:var(--fg-50);transition:transform .25s var(--ease),color .15s}
+  .sf-ec[data-sfo]:hover .sf-chev{color:var(--primary)}
+  .sf-ec[aria-expanded="true"] .sf-chev{transform:rotate(180deg);color:var(--primary)}
+  .sf-det{display:grid;grid-template-rows:0fr;opacity:0;margin-top:-8px;transition:grid-template-rows .28s var(--ease),opacity .2s,margin .28s var(--ease)}
+  .sf-det>div{overflow:hidden;min-height:0}
+  .sf-det.on{grid-template-rows:1fr;opacity:1;margin-top:0}
+  .sf-det .ecs{padding:8px 8px 10px;border-radius:10px;border:1px solid var(--accent);background:color-mix(in oklab,var(--fg) 3%,transparent)}
+  .ecs-top{font-size:11.5px;color:var(--fg-50);padding:0 6px 6px}
+  .ecs-row{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12.5px;line-height:22px;padding:0 6px;border-radius:6px;transition:opacity .2s}
+  .ecs-row span{color:var(--fg-75);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ecs-row b{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .ecs-row.main{background:color-mix(in oklab,var(--primary) 12%,transparent)} .ecs-row.main span{color:var(--fg)}
+  .ecs-row.main.sec{background:none} .ecs-row.main.sec span{color:var(--fg-75)}
+  .ecs-subs{margin-top:4px;padding-top:4px;border-top:1px solid var(--accent)}
+  .ecs-row.t3 b{color:var(--five)} .ecs-row.t2 b{color:var(--four)}
+  :root.light .ecs-row.t3 b{color:color-mix(in oklab,var(--five) 55%,var(--fg))} :root.light .ecs-row.t2 b{color:color-mix(in oklab,var(--four) 70%,var(--fg))}
+  .ecs-row.off{opacity:.4}
+  .ecs-note{font-size:11px;color:var(--fg-50);padding:3px 6px 0}
+  .ecp{position:fixed;z-index:95;left:0;top:0;width:260px;padding:12px;border-radius:14px;background:var(--card);border:1px solid var(--accent);
+       box-shadow:0 14px 34px rgba(0,0,0,.35);pointer-events:none;opacity:0;transform:translateY(4px);transition:opacity .15s,transform .2s var(--ease)}
+  .ecp.on{opacity:1;transform:none}
+  :root.light .ecp{box-shadow:0 14px 34px rgba(0,0,0,.14)}
+  :root[data-theme="aurora"] .ecp{background:#1b1638}
+  .ecs-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+  .ecs-head .bd-slot{width:46px;height:46px;flex:none}
+  .ecs-nm{display:flex;flex-direction:column;min-width:0}
+  .ecs-nm b{font-size:14px;line-height:18px}
+  .ecs-nm small{font-size:11.5px;color:var(--fg-50)}
+  .ecs-g{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px}
+  .ecs-g b{font-variant-numeric:tabular-nums} .ecs-g b small{font-size:10.5px;color:var(--fg-50);font-weight:600}
+  .ecs-g>small{color:var(--fg-50);margin-left:auto}
+  @media (prefers-reduced-motion:reduce){.sf-det,.sf-chev,.ecp{transition:none}}
+  .sf-card.hl{position:relative;border-color:var(--primary)}
+  .sf-card.hl::after{content:"";position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;
+    box-shadow:0 0 0 3px color-mix(in oklab,var(--primary) 35%,transparent),0 0 26px color-mix(in oklab,var(--primary) 30%,transparent);animation:sfHl .7s var(--ease) 4 alternate}
+  @keyframes sfHl{from{opacity:.15}to{opacity:1}}
+  @media (prefers-reduced-motion:reduce){.sf-card.hl::after{animation:none}}
+  .sf-side{display:flex;flex-direction:column;gap:8px;min-width:0}
+  .sf-who{display:flex;align-items:center;gap:10px;min-width:0;margin-bottom:2px}
+  .sf-who .av{--s:40px;flex:none}
+  .sf-nm{display:flex;flex-direction:column;min-width:0;flex:1}
+  .sf-nm b{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sf-nm small{font-size:12px;color:var(--fg-50);font-variant-numeric:tabular-nums;width:max-content;cursor:help}
+  .sf-d{flex:none;font-weight:800;font-size:15px;font-variant-numeric:tabular-nums;padding:3px 9px;border-radius:8px}
+  .sf-d.up,.sf-tot.up{color:var(--good-t,var(--good))} .sf-d.up{background:color-mix(in oklab,var(--good) 14%,transparent)}
+  .sf-d.dn,.sf-tot.dn{color:var(--bad-t,var(--bad))} .sf-d.dn{background:color-mix(in oklab,var(--bad) 14%,transparent)}
+  .sf-d.eq,.sf-tot.eq{color:var(--fg-50)} .sf-d.eq{background:color-mix(in oklab,var(--fg) 6%,transparent)}
+  .sf-ec{display:flex;align-items:center;gap:10px;padding:6px 10px 6px 6px;border-radius:10px;background:color-mix(in oklab,var(--fg) 4%,transparent);min-width:0}
+  .sf-ec.in{background:color-mix(in oklab,var(--primary) 10%,transparent)}
+  .sf-ec .bd-slot{width:42px;height:42px;flex:none}
+  .sf-en{display:flex;flex-direction:column;min-width:0;flex:1}
+  .sf-en small{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-50)}
+  .sf-en b{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sf-g{display:flex;flex-direction:column;align-items:flex-end;gap:2px;flex:none}
+  .sf-g small{font-size:11px;font-weight:700;color:var(--fg-75);font-variant-numeric:tabular-nums}
+  .sf-mid{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center}
+  .sf-swap{width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:color-mix(in oklab,var(--primary) 16%,transparent);color:var(--primary)}
+  .sf-swap svg{width:18px;height:18px;transition:transform .5s var(--ease)}
+  .sf-card:hover .sf-swap svg{transform:rotate(180deg)}
+  .sf-tot{font-size:24px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1;margin-top:4px}
+  .sf-mid small{font-size:11px;color:var(--fg-50);margin:-2px 0 4px}
+  #ecFind .rk-more{margin:14px auto 0;display:block}
+  @media (max-width:760px){.sf-card{grid-template-columns:minmax(0,1fr)}.sf-mid{flex-direction:row;flex-wrap:wrap;justify-content:center;gap:10px}.sf-mid small{margin:0}}
+  @media (prefers-reduced-motion:reduce){.sf-swap svg{transition:none}}
+  .rk-tot{display:flex;align-items:baseline;gap:6px;padding:8px 14px 8px 2px;margin-right:4px;border-right:1px solid var(--accent);font-size:12px;color:var(--fg-50)}
+  .rk-tot b{font-size:22px;font-weight:800;color:var(--fg);font-variant-numeric:tabular-nums;line-height:1}
+  .rk-st{position:relative;display:flex;align-items:center;gap:9px;padding:8px 12px 10px;border-radius:10px;overflow:hidden;cursor:default;
+         background:color-mix(in oklab,var(--fg) 4%,transparent);border:1px solid color-mix(in oklab,var(--fg) 7%,transparent);animation:rkStIn .35s ease both;animation-delay:var(--d)}
+  .rk-st .ev-rar{margin-left:0}
+  .rk-st b{font-size:18px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1}
+  .rk-st i{position:absolute;left:0;bottom:0;height:3px;width:var(--w);background:var(--gc);opacity:.75;border-radius:0 3px 3px 0;animation:rkStBar .6s cubic-bezier(.3,.8,.25,1) both;animation-delay:calc(var(--d) + 120ms);transform-origin:left}
+  @keyframes rkStIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+  @keyframes rkStBar{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+  .sc-pills.off{visibility:hidden;opacity:0}
+  .sc-pills.in{animation:scIn .25s ease both}
+  @keyframes scIn{from{opacity:0;transform:translateX(-6px)}to{opacity:1;transform:none}}
+  .rk-sub{transition:opacity .2s}
+  .rk-sub.off{opacity:.4}
   .sim-top .rk-row{grid-template-columns:30px minmax(0,1fr) 72px 120px}
   .sim-top .rk-sub.crit{background:color-mix(in oklab,var(--five) 14%,transparent)}
   .sim-top .rk-row .rk-subs{display:flex}
@@ -2597,16 +2907,6 @@ $ReportTemplate = @'
   @media (max-width:640px){.sim-top .rk-row{grid-template-columns:26px minmax(0,1fr) 96px}.sim-top .st-cv{display:none}}
   .rk-more{display:block;margin:14px auto 0}
   .rk-who-sel{min-width:190px}
-  .bb-awards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:20px 0 18px}
-  .bb-award{display:flex;flex-direction:column;align-items:center;gap:8px;padding:18px 14px 16px;border-radius:14px;cursor:pointer;text-align:center;min-width:0;
-    background:linear-gradient(180deg,color-mix(in oklab,var(--m) 14%,var(--bg)),var(--bg) 70%);box-shadow:var(--hl);border:1px solid color-mix(in oklab,var(--m) 40%,transparent);
-    transition:transform .25s var(--ease),border-color .25s}
-  .bb-award:hover,.bb-award:focus-visible{transform:translateY(-3px);border-color:color-mix(in oklab,var(--m) 75%,transparent);outline:none}
-  .bb-award.use{--m:var(--good)} .bb-award.rare{--m:var(--five)}
-  .bb-lbl{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--m)}
-  :root.light .bb-lbl{color:color-mix(in oklab,var(--m) 60%,var(--fg))}
-  .bb-lbl svg{width:14px;height:14px;flex:none}
-  .bb-award .av{--s:64px}
   .bb-nm{display:inline-flex;align-items:center;gap:6px;max-width:100%;font-size:16px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .bb-el{width:18px;height:18px;object-fit:contain;flex:none}
   .bb-big{font-size:26px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -2618,16 +2918,33 @@ $ReportTemplate = @'
   .bb-st b{font-size:14.5px;font-weight:700;font-variant-numeric:tabular-nums}
   .bb-tags .ev-rar{margin-left:0}
   .bb-list{display:flex;flex-direction:column;gap:6px}
-  .bb-row{display:grid;grid-template-columns:30px minmax(0,1.2fr) auto 120px 120px 70px;align-items:center;gap:14px;padding:8px 12px;border-radius:10px;cursor:pointer;
+  .bb-row{display:grid;grid-template-columns:30px minmax(0,1.2fr) auto 150px 70px;align-items:center;gap:14px;padding:8px 12px;border-radius:10px;cursor:pointer;
     background:var(--bg);box-shadow:var(--hl);border:1px solid transparent;transition:border-color .2s,transform .2s var(--ease)}
   .bb-row:hover,.bb-row:focus-visible{border-color:var(--accent);transform:translateX(3px);outline:none}
-  .bb-row.t1 .rk-n{color:var(--five)} .bb-row.t2 .rk-n{color:var(--four)} .bb-row.t3 .rk-n{color:var(--three)}
+  .bb-pc .av{--s:60px} .bb-pc.p1 .av{--s:76px}
+  .bb-pc .bb-ecs{justify-content:center;flex-wrap:wrap}
+  .bb-pc .bb-ec{width:28px;height:28px}
+  .bb-pc .bb-stats{margin-top:2px;gap:5px}
+  .bb-pc .bb-st{padding:6px 2px}
+  .bb-pc .bb-st b{font-size:13px}
   .bb-row .rk-who{font-size:13.5px;color:var(--fg);font-weight:600}
   .bb-row .rk-who .av{--s:34px}
   .bb-ecs{display:flex;gap:6px}
   .bb-ec{width:30px;height:30px;border-radius:50%;overflow:hidden;flex:none;box-shadow:0 0 0 2px var(--g);background:color-mix(in oklab,var(--card),var(--accent))}
   .bb-ec img{width:100%;height:100%;object-fit:cover;display:block}
   .bb-ec.none{opacity:.45}
+  .bb-ec{transition:box-shadow .3s}
+  .sim-grade.chg{animation:gradeChg .45s cubic-bezier(.3,1.6,.5,1)}
+  :root .sim-grade.dv{color:transparent;border-color:color-mix(in oklab,var(--five) 65%,transparent);
+    background-image:linear-gradient(90deg,var(--five),var(--four),var(--five)),linear-gradient(color-mix(in oklab,var(--five) 16%,transparent),color-mix(in oklab,var(--four) 16%,transparent));
+    background-size:200% 100%,100% 100%;-webkit-background-clip:text,padding-box;background-clip:text,padding-box;
+    box-shadow:0 0 0 1px color-mix(in oklab,var(--four) 30%,transparent),0 0 10px color-mix(in oklab,var(--five) 35%,transparent);animation:rarShine 3s linear infinite}
+  :root .sim-grade.dv.chg{animation:gradeChg .45s cubic-bezier(.3,1.6,.5,1),rarShine 3s linear infinite}
+  @media (prefers-reduced-motion:reduce){:root .sim-grade.dv{animation:none}}
+  @keyframes gradeChg{from{transform:scale(.6);opacity:.3}to{transform:none;opacity:1}}
+  .bb-ec.my{animation:ecMy 3s ease-in-out infinite}
+  @keyframes ecMy{0%,100%{box-shadow:0 0 0 2px var(--five),0 0 8px color-mix(in oklab,var(--five) 50%,transparent)}50%{box-shadow:0 0 0 2px var(--four),0 0 10px color-mix(in oklab,var(--four) 55%,transparent)}}
+  @media (prefers-reduced-motion:reduce){.bb-ec.my{animation:none}}
   .bb-use{display:flex;align-items:center;justify-content:flex-end;gap:8px}
   .bb-use b{font-variant-numeric:tabular-nums;font-size:14px}
   .bb-rar{display:flex;flex-direction:column;align-items:flex-end;gap:3px;min-width:0}
@@ -2635,11 +2952,11 @@ $ReportTemplate = @'
   .bb-rar .rk-odds{font-size:13px}
   .bb-cv{font-size:12px;color:var(--fg-50);text-align:right;white-space:nowrap}
   .bb-cv b{color:var(--fg);font-variant-numeric:tabular-nums}
-  @media (max-width:960px){.bb-row{grid-template-columns:30px minmax(0,1fr) 120px 110px}.bb-ecs,.bb-cv{display:none}}
-  @media (max-width:640px){.bb-awards{grid-template-columns:1fr}.bb-row{grid-template-columns:26px minmax(0,1fr) auto}.bb-rar{display:none}}
-  @media (max-width:1000px){.rk-row{grid-template-columns:30px 46px minmax(0,1.2fr) minmax(0,1fr) 110px 64px}.rk-row .rk-subs{display:none}}
+  @media (max-width:960px){.bb-row{grid-template-columns:30px minmax(0,1fr) 150px}.bb-row .bb-ecs,.bb-cv{display:none}}
+  @media (max-width:640px){.bb-row{grid-template-columns:26px minmax(0,1fr) auto}}
+  @media (max-width:1000px){.rk-row{grid-template-columns:30px 46px minmax(0,1.2fr) minmax(0,1fr) 110px}.rk-row .rk-subs{display:none}}
   @media (max-width:640px){.rk-pod{grid-template-columns:1fr;gap:22px}.rk-card.p1,.rk-card.p2,.rk-card.p3{order:0}
-    .rk-row{grid-template-columns:26px 42px minmax(0,1fr) 96px}.rk-row .rk-who,.rk-row .rk-g{display:none}}
+    .rk-row{grid-template-columns:26px 42px minmax(0,1fr) 96px}.rk-row .rk-who{display:none}}
   @media (prefers-reduced-motion:reduce){.rk-card.my,.ev-card.flash,.sim-top .rk-row.new{animation:none}}
   @container (max-width:205px){.ev-pct{display:none}}
   @container (max-width:150px){.ev-rar .w{display:none}.ev-rar{padding:0 5px}}
@@ -2798,6 +3115,12 @@ $ReportTemplate = @'
   .td-done{display:flex;align-items:center;gap:10px;padding:16px;border-radius:12px;font-weight:600;color:var(--good-t);background:color-mix(in oklab,var(--good) 12%,transparent)}
   .td-done svg{width:18px;height:18px}
   .hm-tiles{margin-bottom:0}
+  .hm-tiles a.tile{color:inherit;text-decoration:none;cursor:pointer}
+  .hm-tiles a.tile:hover{transform:translateY(-2px)}
+  .hm-g{color:var(--g);font-weight:700}
+  :root.light .hm-g{color:color-mix(in oklab,var(--g) 55%,var(--fg))}
+  :root .hm-g.dv{background:linear-gradient(90deg,var(--five),var(--four),var(--five));background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:rarShine 3s linear infinite}
+  @media (prefers-reduced-motion:reduce){:root .hm-g.dv{animation:none}}
   .tile .s.t-good{color:var(--good-t)} .tile .s.t-mid{color:var(--mid-t)} .tile .s.t-bad{color:var(--bad-t)}
   .hm-tiles .tile .l{display:flex;align-items:center;gap:6px}
   .hm-last{display:flex;flex-wrap:wrap;gap:14px}
@@ -2964,6 +3287,7 @@ $ReportTemplate = @'
     <div class="panel" id="hmNow"></div>
     <div class="panel" id="hmTodo"></div>
   </div>
+  <div class="panel" id="hmPull"></div>
   <div class="panel" id="hmAcct"></div>
 </section>
 
@@ -3074,6 +3398,7 @@ $ReportTemplate = @'
       <div id="plOut"></div>
     </div>
   </div>
+  <div class="panel" id="cmpPanel" style="margin-top:24px"></div>
   <div class="panel" id="rcPanel" style="margin-top:24px"></div>
 
 </section>
@@ -3114,10 +3439,13 @@ $ReportTemplate = @'
       <h1>Echoes</h1>
       <div class="sub" id="ecSub">Should you swap an echo? Compares the one a character is wearing with another, using their real stats.</div>
     </div>
-    <div class="head-right"><div class="pills" id="ecTabs"><button class="pill" data-t="swap">Swap Checker</button><button class="pill" data-t="rare">Rarest Echoes</button><button class="pill" data-t="best">Best Builds</button><button class="pill" data-t="tune">Tuning Simulator</button></div></div>
+    <div class="head-right"><div class="pills" id="ecTabs"><button class="pill" data-t="swap">Swap Checker</button><button class="pill" data-t="find">Swap Finder</button><button class="pill" data-t="rare">Best Echoes</button><button class="pill" data-t="best">Best Builds</button><button class="pill" data-t="td">Transducer</button><button class="pill" data-t="bag">Bag</button><button class="pill" data-t="tune">Tuning Simulator</button></div></div>
   </div>
+  <div class="stack" id="ecFindBox" hidden><div class="panel" id="ecFind"></div></div>
   <div class="stack" id="ecRareBox" hidden><div class="panel" id="ecRare"></div></div>
   <div class="stack" id="ecBestBox" hidden><div class="panel" id="ecBest"></div></div>
+  <div class="stack" id="ecTdBox" hidden><div class="panel" id="ecTd"></div></div>
+  <div class="stack" id="ecBagBox" hidden><div class="panel" id="ecBag"></div></div>
   <div class="stack" id="ecSimBox" hidden><div class="panel" id="ecSim"></div><div class="panel" id="ecSimTop"></div></div>
   <div class="stack" id="ecSwap">
     <div class="row2">
@@ -3178,6 +3506,7 @@ $ReportTemplate = @'
       <dt>Your pulls</dt><dd>The game's own Convene History</dd>
       <dt>Banners &amp; 50/50</dt><dd><a href="https://wutheringwaves.kurogames.com/en/main/news/" target="_blank" rel="noopener">Official Wuthering Waves site</a>: current banners, 50/50 rules, Resonator Reviews</dd>
       <dt>Builds &amp; teams</dt><dd><a href="https://game8.co/games/Wuthering-Waves/archives/454729" target="_blank" rel="noopener">game8.co</a>: tier list, teams, substat priority, main stats, Sonata sets, main echoes, weapon ranking, Energy Regen and stat goals, damage types, scaling stat, skill priority, Lv 90 base stats, redemption codes, upcoming characters</dd>
+      <dt>Damage numbers</dt><dd><a href="https://www.prydwen.gg/wuthering-waves/characters" target="_blank" rel="noopener">prydwen.gg</a>: simulated damage at each Resonance Chain level (version 3.8, copied once: it doesn't update by itself)</dd>
       <dt>Game data</dt><dd><a href="https://wutheringwaves.fandom.com/wiki/Wuthering_Waves_Wiki" target="_blank" rel="noopener">Wuthering Waves fandom wiki</a>: substat roll odds (as published by Kuro), echoes, Sonata effects and icons, weapon stats, effects and types</dd>
       <dt>Newest additions</dt><dd><a href="https://encore.moe/" target="_blank" rel="noopener">encore.moe</a>: weapons the wiki has no stats for yet, base stats a build guide doesn't list, skill tree stat nodes and how stats grow with level</dd>
       <dt>Portraits</dt><dd><a href="https://wuwatracker.com/" target="_blank" rel="noopener">wuwatracker.com</a></dd>
@@ -3514,8 +3843,6 @@ playMotion($("chips"), mChips);
     const d = Math.floor((daily - now) / 1000), w = Math.floor((weekly - now) / 1000);
     $("rDaily").textContent = `${pad(Math.floor(d / 3600))}h ${pad(Math.floor(d / 60) % 60)}m ${pad(d % 60)}s`;
     $("rWeekly").textContent = `${pad(Math.floor(w / 86400))}d ${pad(Math.floor(w / 3600) % 24)}h ${pad(Math.floor(w / 60) % 60)}m`;
-    for (const el of document.getElementsByClassName("hm-rd")) el.textContent = $("rDaily").textContent;
-    for (const el of document.getElementsByClassName("hm-rw")) el.textContent = $("rWeekly").textContent;
     // endgame: the bar shows the soonest; the card lists all three
     const cd = ms => { const s = Math.max(0, Math.floor((ms - now) / 1000)); return `${pad(Math.floor(s / 86400))}d ${pad(Math.floor(s / 3600) % 24)}h ${pad(Math.floor(s / 60) % 60)}m`; };
     const when = ms => { const t = new Date(ms + off); return `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][t.getUTCDay()]}, ${MON[t.getUTCMonth()]} ${t.getUTCDate()}, ${pad(t.getUTCHours())}:${pad(t.getUTCMinutes())}`; };
@@ -3958,6 +4285,70 @@ document.addEventListener("click", e => {
     renderPlanner();
   }
 });
+// ---------- Next copies, ranked: every limited resonator you own, by how much more damage their next copy does, with the
+// banner they're on, the pulls a copy takes from your featured pity and the guide's rating of the node
+const resCopies = n => { const it = collItems().find(x => !x.weapon && nameKey(x.name) === nameKey(n)); return it ? it.count : 0; };
+const resHave = n => ownedRes().has(nameKey(n)) ? Math.min(6, Math.max(1, resCopies(n)) - 1) : -1;   // S level, -1 = not yours
+// limited 5-stars you own, short of S6, with damage numbers (copies of standard and 4-star ones can't be aimed for)
+function resHaveAll() {
+  const own = ownedRes(), cnt = {};
+  collItems().forEach(x => { if (!x.weapon) cnt[nameKey(x.name)] = x.count; });
+  return n => { const k = nameKey(n); return own.has(k) ? Math.min(6, Math.max(1, cnt[k] || 0) - 1) : -1; };
+}
+const cmpNames = (H = resHaveAll()) => Object.keys(KITS).filter(n => simDps(n) && !/^Rover/.test(n) && !STANDARD_5.includes(n) && !FOUR_STAR_RES.includes(n) && H(n) >= 0 && H(n) < 6).sort();
+// where to get them: on a banner now, back on an announced one, or waiting for a rerun
+function cmpWhere(n) {
+  const k = nameKey(n), now = liveBanners(FEATURED_RES).find(b => arr(b.five).some(x => nameKey(x) === k));
+  if (now) return { on: 1, t: "On now, until " + fmtSrv(now.end).replace(/, .*/, "") };
+  const at = srvNow().slice(0, 16), up = arr(DATA && DATA.official && DATA.official.banners).filter(b => String(b.start).slice(0, 16) > at && b.item === "resonator" && arr(b.five).some(x => nameKey(x) === k)).sort((a, b) => String(a.start).localeCompare(String(b.start)))[0];
+  return up ? { t: "Back from " + fmtSrv(up.start).replace(/, .*/, "") } : { t: "Not on now: waits for a rerun" };
+}
+// average pulls for c featured copies from your featured pity, and the chance with the pulls you have now
+const _cmpP = {};
+function cmpPulls(c) {
+  const p1 = pools.find(p => p.type === FEATURED_RES), pity = p1 ? Math.min(HARD5 - 1, p1.p5) : 0, guar = !!(p1 && p1.guaranteed), key = [pity, guar, c].join(":");
+  if (!_cmpP[key]) { const worst = (HARD5 - pity) + (guar ? 0 : HARD5) + (c - 1) * 2 * HARD5, P = planCurve(pity, guar, false, c, worst);
+    let avg = 0; for (let n = 0; n < worst; n++) avg += 1 - P[n]; _cmpP[key] = { avg, worst, P }; }
+  const R = _cmpP[key], have = pullsNow(1).n;
+  return { avg: R.avg, chance: have >= R.worst ? 1 : R.P[have], have };
+}
+let _rkKey = "";
+function renderCompare() {
+  const box = $("cmpPanel"); if (!box || !DATA) return;
+  const H = resHaveAll(), p1 = pools.find(p => p.type === FEATURED_RES);
+  const key = JSON.stringify([collItems().filter(x => !x.weapon).map(x => x.name + ":" + x.count), p1 && p1.p5, p1 && p1.guaranteed, pullsNow(1).n, srvNow().slice(0, 13), !!(G8() && G8().chars)]);
+  if (key === _rkKey && box.dataset.on) return;   // nothing it shows has changed
+  _rkKey = key;
+  const rows = cmpNames(H).map(n => { const h = H(n), role = g8Role(n);
+    return { n, h, role, sup: /support|heal/i.test(role), g: simGain(n, h, h + 1), nd: chainNode(n, h), r: chainRate(n, h), where: cmpWhere(n) }; }).filter(x => x.g != null);
+  const dd = rows.filter(x => !x.sup).sort((a, b) => b.g - a.g), sp = rows.filter(x => x.sup).sort((a, b) => b.g - a.g);
+  const gMax = Math.max(.01, ...rows.map(x => x.g)), pl = cmpPulls(1);
+  const help = "Every limited 5" + STAR + " resonator you own, ranked by how much more damage their next copy does. The numbers come from a simulation of each one's rotation on one target (hover a % for the details), so they compare well between resonators as a %, not as raw damage."
+    + "\n\nEvery copy costs the same: on average ~" + fmt(Math.round(pl.avg)) + " pulls from your featured pity, counting 50/50s. You can only pull for the ones on a banner now; the rest wait for a rerun."
+    + "\n\nSupports are listed apart: their numbers leave out the buffs they give the team, so they look smaller than they are."
+    + "\n\nThese are version " + DPS_SIM_V + " numbers, copied once: they don't update by themselves.";
+  const pic = n => { const p = ICONS[n] || resPic(n); return p ? `<img src="${esc(p)}" alt="">` : ""; };
+  const stars = r => "&#9733;".repeat(r[0]) + "&#9734;".repeat(5 - r[0]);
+  const row = (x, i) => `<div class="nx-row${x.where.on ? " on" : ""}${x.sup ? " sup" : ""}">
+      <span class="nx-n">${x.sup ? "" : i + 1}</span><span class="pn-pic xs">${pic(x.n)}</span>
+      <span class="nx-nm"><b>${esc(x.n)}</b><small>${x.nd ? `<span class="pn-node" data-tip="${esc("S" + (x.h + 1) + " " + x.nd[0] + ": " + x.nd[1])}">S${x.h} to S${x.h + 1}</span>` : "S" + x.h + " to S" + (x.h + 1)}${DOT}<span class="${x.where.on ? "t-good" : ""}">${esc(x.where.t)}</span></small></span>
+      <span class="nx-bar"><span class="track"><i style="width:${Math.max(2, x.g / gMax * 100)}%"></i></span></span>
+      <b class="nx-g pn-node" data-tip="${esc(simTip(x.n, x.h, x.h + 1))}">${gainTxt(x.g)}</b>
+      <span class="nx-rt">${x.r ? `<span class="pn-node cm-st" data-tip="${esc(x.r[1] + (x.r[2] ? ": " + x.r[2] : ""))}">${stars(x.r)}</span>` : ""}</span></div>`;
+  const top = dd[0], nowB = dd.find(x => x.where.on);
+  let sum = "";
+  if (top && !top.where.on) sum = nowB ? `<b>${esc(top.n)} S${top.h + 1}</b> does the most (${gainTxt(top.g)}), but ${esc(top.n)} isn't on a banner now. The best one on now is <b>${esc(nowB.n)} S${nowB.h + 1}</b>, #${dd.indexOf(nowB) + 1} with ${gainTxt(nowB.g)}.`
+    : `<b>${esc(top.n)} S${top.h + 1}</b> does the most (${gainTxt(top.g)}), but none of these is on a banner now.`;
+  else if (top) sum = `<b>${esc(top.n)} S${top.h + 1}</b> does the most (${gainTxt(top.g)}), and they're on a banner now.`;
+  const html = `<div class="panel-head"><h2 class="hq">Your next copies, ranked${qi(help)}</h2><span class="nx-each" data-tip="${esc(`From your featured pity, counting 50/50s. With the ${pl.have} pulls you have now: ${planPct(pl.chance)} chance of one.`)}">~${fmt(Math.round(pl.avg))} pulls a copy on average</span></div>
+    ${rows.length ? `${sum ? `<p class="cm-sum nx-sum">${sum}</p>` : ""}<div class="nx-list">${dd.map(row).join("")}</div>
+      ${sp.length ? `<h3 class="pn-h nx-h">Supports<small>their own damage only</small></h3><div class="nx-list">${sp.map(row).join("")}</div>` : ""}`
+      : `<p class="note" style="margin:0">None of your limited 5${STAR} resonators has damage numbers yet, or they're all at S6.</p>`}`;
+  if (box.innerHTML === html) return;
+  const fresh = !box.dataset.on, m = snapMotion(box);
+  box.innerHTML = html; box.dataset.on = "1";
+  if (fresh) popIn(box.querySelectorAll(".nx-row")); else playMotion(box, m);
+}
 const AG_TIDE = 8, AG_WAVEBAND = 360;   // Afterglow Coral store prices
 // currency pictures on labels: <i class="it" data-ico="ast|lun|rt|ft|osc|ag">
 function itemIcons(root) {
@@ -3970,10 +4361,19 @@ function itemIcons(root) {
 }
 const planPct = x => x >= 1 ? "100%" : x >= .9995 ? ">99.9%" : x > 0 && x < .001 ? "<0.1%" : (x * 100).toFixed(1) + "%";
 // the planner's maths for the banner picked there (Home shows the same chance)
+// when you'd pull after saving D days: the D-th daily reset (04:00 server time) from now; 0 days = now
+function pullMoment(D) {
+  const off = srvHours * 36e5, now = Date.now(), srv = new Date(now + off);
+  let r = Date.UTC(srv.getUTCFullYear(), srv.getUTCMonth(), srv.getUTCDate(), 4) - off;
+  if (r <= now) r += 864e5;
+  return D > 0 ? r + (D - 1) * 864e5 : now;
+}
+// the most days you can save and still pull before a banner ends (the daily resets before its end)
+const daysBefore = endB => endB ? Math.max(0, Math.floor((srvToMs(endB) - pullMoment(1)) / 864e5) + 1) : -1;
 function planCalc() {
   const W = plan.b === 2;
   const live = liveBanners(plan.b), endB = live.length ? live.map(b => b.end).sort()[0] : "";
-  const daysLeft = endB ? Math.floor((srvToMs(endB) - Date.now()) / 864e5) : -1;
+  const daysLeft = daysBefore(endB);
   const pity = Math.max(0, Math.min(HARD5 - 1, Math.floor(num(plan.pity)))), guar = !W && plan.guar, goal = Math.max(1, Math.min(W ? 5 : 7, plan.goal | 0));
   // Lunite Subscription: 90 Astrites a day for 30 days, plus 300 Lunite per purchase (traded 1:1 for Astrites)
   const D = Math.max(0, Math.floor(num(plan.days)));
@@ -3988,7 +4388,8 @@ function planCalc() {
   // every pull earns some back (15 per 3-star weapon), so count what the pulls themselves pay for too
   const pullsAll = pools.reduce((a, p) => a + p.total, 0), threes = allRows.filter(r => r.q === 3).length;
   const oscPer = 15 * (pullsAll > 100 ? threes / pullsAll : .86);
-  const resets = endB && num(plan.days) > daysLeft ? 1 + Math.floor((num(plan.days) - daysLeft - 1) / 42) : 0;
+  const at = pullMoment(D), endMs = endB ? srvToMs(endB) : 0;   // a version update between now and then restocks the store
+  const resets = endMs && at > endMs ? 1 + Math.floor((at - endMs) / (42 * 864e5)) : 0;
   const oscCap = Math.max(0, 7 - (plan.oscB[plan.b] || 0)) + 7 * resets;
   const oscHave = invOsc() || 0;
   // Afterglow Coral: 8 per Tide in its store, no limit. Pulls earn it back too (4-star and 5-star drops, lost 50/50s),
@@ -4011,7 +4412,7 @@ function planCalc() {
   return { W, live, endB, daysLeft, pity, guar, goal, D, subLeft, subAst, codeAst, ast, fromAst, fromOsc, fromAg, agUse, agHave, have, worst, P, chance, avg, need };
 }
 function renderPlanner() {
-  renderCodes();
+  renderCodes(); renderCompare();
   const W = plan.b === 2;
   plan.goal = Math.max(1, Math.min(W ? 5 : 7, plan.goal | 0));
   $("plBanner").querySelectorAll(".pill").forEach(x => x.classList.toggle("on", +x.dataset.b === plan.b));
@@ -4021,7 +4422,7 @@ function renderPlanner() {
   setv("plPity", plan.pity);
   // "save until the banner ends" shortcut, from the official end date
   const live = liveBanners(plan.b), endB = live.length ? live.map(b => b.end).sort()[0] : "";
-  const daysLeft = endB ? Math.floor((srvToMs(endB) - Date.now()) / 864e5) : -1;
+  const daysLeft = daysBefore(endB);
   $("plDaysH").innerHTML = daysLeft >= 0 ? `<button class="lnk" id="plEnd">Until this banner ends (${daysLeft}d)</button>` : "";
   if ($("plEnd")) $("plEnd").onclick = e => { e.preventDefault(); plan.days = String(daysLeft); renderPlanner(); };
   const ver = live.length && live[0].version ? " (Version " + live[0].version + ")" : "";
@@ -4037,6 +4438,7 @@ function renderPlanner() {
   const { pity, guar, goal, D, subLeft, subAst, codeAst, ast, fromAst, fromOsc, fromAg, agUse, agHave, have, worst, P, chance, avg, need } = planCalc();
   $("plAgUse").setAttribute("aria-checked", String(agUse));
   renderPlHave(W, subLeft, subAst);
+  itemIcons($("view-planner").querySelector(".form"));   // the pictures on the form's labels (Astrites, Afterglow Coral)
   const agNow = invAg() || 0;
   $("plAgH").textContent = !agUse ? "Saving it" + (agNow ? DOT + fmt(agNow) + " of " + AG_WAVEBAND + " for a Waveband" : "") : fromAg ? "+" + fromAg + " Tide" + (fromAg === 1 ? "" : "s") : agNow ? "" : "None in your Inventory";
   $("plAgQ").dataset.tip = `Your Afterglow Coral comes from your Inventory. ${AG_TIDE} buys one ${W ? "Forging" : "Radiant"} Tide there, with no limit, and every 4${STAR} and 5${STAR} you pull gives more, so the pulls you plan pay for some Tides too.\n\nA Waveband costs ${AG_WAVEBAND}. Turn off Spend on Tides if you're saving for one.`;
@@ -4079,9 +4481,12 @@ function renderPlanner() {
   store.set("wuwa.plan", JSON.stringify({ b: plan.b, ast: plan.ast, lun: plan.lun, tides: plan.tides, tidesW: plan.tidesW, daily: plan.daily, days: plan.days, goal: plan.goal, oscB: plan.oscB, subEnd: plan.subEnd, renew: plan.renew, agUse: plan.agUse }));
 }
 $("plBanner").querySelectorAll(".pill").forEach(b => b.onclick = () => { plan.b = +b.dataset.b; planFromHistory(); renderPlanner(); });
+// typing stays instant: the Planner works it out once you pause
+let _plT = 0;
+const planSoon = () => { clearTimeout(_plT); _plT = setTimeout(renderPlanner, 180); };
 [["plDaily", "daily"], ["plDays", "days"]].forEach(([id, k]) =>
-  $(id).addEventListener("input", e => { plan[k] = e.target.value; renderPlanner(); }));
-$("plPity").addEventListener("input", e => { plan.pity = e.target.value; plan.mine = false; renderPlanner(); });
+  $(id).addEventListener("input", e => { plan[k] = e.target.value; planSoon(); }));
+$("plPity").addEventListener("input", e => { plan.pity = e.target.value; plan.mine = false; planSoon(); });
 $("plAgUse").onclick = () => { plan.agUse = plan.agUse === false; renderPlanner(); };
 // days left -> the end date (at a daily reset), so the count goes down by itself
 function setSubDays(v) {
@@ -4644,6 +5049,17 @@ function fxVec(text, el) {
   return v;
 }
 const addVec = (a, b) => { const o = Object.assign({}, a); Object.entries(b || {}).forEach(([k, x]) => o[k] = (o[k] || 0) + x); return o; };
+// a build's Sonata pieces as the game counts them: a second copy of the same echo doesn't count toward its set
+function setPieces(echoes) {
+  const seen = new Set();
+  return (echoes || []).filter(q => { if (!q || !q.set) return false; if (!q.echo) return true; const k = q.set + "|" + q.echo; if (seen.has(k)) return false; seen.add(k); return true; }).map(q => ({ n: q.set, c: 1 }));
+}
+// echoes worn twice (or more) with a set: names, for a warning
+function dupEchoes(echoes) {
+  const c = {}; (echoes || []).forEach(q => { if (q && q.set && q.echo) c[q.echo] = (c[q.echo] || 0) + 1; });
+  return Object.keys(c).filter(k => c[k] > 1);
+}
+const dupWarn = echoes => dupEchoes(echoes).map(n => { const x = echoByName(n); return `Two ${x ? x.n : n}: the game counts the same echo only once toward its Sonata set, so one of them adds nothing to the set bonus. Swap one for a different echo of that set.`; });
 function setCounts(list) { const c = {}; list.forEach(x => { const k = num(x.c); if (x.n && k > 0) c[x.n] = (c[x.n] || 0) + k; }); return c; }
 const onTiers = cnt => Object.entries(cnt).flatMap(([n, c]) => setTiers(n).filter(t => c >= t).map(t => [n, t]));
 // echoes whose set adds nothing (past a 3-piece set's 3rd, or 3-4 pieces of a 2/5-piece set)
@@ -4708,7 +5124,7 @@ function renderEchoStats() {
   if (ecBuild() && !["total", "cr", "cd", "elem", "er"].some(k => S[k] !== "" && S[k] != null)) { fillFromBuild(S, kit, bb); ecSave(); }
   // the Sonata sets worn on all 5 echoes; filled from their build card the first time if there is one
   if (!S.sets) {
-    const bb = BUILDS[ecKey()], cnt = bb ? setCounts(bb.echoes.map(q => ({ n: q.set, c: 1 }))) : {};
+    const bb = BUILDS[ecKey()], cnt = bb ? setCounts(setPieces(bb.echoes)) : {};
     S.sets = Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([n, c]) => ({ n, c: String(c) }));
   }
   while (S.sets.length < 3) S.sets.push({ n: "", c: "" });
@@ -4735,7 +5151,7 @@ function fillFromBuild(S, kit, bb) {
   const st = {}; Object.keys(Object.assign({}, C, ty)).forEach(k => { st[k] = typed(k) ? ty[k] : C[k]; });
   const map = { total: st[kit.stat], cr: st.cr, cd: st.cd, elem: st.elem, heal: st.heal, er: st.er, basic: st.basicD, heavy: st.heavyD, skill: st.skillD, lib: st.libD };
   Object.entries(map).forEach(([k, v]) => { if (v !== "" && v != null) S[k] = v; });
-  const cnt = setCounts(bb.echoes.map(q => ({ n: q.set, c: 1 })));
+  const cnt = setCounts(setPieces(bb.echoes));
   if (Object.keys(cnt).length) S.sets = Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([n, c]) => ({ n, c: String(c) }));
 }
 function renderEchoCard(which) {
@@ -4909,10 +5325,7 @@ const simRarity = list => {
   let p = 1; list.forEach(x => { const o = rollOdds(x.k); p *= o.slice(x.i).reduce((a, y) => a + y, 0) / o.reduce((a, y) => a + y, 0); });
   return { n: 1 / p, k: list.length, dc: list.some(x => x.k === "cr") && list.some(x => x.k === "cd") };
 };
-const simChip = r => {
-  const tip = `About 1 in ${fmtOdds(r.n)} tuned echoes rolls values this good or better on all five substats (from the game's published odds, where Crit Rate and Crit DMG have their own). Which stats it got doesn't count: any five are equally likely.`;
-  return rarTier(r) ? rarChip(r, tip) : `<span class="ev-rar r0" style="--g:var(--fg-50)" data-tip="${esc("Common. " + tip + " Rare starts at 1 in 100.")}"><span class="w">Common</span></span>`;
-};
+const simChip = r => rarChip(r);   // the same chip as everywhere else
 function simRowHtml(s, n) {
   const lv = `<span class="lv">+${(n + 1) * 5}</span>`;
   if (!s) return `<div class="sim-row empty" data-n="${n}">${lv}<span class="k">Locked</span><span class="v">&mdash;</span><span class="pips">${"<i></i>".repeat(8)}</span></div>`;
@@ -5014,18 +5427,21 @@ function renderEchoes() {
   renderEchoKit(); renderEchoStats(); renderEchoCard("A"); renderEchoCard("B"); renderEchoOut();
 }
 // ---------- Echoes page tabs: the Swap Checker, the Rarest Echoes and Best Builds leaderboards, the Tuning Simulator
-const ecTab = { t: ["rare", "best", "tune"].includes(store.get("wuwa.ecTab")) ? store.get("wuwa.ecTab") : "swap" };
+const ecTab = { t: ["find", "rare", "best", "td", "bag", "tune"].includes(store.get("wuwa.ecTab")) ? store.get("wuwa.ecTab") : "swap" };
 const EC_SUB = { swap: "Should you swap an echo? Compares the one a character is wearing with another, using their real stats.",
-  rare: "Your luckiest echoes from all your builds, rarest first.",
+  find: "Echoes worth trading between your resonators: who gains, who gives up, and how much.",
+  rare: "Your echoes ranked: how useful they are to whoever wears them, and how lucky.",
   best: "Your resonators ranked by their five echoes: how useful they are, and how lucky.",
+  td: "Which echo to use a Transducer on, the odds it pays off, and what the Coral would buy in pulls instead.",
+  bag: "Echoes you own but aren't wearing: add them here and the Swap Finder and Transducer check them too.",
   tune: "Tune echoes for fun with the game's real odds, and see how lucky each one comes out." };
-const EC_POP = { swap: "#ecSwap > *", rare: "#ecRare .rk-card, #ecRare .rk-row", best: "#ecBest .bb-award, #ecBest .bb-row", tune: "#ecSimBox > *" };
+const EC_POP = { swap: "#ecSwap > *", find: "#ecFind .sf-card, #ecFind .empty", rare: "#ecRare .rk-card, #ecRare .rk-row", best: "#ecBest .rk-card, #ecBest .bb-row", td: "#ecTd .rk-st, #ecTd .td-row", bag: "#ecBag .bd-slotw, #ecBag .bd-edit, #ecBag .empty", tune: "#ecSimBox > *" };
 function renderEchoPage() {
   const T = ecTab.t, mT = snapMotion($("ecTabs"));
   $("ecTabs").querySelectorAll(".pill").forEach(x => x.classList.toggle("on", x.dataset.t === T));
   playMotion($("ecTabs"), mT);
-  $("ecSwap").hidden = T !== "swap"; $("ecRareBox").hidden = T !== "rare"; $("ecBestBox").hidden = T !== "best"; $("ecSimBox").hidden = T !== "tune"; $("ecSub").textContent = EC_SUB[T];
-  if (T === "rare") renderRare(); else if (T === "best") renderBest(); else if (T === "tune") renderSim(); else renderEchoes();
+  $("ecSwap").hidden = T !== "swap"; $("ecFindBox").hidden = T !== "find"; $("ecRareBox").hidden = T !== "rare"; $("ecBestBox").hidden = T !== "best"; $("ecTdBox").hidden = T !== "td"; $("ecBagBox").hidden = T !== "bag"; $("ecSimBox").hidden = T !== "tune"; $("ecSub").textContent = EC_SUB[T];
+  if (T === "find") renderFind(); else if (T === "rare") renderRare(); else if (T === "best") renderBest(); else if (T === "td") renderTd(); else if (T === "bag") renderBag(); else if (T === "tune") renderSim(); else renderEchoes();
 }
 $("ecTabs").querySelectorAll(".pill").forEach(b => b.onclick = () => {
   if (ecTab.t === b.dataset.t) return;
@@ -5033,10 +5449,628 @@ $("ecTabs").querySelectorAll(".pill").forEach(b => b.onclick = () => {
   popIn(document.querySelectorAll(EC_POP[ecTab.t]));
 });
 
+// ---------- swap finder: echoes worth trading between two resonators. Only trades the game allows as they stand: the
+// same cost, every Sonata bonus both builds have stays, each main stat recommended for its new wearer, main echoes (the
+// first slot) stay put, and two Rover elements never trade. A quick pass grades every echo for everyone on their own stats,
+// then the best trades are graded again on the actually swapped builds (their stats move with the trade).
+const sf = { mode: store.get("wuwa.sfMode") === "all" ? "all" : "safe", who: "", all: false, hl: "", open: new Set() };
+const sfMoveId = x => x.bag != null ? "b" + x.bag + "." + x.s[0].X.key : "";
+const SF_TOL = 0.005;   // a build moving less than half a percent counts as staying the same
+const SWAP_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4 3 8l4 4"/><path d="M3 8h13"/><path d="m17 20 4-4-4-4"/><path d="M21 16H8"/></svg>';
+function sfSearch() {
+  const B = gradedCtx(), keys = Object.keys(B), E = [], out = bagMoves(B);
+  keys.forEach(key => B[key].b.echoes.forEach((q, i) => { if (i > 0 && B[key].GR[i]) E.push({ key, i, q }); }));
+  if (keys.length < 2 || E.length < 2) return { list: out.sort((a, b) => b.tot - a.tot), n: keys.length };
+  // quick pass: every movable echo graded for every resonator at once
+  const M = {};
+  keys.forEach(key => {
+    const x = B[key]; M[key] = E.map(() => 0);
+    try {
+      const fit = adviseEchoes(x.I.name, Object.assign({}, x.b, { echoes: E.map(e => e.q), real: x.b.echoes }), x.kit, x.P);
+      E.forEach((e, n) => { const f = fit.find(y => y.i === n); M[key][n] = f && isFinite(f.score) ? f.score : 0; });
+    } catch (er) { }
+  });
+  const cand = [];
+  E.forEach((ea, na) => E.forEach((eb, nb) => {
+    if (nb <= na || ea.key === eb.key || +ea.q.cost !== +eb.q.cost) return;
+    const A = B[ea.key], Z = B[eb.key];
+    if (A.rover && Z.rover) return;
+    const est = (M[ea.key][nb] - A.GR[ea.i][2] + M[eb.key][na] - Z.GR[eb.i][2]) / 5;
+    if (est <= 0.002 || !mainFits(A, eb.q) || !mainFits(Z, ea.q)) return;
+    const nA = A.b.echoes.slice(), nZ = Z.b.echoes.slice(); nA[ea.i] = eb.q; nZ[eb.i] = ea.q;
+    if (!sfKeeps(A.b.echoes, nA) || !sfKeeps(Z.b.echoes, nZ) || !sfNoDup(A.b.echoes, nA) || !sfNoDup(Z.b.echoes, nZ)) return;
+    cand.push({ ea, eb, est, nA, nZ });
+  }));
+  cand.sort((a, b) => b.est - a.est);
+  // exact pass: both builds graded again after the trade
+  cand.slice(0, 160).forEach(c => {
+    const A = B[c.ea.key], Z = B[c.eb.key];
+    try {
+      const bA = Object.assign({}, A.b, { echoes: c.nA }), bZ = Object.assign({}, Z.b, { echoes: c.nZ });
+      const GA = echoGrades(buildInfoFor(A.key, bA), bA), GZ = echoGrades(buildInfoFor(Z.key, bZ), bZ);
+      const uA = GA.reduce((a, g) => a + (g ? g[2] : 0), 0) / 5, uZ = GZ.reduce((a, g) => a + (g ? g[2] : 0), 0) / 5;
+      const s1 = { X: A, i: c.ea.i, give: c.ea.q, get: c.eb.q, g0: A.GR[c.ea.i], g1: GA[c.ea.i], u: uA, d: uA - A.use };
+      const s2 = { X: Z, i: c.eb.i, give: c.eb.q, get: c.ea.q, g0: Z.GR[c.eb.i], g1: GZ[c.eb.i], u: uZ, d: uZ - Z.use };
+      if (s1.d + s2.d > 0.002) out.push({ s: s1.d >= s2.d ? [s1, s2] : [s2, s1], tot: s1.d + s2.d });
+    } catch (er) { }
+  });
+  return { list: out.sort((a, b) => b.tot - a.tot), n: keys.length };
+}
+function renderFind() {
+  const box = $("ecFind"), R = sfSearch(), safe = sf.mode === "safe";
+  const inMode = R.list.filter(x => !safe || x.s.every(y => y.d >= -SF_TOL));
+  const owners = [...new Map(inMode.flatMap(x => x.s.map(y => [y.X.key, y.X.I]))).entries()].sort((a, b) => a[1].name.localeCompare(b[1].name));
+  if (sf.who && !owners.some(([k]) => k === sf.who)) sf.who = "";
+  const hlAt = sf.hl ? inMode.findIndex(x => sfMoveId(x) === sf.hl) : -1;
+  if (hlAt >= 0) { sf.who = ""; if (hlAt >= 12) sf.all = true; }
+  const l = sf.who ? inMode.filter(x => x.s.some(y => y.X.key === sf.who)) : inMode, shown = sf.all ? l : l.slice(0, 12);
+  const pc = v => gPct(v) + "%";
+  const dl = d => { const v = d * 100; return Math.abs(v) < 0.05 ? ["eq", "&plusmn;0"] : [v > 0 ? "up" : "dn", (v > 0 ? "+" : "&minus;") + (Math.abs(v) < 1 ? Math.abs(v).toFixed(1) : Math.round(Math.abs(v)))]; };
+  const ic = q => { const xi = echoByName(q.echo), si = setIconSrc(q.set);
+    return `<span class="bd-slot has">${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">?</span>`}<span class="cost">${q.cost}</span>${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</span>`; };
+  const en = q => { const xi = echoByName(q.echo); return bagBlank(q) ? "Empty slot" : esc(xi ? xi.n : "Cost " + q.cost + " echo"); };
+  const gr = g => g ? `<span class="sf-g">${gradePill(g)}<small>${pc(g[2])}</small></span>` : `<span class="sf-g"><small>-</small></span>`;
+  // an echo row opens to its full stats (dimmed: substats the resonator on that side doesn't use); open rows stay open
+  const WT = {}, wantOf = X => !X ? null : WT[X.key] !== undefined ? WT[X.key] : (WT[X.key] = (() => { try { return echoWants(X.I, X.b); } catch (e) { return null; } })());
+  const CHEV = '<svg class="sf-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+  const det = (q, X, k) => { if (bagBlank(q)) return ["", "", ""]; const on = sf.open.has(k);
+    return [` role="button" tabindex="0" aria-expanded="${on}" data-sfo="${esc(k)}"`, CHEV, `<div class="sf-det${on ? " on" : ""}" data-sfd="${esc(k)}"><div>${echoStatsHTML(q, wantOf(X), true)}</div></div>`]; };
+  const side = (y, k) => { const [c, t] = dl(y.d), d0 = det(y.give, y.X, k + "|out"), d1 = det(y.get, y.X, k + "|in");
+    return `<div class="sf-side">
+      <div class="sf-who">${avatar(avName(y.X.I), y.X.I.q)}<span class="sf-nm"><b>${esc(y.X.I.name)}</b><small data-tip="Their build's usefulness: the average of their five echo grades">Build ${pc(y.X.use)} &rarr; ${pc(y.u)}</small></span><span class="sf-d ${c}">${t}</span></div>
+      <div class="sf-ec out"${d0[0]}>${ic(y.give)}<span class="sf-en"><small>Gives</small><b>${en(y.give)}</b></span>${gr(y.g0)}${d0[1]}</div>${d0[2]}
+      <div class="sf-ec in"${d1[0]}>${ic(y.get)}<span class="sf-en"><small>Gets</small><b>${en(y.get)}</b></span>${gr(y.g1)}${d1[1]}</div>${d1[2]}</div>`; };
+  // a bag move: the resonator on the left, the bag on the right (it gives the echo and gets back the one it replaces)
+  const bagCard = (x, a, tt) => { const k = sfMoveId(x), b0 = det(a.get, null, k + "|1|out"), b1 = det(a.give, null, k + "|1|in");
+    return `<div class="sf-card${sf.hl && k === sf.hl ? " hl" : ""}" data-sfk="${esc(k)}">${side(a, k + "|0")}
+      <div class="sf-mid"><span class="sf-swap bag">${BAG_SVG}</span><b class="sf-tot up">${tt}</b><small>from your bag</small>
+        <button class="btn-sm go" data-sfb="${x.bag}|${esc(a.X.key)}|${a.i}" data-tip="Put this echo from your bag on ${esc(a.X.I.name)}. ${bagBlank(a.give) ? "" : "The echo it replaces goes into your bag. "}Stats you typed on their build move by what the change does.">Equip</button></div>
+      <div class="sf-side bag">
+        <div class="sf-who"><span class="sf-bag">${BAG_SVG}</span><span class="sf-nm"><b>Your bag</b><small>Echoes you aren't wearing</small></span></div>
+        <div class="sf-ec out"${b0[0]}>${ic(a.get)}<span class="sf-en"><small>Gives</small><b>${en(a.get)}</b></span>${b0[1]}</div>${b0[2]}
+        <div class="sf-ec in"${b1[0]}>${bagBlank(a.give) ? `<span class="bd-slot none"><span class="plus">-</span></span><span class="sf-en"><small>Gets</small><b>Nothing</b></span>` : `${ic(a.give)}<span class="sf-en"><small>Gets</small><b>${en(a.give)}</b></span>${b1[1]}`}</div>${b1[2]}</div></div>`; };
+  const cards = shown.map(x => { const [a, b] = x.s, [tc, tt] = dl(x.tot), id = x.s.map(y => y.X.key + "." + y.i).join("~");
+    if (x.bag != null) return bagCard(x, a, tt);
+    return `<div class="sf-card">${side(a, id + "|0")}
+      <div class="sf-mid"><span class="sf-swap">${SWAP_SVG}</span><b class="sf-tot ${tc}">${tt}</b><small>in total</small>
+        <button class="btn-sm go" data-sf="${esc(a.X.key)}|${a.i}|${esc(b.X.key)}|${b.i}" data-tip="Trade these two echoes on both builds. Stats you typed on them move by what the trade changes.">Equip swap</button></div>
+      ${side(b, id + "|1")}</div>`; }).join("");
+  const more = l.length > shown.length ? `<button class="btn-sm rk-more" data-sfall>Show all ${l.length}</button>` : sf.all && l.length > 12 ? `<button class="btn-sm rk-more" data-sfall>Show top 12</button>` : "";
+  const filter = owners.length > 1 ? csel('id="sfWho"', [["", "All resonators"], ...owners.map(([k, I]) => [k, I.name])], sf.who,
+    { icon: k => k ? ICONS[avName(owners.find(o => o[0] === k)[1])] || "" : "", cls: "rk-who-sel" }) : "";
+  const help = "Echoes worth trading between two of your resonators, judged with the same usefulness grade as everywhere else. Each side shows their build's usefulness before and after the trade (the average of their five echo grades) and the grade each of the two echoes gets on them.\n\nOnly trades you can make in the game as your builds stand: the two echoes cost the same, every Sonata bonus both builds have stays (the game counts the same echo only once toward a set, so a trade that doubles one up is left out), each echo's main stat is one recommended for its new wearer, and main echoes (the first slot, whose Echo Skill they use) stay put. Two Rover elements never trade with each other.\n\nNobody loses: neither build drops by more than half a percent. Best overall: the biggest total gain, even when one side gives some up.\n\nEquip swap makes the trade on both builds, and Undo is right there. Echoes in your Bag (its own tab) are checked too, with the same rules: one that would do better on a resonator than an echo they wear shows with your bag on the other side, and equipping it puts the echo it replaces in the bag.\n\nClick an echo to open its full stats under it (open both sides to compare). Substats the resonator on that side doesn't use are dimmed; gold and purple values are high rolls.";
+  const empty = R.n < 2 && !BAG.length ? "Fill in echoes on at least two resonators' builds (Collection, then a character) and trades between them show up here."
+    : safe && R.list.length ? `No trade helps both sides right now. Best overall has ${R.list.length === 1 ? "one" : R.list.length} where one side gives a little up.`
+    : "No trade helps right now: each echo is already on the resonator it suits best, among the ones it could go to.";
+  box.innerHTML = `<div class="panel-head ph3"><h2 class="hq">Swap finder${qi(help)}</h2>${segSw("sfMode", [["safe", "Nobody loses"], ["all", "Best overall"]], sf.mode, "data-sfm")}<div class="ev-right"><span class="note">${l.length ? l.length + (l.length === 1 ? " trade" : " trades") : ""}</span>${filter}</div></div>
+    ${l.length ? `<div class="sf-list">${cards}</div>${more}` : `<div class="empty" style="text-align:center">${empty}</div>`}`;
+  segGo(box);
+  if (sf.hl) {   // opened from a link: bring that move into view (the highlight stays until the list is drawn again)
+    sf.hl = "";
+    const c = box.querySelector(".sf-card.hl");
+    if (c) setTimeout(() => c.scrollIntoView({ behavior: REDUCED ? "auto" : "smooth", block: "center" }), 120);
+  }
+}
+// stats typed on a build move by what a change to its echoes changes (C0: its worked-out stats before)
+function typedShift(key, bb, C0) {
+  const C1 = buildCalcFor(key, bb), d = k => { const a = parseFloat(C0[k]), b = parseFloat(C1[k]); return isFinite(a) && isFinite(b) ? b - a : 0; };
+  const moved = (v, dv, flat) => { const x = parseFloat(v); return v === "" || v == null || !isFinite(x) ? v : String(flat ? Math.round(x + dv) : +(x + dv).toFixed(1)); };
+  const st = bb.stats; if (!st) return;
+  ["hp", "atk", "def"].forEach(k => { if (k in st) st[k] = moved(st[k], d(k), true); });
+  ["er", "cr", "cd", "elem", "heal", "skillD", "basicD", "heavyD", "libD"].forEach(k => { if (k in st) st[k] = moved(st[k], d(k)); });
+}
+function sfToggle(r) {
+  const k = r.dataset.sfo, on = !sf.open.has(k), d = $("ecFind").querySelector(`[data-sfd="${CSS.escape(k)}"]`);
+  if (on) sf.open.add(k); else sf.open.delete(k);
+  r.setAttribute("aria-expanded", on); if (d) d.classList.toggle("on", on);
+}
+$("ecFind").addEventListener("click", e => { const r = e.target.closest("[data-sfo]"); if (r && !e.target.closest("button")) sfToggle(r); });
+$("ecFind").addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-sfo]")) { e.preventDefault(); sfToggle(e.target); } });
+$("ecFind").addEventListener("change", e => { if (e.target.id === "sfWho") { sf.who = e.target.value; sf.all = false; renderFind(); popIn($("ecFind").querySelectorAll(".sf-card")); } });
+$("ecFind").addEventListener("click", e => {
+  const m = e.target.closest("[data-sfm]");
+  if (m) { if (sf.mode !== m.dataset.sfm) { sf.mode = m.dataset.sfm; store.set("wuwa.sfMode", sf.mode); sf.all = false; renderFind(); popIn($("ecFind").querySelectorAll(".sf-card")); } return; }
+  if (e.target.closest("[data-sfall]")) { sf.all = !sf.all; renderFind(); if (sf.all) popIn($("ecFind").querySelectorAll(".sf-card")); return; }
+  const sb = e.target.closest("[data-sfb]");
+  if (sb) {   // a bag echo onto a build; the echo it replaces goes into the bag
+    const [n, k, i] = sb.dataset.sfb.split("|"), b = BUILDS[k], q = BAG[+n];
+    if (!b || !q || !b.echoes[+i]) return;
+    const was = { bag: JSON.stringify(BAG), e: JSON.stringify(b.echoes[+i]), st: JSON.stringify(b.stats || null) };
+    const old = b.echoes[+i], C0 = buildCalcFor(k, b), back = !bagBlank(old);
+    b.echoes[+i] = q; if (back) BAG[+n] = old; else BAG.splice(+n, 1);
+    typedShift(k, b, C0); buildSave(); bagSave(); renderFind(); popIn($("ecFind").querySelectorAll(".sf-card"));
+    const nm = x => { const xi = echoByName(x.echo); return xi ? xi.n : "the echo"; };
+    let who = k; try { who = buildInfoFor(k, b).name; } catch (er) { }
+    undoBar(`${nm(q)} is on ${who}${back ? ", " + nm(old) + " went into your bag" : ""}`, () => {
+      const b2 = BUILDS[k]; if (!b2) return;
+      b2.echoes[+i] = JSON.parse(was.e); const st = JSON.parse(was.st); if (st) b2.stats = st;
+      BAG.splice(0, BAG.length, ...JSON.parse(was.bag).map(fixVals)); buildSave(); bagSave();
+      if (state.view === "echoes" && ecTab.t === "find") { renderFind(); popIn($("ecFind").querySelectorAll(".sf-card")); }
+    });
+    return;
+  }
+  const s = e.target.closest("[data-sf]"); if (!s) return;
+  const [ka, ia, kb, ib] = s.dataset.sf.split("|"), A = BUILDS[ka], Z = BUILDS[kb];
+  if (!A || !Z || !A.echoes[ia] || !Z.echoes[ib]) return;
+  const was = { a: JSON.stringify(A.echoes[ia]), z: JSON.stringify(Z.echoes[ib]), sa: JSON.stringify(A.stats || null), sz: JSON.stringify(Z.stats || null) };
+  const qa = A.echoes[ia], qz = Z.echoes[ib], CA = buildCalcFor(ka, A), CZ = buildCalcFor(kb, Z);
+  A.echoes[ia] = qz; Z.echoes[ib] = qa;
+  typedShift(ka, A, CA); typedShift(kb, Z, CZ);
+  buildSave(); renderFind(); popIn($("ecFind").querySelectorAll(".sf-card"));
+  const nm = q => { const xi = echoByName(q.echo); return xi ? xi.n : "the echoes"; }, who = k => { try { return buildInfoFor(k, BUILDS[k]).name; } catch (er) { return k; } };
+  undoBar(`Swapped ${nm(qa)} and ${nm(qz)} between ${who(ka)} and ${who(kb)}`, () => {
+    const a2 = BUILDS[ka], z2 = BUILDS[kb]; if (!a2 || !z2) return;
+    a2.echoes[ia] = JSON.parse(was.a); z2.echoes[ib] = JSON.parse(was.z);
+    const sa = JSON.parse(was.sa), sz = JSON.parse(was.sz); if (sa) a2.stats = sa; if (sz) z2.stats = sz;
+    buildSave(); if (state.view === "echoes" && ecTab.t === "find") { renderFind(); popIn($("ecFind").querySelectorAll(".sf-card")); }
+  });
+});
+$("ecFind").addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-sfall]")) { e.preventDefault(); e.target.click(); } });
+
+// ---------- Transducer: the best echo to reroll right now, and its odds. A Transducer rerolls the unlocked substats of a
+// fully tuned 5-star echo (new stats and values, as when tuning; never one it already has locked); locking 2 or fewer costs
+// 1, 3 costs 2, 4 costs 3, and the old substats can be kept, so an echo never gets worse. The odds are exact: a grade is
+// the sum of what each substat is worth to its wearer, so every possible reroll is counted, not sampled.
+const TD_COST = k => k <= 2 ? 1 : k - 1;                     // Transducers for k locked substats
+const TD_CORAL = n => n <= 2 ? 30 * n : 60 + 60 * (n - 2);   // Afterglow Coral for n, the version's 2 discounted ones first
+const td = { who: "", all: false };
+// pulls per 5-star on average, from the pity model (the Planner's odds)
+const avgPulls5 = (() => { let s = 1, e = 0; for (let n = 1; n <= HARD5; n++) { const p = rate5(n); e += n * s * p; s *= 1 - p; if (s < 1e-9) break; } return e; })();
+// what each substat is worth to a resonator: T[k][i] = the grade points of value ROLLS[k][i] on its own
+function tdTable(x) {
+  const ks = Object.keys(ROLLS), list = [];
+  ks.forEach(k => ROLLS[k].forEach((v, i) => list.push({ k, i, q: { cost: 1, lv: 25, main: "", mainV: "", set: "", echo: "", subs: [{ k, v: String(v) }, { k: "", v: "" }, { k: "", v: "" }, { k: "", v: "" }, { k: "", v: "" }] } })));
+  const T = {}; ks.forEach(k => { T[k] = ROLLS[k].map(() => 0); });
+  try {
+    const fit = adviseEchoes(x.I.name, Object.assign({}, x.b, { echoes: list.map(y => y.q), real: x.b.echoes }), x.kit, x.P);
+    list.forEach((y, n) => { const f = fit.find(z => z.i === n); T[y.k][y.i] = f && isFinite(f.score) ? f.score : 0; });
+  } catch (e) { }
+  return T;
+}
+// every lock choice for one echo (lock its best k substats, k = 0..4), with the exact odds of each
+// the chance a reroll's result (P: odds per bin over the locked part's Ls) is worth x or more
+function tdAt(P, Ls, x) { let s = 0; for (let b = 0; b < P.length; b++) if (P[b] && Math.min(1, Ls + b * 0.01) >= x - 1e-9) s += P[b]; return s; }
+// how much a plan is worth: expected gain per Coral, times how much likelier it is than farming a fresh echo
+const tdScore = p => p.eG / TD_CORAL(p.cost) * Math.min(50, Math.max(1, p.edge));
+function tdPlans(q, T) {
+  const BIN = 0.01, NB = 160, ks = Object.keys(ROLLS);
+  const subs = q.subs.filter(s => s.k && ROLLS[s.k] && parseFloat(s.v) > 0).map(s => ({ k: s.k, v: s.v, c: T[s.k][rollIdx(s.k, parseFloat(s.v))] || 0 }));
+  if (subs.length < 5) return [];
+  subs.sort((a, b) => b.c - a.c);
+  const S0 = Math.min(1, subs.reduce((a, s) => a + s.c, 0));
+  const out = [];
+  let fresh = null;   // locking nothing is the same as a freshly farmed echo: its odds are the yardstick
+  for (let k = 0; k <= 4; k++) {
+    const L = subs.slice(0, k), Ls = L.reduce((a, s) => a + s.c, 0), pool = ks.filter(t => !L.some(s => s.k === t)), m = 5 - k;
+    // D[c][b]: chosen c of the pool so far, worth b bins (each set of stats counted once, values by their odds)
+    let D = Array.from({ length: m + 1 }, () => new Float64Array(NB)); D[0][0] = 1;
+    pool.forEach(t => {
+      const o = rollOdds(t), tot = o.reduce((a, y) => a + y, 0), N = D.map(a => a.slice());
+      for (let c = 0; c < m; c++) for (let b = 0; b < NB; b++) {
+        const w = D[c][b]; if (!w) continue;
+        T[t].forEach((val, i) => { const nb = Math.min(NB - 1, b + Math.round(val / BIN)); N[c + 1][nb] += w * o[i] / tot; });
+      }
+      D = N;
+    });
+    const all = nCk(pool.length, m), dist = D[m], P = Array.from(dist, x => x / all);
+    if (k === 0) fresh = P;
+    const cur = ECHO_GRADES.find(g => S0 >= g[0] - 1e-9), up = ECHO_GRADES.slice().reverse().find(g => g[0] > S0 + 1e-9);
+    let pUp = 0, eG = 0, pGr = 0;
+    for (let b = 0; b < NB; b++) {
+      const p = dist[b] / all; if (!p) continue;
+      const S = Math.min(1, Ls + b * BIN);
+      if (S > S0 + 0.005) { pUp += p; eG += p * (S - S0); }
+      if (up && S >= up[0] - 1e-9) pGr += p;
+    }
+    // vs farming: the typical result when it improves (target), how often this reroll gets there (pT) and how often a
+    // fresh echo is that good (pF). edge = how many times likelier the Transducer is
+    const target = pUp ? S0 + eG / pUp : S0, pT = pUp ? tdAt(P, Ls, target) : 0, pF = Math.max(1e-7, tdAt(fresh, 0, target));
+    out.push({ k, lock: L, roll: subs.slice(k), cost: TD_COST(k), S0, pUp, eG, pGr, cur, up, P, Ls, target, pT, pF, edge: pUp ? pT / pF : 0 });
+  }
+  return out;
+}
+function tdSearch() {
+  const out = [], B = buildCtx(), TT = {}, Tof = x => TT[x.key] || (TT[x.key] = tdTable(x));
+  const full = q => echoLv(q) >= 25 && q.subs.filter(s => s.k && parseFloat(s.v) > 0).length === 5;
+  // the best lock choice: the most gain per Afterglow Coral spent (fewer Transducers when it's close)
+  const pick = plans => plans.slice().sort((a, c) => tdScore(c) - tdScore(a) || a.cost - c.cost)[0];
+  Object.values(B).forEach(x => x.b.echoes.forEach((q, i) => {
+    if (!full(q)) return;
+    const plans = tdPlans(q, Tof(x)).filter(p => p.eG > 1e-6);
+    if (plans.length) out.push({ key: x.key, i, q, I: x.I, g: x.GR[i], plans, best: pick(plans) });
+  }));
+  // bag echoes: graded for the resonator they suit best, as on the Bag tab (one whose recommended main stats include theirs, if any)
+  const FB = BAG.some(full) ? bagFits(B) : [];
+  BAG.forEach((q, n) => {
+    const f = full(q) && FB[n] && FB[n][0]; if (!f) return;
+    const plans = tdPlans(q, Tof(f.x)).filter(p => p.eG > 1e-6);
+    if (plans.length) out.push({ bag: n, key: f.x.key, i: -1, q, I: f.x.I, g: gradeOf(f.s), plans, best: pick(plans) });
+  });
+  return out.sort((a, b) => tdScore(b.best) - tdScore(a.best));
+}
+function renderTd() {
+  const box = $("ecTd"), all = tdSearch();
+  const owners = [...new Map(all.map(x => [x.key, x.I])).entries()].sort((a, b) => a[1].name.localeCompare(b[1].name));
+  if (td.who && !owners.some(([k]) => k === td.who)) td.who = "";
+  const l = td.who ? all.filter(x => x.key === td.who) : all, shown = td.all ? l : l.slice(0, 10);
+  const pc = v => gPct(v) + "%", p1 = v => v * 100 < 1 && v > 0 ? "<1%" : Math.round(v * 100) + "%";
+  const pulls = c => +(c / AG_TIDE).toFixed(2), share = c => c / AG_TIDE / avgPulls5;
+  const fv = (k, v) => /F$/.test(k) ? fmt(Math.round(num(v))) : (+num(v).toFixed(1)) + "%";
+  const chip = (s, lk) => `<span class="td-sub ${lk ? "lk" : "rr"}">${lk ? LOCK_SVG : ""}${esc(subLabel(s.k))} <b>${fv(s.k, s.v)}</b></span>`;
+  const slot = q => { const xi = echoByName(q.echo), si = setIconSrc(q.set);
+    return `<span class="bd-slot has">${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">?</span>`}<span class="cost">${q.cost}</span>${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</span>`; };
+  const en = q => { const xi = echoByName(q.echo); return esc(xi ? xi.n : "Cost " + q.cost + " echo"); };
+  const planTip = x => x.plans.map(p => `Lock ${p.k}${p.k === x.best.k ? " (this one)" : ""}: ${p.cost} Transducer${p.cost > 1 ? "s" : ""}, ${p1(p.pUp)} chance it improves, +${(p.eG * 100).toFixed(1)}% on average`).join("\n");
+  // vs farming: how many times likelier the reroll is to reach its typical result than a freshly farmed echo
+  const edge = (x, p) => { const e = Math.round(p.edge), cls = e >= 20 ? "hi" : e >= 8 ? "mid" : "lo";
+    return `<span class="td-edge ${cls}" data-tip="${esc(`${p.k ? "Keep " + p.lock.map(z => subLabel(z.k) + " " + (/F$/.test(z.k) ? fmt(Math.round(num(z.v))) : (+num(z.v).toFixed(1)) + "%")).join(" + ") + " and reroll the rest" : "Reroll all 5"}:
+${p1(p.pUp)} chance it gets better at all
+${p1(p.pT)} chance it gets really good (${gPct(p.target)}% or more for ${x.I.name})
+
+Farm a brand new echo instead: really good only 1 in ${fmt(Math.round(1 / p.pF))} times.
+
+${e > 1 ? "So the reroll is " + e + " times likelier to get you a really good echo. The rarer the rolls you keep, the more a Transducer is worth it." : "So rerolling is no better than farming: farm a new one and save the Coral."}`)}">${e > 1 ? e + "&times;" : "&asymp;"} vs farming</span>`; };
+  const rows = shown.map((x, j) => { const p = x.best, c = TD_CORAL(p.cost), when = p.pUp ? p.eG / p.pUp : 0;
+    return `<div class="td-row" role="button" tabindex="0" ${x.bag != null ? `data-tdb="${x.bag}" title="Open it in your bag"` : `data-tdk="${esc(x.key)}|${x.i}" title="Open ${esc(x.I.name)}'s build"`}>
+      <span class="rk-n">${j + 1}</span>${slot(x.q)}
+      <span class="td-nm"><b>${en(x.q)}</b>${x.bag != null ? `<span class="td-who"><span class="td-bag" data-tip="In your bag. Graded for ${esc(x.I.name)}, whom it suits best.">${BAG_SVG}</span>` : `<span class="td-who">`}${avatar(avName(x.I), x.I.q)}<span class="td-whon">${esc(x.I.name)}</span>${gradePill(x.g)}</span></span>
+      <span class="td-plan"><span class="td-subs">${p.lock.map(s => chip(s, true)).join("")}${p.roll.map(s => chip(s, false)).join("")}</span>
+        <small>${p.k ? "Lock " + p.k + ", reroll " + (5 - p.k) : "Reroll all 5"}${qi(planTip(x))}${edge(x, p)}</small></span>
+      <span class="td-odds"><b>${p1(p.pUp)}</b><small>chance it improves</small></span>
+      <span class="td-gain" data-tip="When the reroll improves it, its grade goes up by ${(when * 100).toFixed(1)}% on average (about ${(when * 20).toFixed(1)}% for ${esc(x.I.name)}'s whole build${x.bag != null ? " if they wore it" : ""}). ${p.up ? p1(p.pGr) + " of rerolls take it to " + p.up[1] + " or better." : ""}"><b>+${(when * 100).toFixed(1)}%</b><small>${p.up ? `${p1(p.pGr)} to reach ${p.up[1]}` : "when it does"}</small></span>
+      <span class="td-cost" data-tip="${p.cost} Transducer${p.cost > 1 ? "s" : ""}: ${c} Afterglow Coral at this version's prices (the 2 discounted ones first), the same as ${pulls(c)} pulls, about ${p1(share(c))} of a 5-star on average. At full price: ${60 * p.cost} Coral, ${pulls(60 * p.cost)} pulls."><b>${p.cost}&times;</b><small>${c} Coral${DOT}${pulls(c)} pulls</small></span></div>`; }).join("");
+  const more = l.length > shown.length ? `<button class="btn-sm rk-more" data-tdall>Show all ${l.length}</button>` : td.all && l.length > 10 ? `<button class="btn-sm rk-more" data-tdall>Show top 10</button>` : "";
+  const filter = owners.length > 1 ? csel('id="tdWho"', [["", "All resonators"], ...owners.map(([k, I]) => [k, I.name])], td.who,
+    { icon: k => k ? ICONS[avName(owners.find(o => o[0] === k)[1])] || "" : "", cls: "rk-who-sel" }) : "";
+  const ag = invAg();
+  const tile = (v, s, tip) => `<span class="rk-st tdr-st"${tip ? ` data-tip="${esc(tip)}"` : ""}><b>${v}</b><small>${s}</small></span>`;
+  const tiles = `<div class="rk-sum">${tile("30 Coral", "1 discounted = " + pulls(30) + " pulls", "Each version the shop sells 2 Transducers for 30 Afterglow Coral each, then up to 99 more for 60. Spent on pulls instead, " + AG_TIDE + " Coral buy a Tide.")}
+    ${tile("60 Coral", "after that = " + pulls(60) + " pulls")}
+    ${tile(Math.round(avgPulls5) + " pulls", "per 5-star on average", "From the in-game Convene odds, as in the Planner: 30 Coral is about " + p1(share(30)) + " of a 5-star, 60 Coral about " + p1(share(60)) + ".")}
+    ${ag != null ? tile(fmt(ag) + " Coral", "you have = " + fmt(Math.floor(ag / AG_TIDE)) + " pulls", "Your Afterglow Coral from Inventory (Collection).") : ""}${filter ? `<span class="rk-fl">${filter}</span>` : ""}</div>`;
+  const help = "Where a Transducer does the most good right now, and how likely it is to pay off.\n\nA Transducer rerolls the substats you don't lock on a fully tuned (+25) 5-star echo: each unlocked slot gets a new random stat and value, as when tuning. Locking 2 or fewer costs 1 Transducer, 3 costs 2, 4 costs 3, and you can keep the old substats if the new ones are worse, so the echo never loses (the Transducers are spent either way).\n\nFor every echo on your builds (and in your Bag, for whoever it suits best) the app tries locking its best 0 to 4 substats and counts every possible reroll with the game's odds (any stat is equally likely, values from the published roll odds). The chance is how often the echo comes out better for whoever wears it; the gain is how much its grade goes up on average when it does. The echoes are ranked by expected gain per Coral, weighted by how much likelier the reroll is to pay off than farming a fresh echo (the 'vs farming' tag): an echo with rare rolls to lock (high Crit Rate and Crit DMG, say) is hard to replace and worth a Transducer, while one you'd easily beat by farming ranks low even if a reroll would help it. Each shows its best lock choice: hover the ? for the others.\n\nThe Coral prices assume this version's 2 discounted Transducers are still there. Next to them is what the same Coral would buy in pulls (" + AG_TIDE + " Coral a Tide) and how much of a 5-star that is on average.";
+  box.innerHTML = `<div class="panel-head"><h2 class="hq">Transducer${qi(help)}</h2><span class="note">${l.length ? l.length + (l.length === 1 ? " echo" : " echoes") + " to reroll" : ""}</span></div>
+    ${tiles}${l.length ? `<div class="tdr-list">${rows}</div>${more}` : `<div class="empty" style="text-align:center">No fully tuned echoes yet. Transducers only work on +25 5-star echoes: set your echoes' levels on their builds (or add them to your Bag) and they show up here.</div>`}`;
+}
+$("ecTd").addEventListener("change", e => { if (e.target.id === "tdWho") { td.who = e.target.value; td.all = false; renderTd(); popIn($("ecTd").querySelectorAll(".td-row")); } });
+$("ecTd").addEventListener("click", e => {
+  if (e.target.closest("[data-tdall]")) { td.all = !td.all; renderTd(); if (td.all) popIn($("ecTd").querySelectorAll(".td-row")); return; }
+  if (e.target.closest(".qi, .dd")) return;
+  const g = e.target.closest("[data-tdb]");
+  if (g) { bag.sel = +g.dataset.tdb; ecTab.t = "bag"; store.set("wuwa.ecTab", "bag"); renderEchoPage(); popIn(document.querySelectorAll(EC_POP.bag)); return; }
+  const c = e.target.closest("[data-tdk]"); if (!c) return;
+  const [key, i] = c.dataset.tdk.split("|");
+  bld.key = key; bld.b = null; bld.slot = +i; bld.flash = +i;
+  location.hash = "#build/" + key;
+});
+$("ecTd").addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-tdk], [data-tdb]")) { e.preventDefault(); e.target.click(); } });
+
+// ---------- Bag: echoes you own but aren't wearing. Edited like a build's echo; the Swap Finder and Transducer check them too.
+const bag = { sel: 0 };
+const BAG_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-1.2 12.1a1 1 0 0 1-1 .9H7.2a1 1 0 0 1-1-.9L5 8z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></svg>';
+const bagBlank = q => !q || (!q.echo && !(q.subs || []).some(s => s.k));
+const gradeOf = s => { const g = ECHO_GRADES.find(t => s >= t[0] - 1e-9); return [g[1], g[2], s]; };
+const gradeCut = n => ECHO_GRADES.find(t => t[1] === n)[0];
+// a grade score as a whole %, rounded down so it always matches its grade (41.6% is Usable, so "41%", not "42%")
+const gPct = v => Math.floor(v * 100 + 1e-9);
+// ---------- an echo's full stats (main stats, substats coloured by how good the roll is, the ones the wearer doesn't use
+// dimmed): the Swap Finder's open rows and the hover cards on Best Builds
+const subTier = (k, v) => { const R = ROLLS[k]; if (!R || !(v > 0)) return 0; let bi = 0; R.forEach((x, j) => { if (Math.abs(x - v) < Math.abs(R[bi] - v)) bi = j; }); return simTier({ k, i: bi, L: R.length }); };
+const statLbl = k => { try { return k.indexOf("el:") === 0 ? k.slice(3) + " DMG" : subLabel(k); } catch (e) { return k; } };
+function echoStatsHTML(q, want, top) {
+  const lv = echoLv(q), cap = subCap(q), sec = SECOND[q.cost], W = want && Object.keys(want).length ? want : null;
+  const mv = q.mainV !== "" && q.mainV != null ? q.mainV : q.main ? mainAt(q, q.main) : "";
+  const fv = (k, v) => /F$/.test(k) ? fmt(Math.round(num(v))) : (+num(v).toFixed(1)) + "%";
+  const subs = (q.subs || []).filter(x => x.k && parseFloat(x.v) > 0);
+  const row = (l, v, c) => `<div class="ecs-row${c ? " " + c : ""}"><span>${esc(l)}</span><b>${v}</b></div>`;
+  return `<div class="ecs">${top ? `<div class="ecs-top">${esc(q.set || "No Sonata set")}${DOT}+${lv}</div>` : ""}
+    ${q.main ? row(statLbl(q.main), mv === "" ? "-" : mv + "%", "main") : ""}${sec ? row(statLbl(sec[0]), fmt(+(q.secV || secAt(q))), "main sec") : ""}
+    ${subs.length ? `<div class="ecs-subs">${subs.map(x => row(statLbl(x.k), fv(x.k, x.v), "t" + subTier(x.k, num(x.v)) + (W && !W[x.k] ? " off" : ""))).join("")}</div>` : `<div class="ecs-note">No substats filled in</div>`}
+    ${subs.length && subs.length < cap ? `<div class="ecs-note">${cap - subs.length} more not filled in</div>` : ""}${cap < 5 ? `<div class="ecs-note">${5 - cap} more unlock by +25</div>` : ""}</div>`;
+}
+function echoHeadHTML(q) {
+  const xi = echoByName(q.echo), si = setIconSrc(q.set);
+  return `<div class="ecs-head"><span class="bd-slot has">${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">?</span>`}<span class="cost">${q.cost}</span>${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</span>
+    <span class="ecs-nm"><b>${esc(xi ? xi.n : "Cost " + q.cost + " echo")}</b><small>${esc(q.set || "No Sonata set")}${DOT}+${echoLv(q)}</small></span></div>`;
+}
+// the floating card: above what you point at (below when there's no room), gone on scroll, click or leaving
+const ecPop = (() => {
+  const el = document.createElement("div"); el.className = "ecp"; el.setAttribute("aria-hidden", "true"); document.body.appendChild(el);
+  let cur = null;
+  const hide = () => { cur = null; el.classList.remove("on"); };
+  const show = (a, html) => {
+    if (cur === a) return; cur = a; el.innerHTML = html;
+    const r = a.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight;
+    let y = r.top - h - 10; if (y < 8) y = r.bottom + 10;
+    el.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + "px"; el.style.top = y + "px";
+    el.classList.add("on");
+  };
+  window.addEventListener("scroll", hide, true); window.addEventListener("hashchange", hide); document.addEventListener("mousedown", hide, true);
+  return { show, hide, get cur() { return cur; } };
+})();
+// every build once: who they are, their kit and stat parts, and their echo grades
+function buildCtx() {
+  const B = {};
+  Object.keys(BUILDS).forEach(key => {
+    const b = BUILDS[key];
+    if (!b || !Array.isArray(b.echoes) || b.echoes.length < 2) return;
+    try {
+      const I = buildInfoFor(key, b), kit = Object.assign({}, EC.kits[nameKey(I.name)] || defaultKit(I.name), { el: I.el });
+      const P = bParts(I.name, b, kit, I.wr), GR = echoGrades(I, b);
+      B[key] = { key, b, I, kit, P, GR, use: GR.reduce((a, g) => a + (g ? g[2] : 0), 0) / 5, rover: /^Rover \(/.test(I.name) };
+    } catch (e) { }
+  });
+  return B;
+}
+// the builds with at least one graded echo: the Swap Finder's moves (and Home's) leave empty build cards alone
+function gradedCtx() { const B0 = buildCtx(), B = {}; Object.keys(B0).forEach(k => { if (B0[k].GR.some(g => g)) B[k] = B0[k]; }); return B; }
+// is an echo's main stat one recommended for them at its cost (no guide: any)
+const mainFits = (x, q) => { const r = recMains(x.I.name, x.I.el, +q.cost); return !r.length || r.includes(q.main); };
+// a change keeps every Sonata bonus the build had (the same echo twice counts once)
+const sfKeeps = (before, after) => { const S1 = setSummary(after); return setSummary(before).every(s => S1.some(t => t.n === s.n && t.on >= s.on)); };
+// and doesn't put a second copy of an echo on it
+const sfNoDup = (before, after) => { const d0 = dupEchoes(before); return dupEchoes(after).every(n => d0.includes(n)); };
+// each bag echo graded for every resonator (one pass per build): F[n] = [{ x, s, ok }], the ones whose recommended
+// main stats include its main stat (ok) first, then by grade
+function bagFits(B) {
+  const F = BAG.map(() => []);
+  if (!BAG.length) return F;
+  Object.values(B).forEach(x => {
+    let fit = null;
+    try { fit = adviseEchoes(x.I.name, Object.assign({}, x.b, { echoes: BAG, real: x.b.echoes }), x.kit, x.P); } catch (e) { }
+    BAG.forEach((q, n) => {
+      if (!q.subs.some(s => s.k && parseFloat(s.v) > 0)) return;
+      const f = fit && fit.find(y => y.i === n); if (!f || !isFinite(f.score)) return;
+      const main = mainFits(x, q), set = !q.set || setSummary(x.b.echoes).some(t => t.n === q.set) || !!recSets(x.I.name)[q.set];
+      F[n].push({ x, s: f.score, main, set, ok: main && set });
+    });
+  });
+  F.forEach(l => l.sort((a, b) => b.ok - a.ok || b.set - a.set || b.main - a.main || b.s - a.s));
+  return F;
+}
+// bag echoes worth wearing: the best slot on each resonator where one does better than the echo there (same cost, not
+// the main echo, a recommended main stat, a Sonata set they use, every set bonus kept, no second copy), graded again on
+// the changed build
+function bagMoves(B) {
+  if (!BAG.length) return [];
+  const F = bagFits(B), cand = [], out = [];
+  BAG.forEach((q, n) => {
+    const top = {};
+    F[n].forEach(f => {
+      if (!f.main || !f.set) return;
+      const x = f.x;
+      x.b.echoes.forEach((o, i) => {
+        if (i === 0 || +o.cost !== +q.cost) return;
+        const g0 = x.GR[i]; if (!g0 && !bagBlank(o)) return;
+        const est = (f.s - (g0 ? g0[2] : 0)) / 5; if (est <= 0.002) return;
+        const nE = x.b.echoes.slice(); nE[i] = q;
+        if (!sfKeeps(x.b.echoes, nE) || !sfNoDup(x.b.echoes, nE)) return;
+        if (!top[x.key] || est > top[x.key].est) top[x.key] = { n, q, x, i, est, nE };
+      });
+    });
+    Object.values(top).forEach(c => cand.push(c));
+  });
+  cand.sort((a, b) => b.est - a.est);
+  cand.slice(0, 80).forEach(c => {
+    try {
+      const x = c.x, bN = Object.assign({}, x.b, { echoes: c.nE }), G = echoGrades(buildInfoFor(x.key, bN), bN);
+      const u = G.reduce((a, g) => a + (g ? g[2] : 0), 0) / 5, d = u - x.use;
+      if (d > 0.002) out.push({ bag: c.n, s: [{ X: x, i: c.i, give: x.b.echoes[c.i], get: c.q, g0: x.GR[c.i], g1: G[c.i], u, d }], tot: d });
+    } catch (er) { }
+  });
+  return out;
+}
+// bag echoes with nowhere to go: fully levelled (+25, all five substats in, so nothing better can roll), not an upgrade for
+// any build, not a better copy of an echo someone uses as their main echo, and below Good for everyone whose Sonata set
+// and main stat it fits. In the game they're EXP material for levelling other echoes. Map: bag index -> { best fit }
+function bagDiscards(B, moves, rer) {
+  const out = new Map(); if (!BAG.length) return out;
+  const TT = {};
+  const F = bagFits(B), up = new Set(moves.map(m => m.bag)), cut = gradeCut("Good") - 1e-9;
+  BAG.forEach((q, n) => {
+    if (up.has(n) || !q.echo || echoLv(q) < 25 || q.subs.filter(x => x.k && parseFloat(x.v) > 0).length < 5) return;
+    const best = F[n].find(f => f.ok) || null;
+    if (best && best.s >= cut) return;
+    if (F[n].some(f => f.main && f.x.b.echoes[0] && f.x.b.echoes[0].echo === q.echo && (!f.x.GR[0] || f.s > f.x.GR[0][2]))) return;
+    // rare rolls worth keeping: locked and rerolled with a Transducer, a fair chance (15%+) it beats the weakest echo of its
+    // cost on the build it fits best, and 5+ times likelier than farming a fresh one that good
+    if (best && rer) try {
+      const plans = tdPlans(q, TT[best.x.key] || (TT[best.x.key] = tdTable(best.x))).filter(p => p.eG > 1e-6);
+      const p = plans.sort((a, c) => tdScore(c) - tdScore(a))[0];
+      const w = best.x.b.echoes.map((o, i) => ({ o, i, g: best.x.GR[i] })).filter(z => { if (!(z.i > 0 && +z.o.cost === +q.cost && z.g)) return false; const nE = best.x.b.echoes.slice(); nE[z.i] = q; return sfKeeps(best.x.b.echoes, nE) && sfNoDup(best.x.b.echoes, nE); }).sort((a, c) => a.g[2] - c.g[2])[0];
+      const pB = p && w ? tdAt(p.P, p.Ls, w.g[2] + 0.005) : 0;
+      if (p && w && pB >= .15 && p.edge >= 5) { rer.set(n, { best, p, w, pB }); return; }
+    } catch (e) { }
+    out.set(n, { best });
+  });
+  return out;
+}
+const RER_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20v-4h-4"/></svg>';
+const q0cost = q => "cost " + q.cost;
+const DIS_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/></svg>';
+// what the bag's echoes can do (upgrades for a build, and the ones with nowhere to go), worked out again only when the
+// builds or the bag change
+const bagMemo = { key: "", v: null };
+function bagInfo() {
+  const key = JSON.stringify([BUILDS, BAG, !!(G8() && G8().chars)]);
+  if (bagMemo.key === key && bagMemo.v) return bagMemo.v;
+  const v = { moves: [], dis: new Map(), rer: new Map() };
+  try { const B = gradedCtx(); v.moves = bagMoves(B).sort((a, b) => b.tot - a.tot); v.dis = bagDiscards(B, v.moves, v.rer); } catch (e) { }
+  bagMemo.key = key; bagMemo.v = v; return v;
+}
+// the same echo twice: its echo, cost, set, level, main stat and every substat alike (substats in any order). Only once
+// it has an echo and a substat, so a half-filled one doesn't match another.
+const echoSig = q => !q || !q.echo || !(q.subs || []).some(x => x.k && parseFloat(x.v) > 0) ? ""
+  : [q.echo, +q.cost, q.set || "", echoLv(q), q.main, ...q.subs.filter(x => x.k).map(x => x.k + "=" + num(x.v)).sort()].join("|");
+// where else this bag echo is: other bag echoes and echoes worn on builds
+function bagDups(n) {
+  const sig = echoSig(BAG[n]), out = [];
+  if (!sig) return out;
+  BAG.forEach((q, j) => { if (j !== n && echoSig(q) === sig) out.push({ bag: j }); });
+  Object.keys(BUILDS).forEach(k => {
+    const b = BUILDS[k];
+    ((b && b.echoes) || []).forEach((q, i) => { if (echoSig(q) === sig) { let who = k; try { who = buildInfoFor(k, b).name; } catch (e) { } out.push({ who, i }); } });
+  });
+  return out;
+}
+const dupText = (D, x) => {
+  const where = D.map(d => d.bag != null ? `echo ${d.bag + 1} in your bag` : `the one ${d.who} is wearing`);
+  const list = where.length > 1 ? where.slice(0, -1).join(", ") + " and " + where[where.length - 1] : where[0];
+  return `This ${x ? x.n : "echo"} is exactly the same as ${list}: same set, level, main stat and substats. If you added it twice by mistake, remove one; if you really own two, you can ignore this.`;
+};
+function renderBag() {
+  const box = $("ecBag");
+  const help = "Echoes you own but aren't wearing. Add them the same way as on a build, and the app checks them too: the Swap Finder shows when one would do better on a resonator than an echo they wear, and the Transducer counts them for whoever they'd suit best.\n\nThe grade under each echo is for the resonator it suits best (their picture), among the ones who use its Sonata set and its main stat. Equipping one from the Swap Finder puts the echo it replaces in here.\n\nWith a reroll badge: worth a Transducer. It isn't an upgrade yet, but it has rolls you'd rarely farm again (5+ times likelier than a fresh echo to get that good after a reroll) and a fair chance (15%+) of beating an echo on the build it suits best once you lock them and reroll the rest, so keep it.\n\nGreyed out, with a bin: nowhere to go. It's +25 with all five substats in, it isn't an upgrade for any of your builds, and it's below Good for everyone whose Sonata set and main stat it fits, and its rolls are easy to get again. In the game you can feed it to an echo you're levelling as EXP material, then remove it here (Remove those does them all at once, and Undo brings them back). Only resonators with a build card are checked.";
+  const DIS = BAG.length ? bagInfo().dis : new Map(), RER = BAG.length ? bagInfo().rer : new Map();
+  const head = `<div class="panel-head"><h2 class="hq">Bag${qi(help)}</h2><div class="ev-right"><span class="note">${BAG.length ? BAG.length + (BAG.length === 1 ? " echo" : " echoes") : ""}${RER.size ? `${DOT}<span class="bg-rern">${RER.size} worth a Transducer</span>` : ""}${DIS.size ? `${DOT}<span class="bg-disn">${DIS.size} with nowhere to go</span>` : ""}</span>${DIS.size ? `<button class="btn-sm" data-gdis data-tip="Once you've used ${DIS.size === 1 ? "it" : "them"} as EXP material in the game, take ${DIS.size === 1 ? "it" : "them"} out of here too. Undo brings ${DIS.size === 1 ? "it" : "them"} back.">Remove ${DIS.size === 1 ? "it" : "those " + DIS.size}</button>` : ""}<button class="btn-sm go" data-gadd>Add echo</button></div></div>`;
+  if (!BAG.length) { box.innerHTML = head + `<div class="empty" style="text-align:center">Echoes you own but aren't wearing go here. Add one, and the Swap Finder and Transducer check it too.</div>`; return; }
+  bag.sel = Math.max(0, Math.min(BAG.length - 1, bag.sel | 0));
+  const F = bagFits(buildCtx()), on = y => DOT + "best on " + esc(y.x.I.name);
+  const slots = BAG.map((q, n) => {
+    const xi = echoByName(q.echo), si = setIconSrc(q.set), f = F[n][0], sel = n === bag.sel;
+    const done = q.echo && q.set && q.subs.slice(0, subCap(q)).every(s => s.k && s.v !== "" && s.v != null);
+    const dis = DIS.has(n), rr = RER.has(n), dup = bagDups(n).length;
+    return `<div class="bd-slotw ${sel ? "on" : ""}${dis ? " dis" : ""}"><button type="button" class="bd-slot ${xi ? "has" : ""} ${sel ? "on" : ""}" data-gslot="${n}" title="${esc((xi ? xi.n : "Echo " + (n + 1)) + (q.set ? DOT + q.set : "") + (dis ? DOT + "nowhere to go" : ""))}">
+      ${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">+</span>`}<span class="cost">${q.cost}</span>
+      ${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}${done ? "" : `<i class="todo"></i>`}${dup ? `<i class="dupw" aria-label="Possible duplicate">!</i>` : dis ? `<i class="disw" aria-label="Nowhere to go">${DIS_SVG}</i>` : rr ? `<i class="rerw" aria-label="Worth a Transducer">${RER_SVG}</i>` : ""}</button>
+      <span class="bg-on">${f ? avatar(avName(f.x.I), f.x.I.q, { title: "Suits " + f.x.I.name + " best" }) : ""}CV ${echoCV(q).toFixed(1)}</span>${f ? gradePill(gradeOf(f.s), on(f)) : `<span class="sim-grade sm none">-</span>`}</div>`;
+  }).join("") + `<div class="bd-slotw"><button type="button" class="bd-slot bg-add" data-gadd title="Add an echo"><span class="plus">+</span></button><span>Add</span></div>`;
+  const n = bag.sel, e = BAG[n], x = echoByName(e.echo), p = String(n), sec = SECOND[e.cost], f = F[n][0];
+  const gSel = (path, options, val, opts) => csel(`data-g="${path}"`, options, val, opts);
+  const setLabel = ([s, pc]) => [s, s + (pc === 3 ? " (3-piece)" : pc === 1 ? " (1-piece)" : "")];
+  const setOpts = [["", "No set"], ...SONATAS.filter(([s]) => !x || !(x.s || []).length || x.s.includes(s) || s === e.set).map(setLabel)];
+  const rar = f ? rarChipFor(e, echoWants(f.x.I, f.x.b), f.x.I.name) : echoRarity(e) ? rarChip(echoRarity(e)) : "";
+  const fits = F[n].slice(0, 6).map(y => `<span class="bg-fit${y.ok ? "" : " off"}"${y.ok ? "" : ` data-tip="${esc([y.set ? "" : `${y.x.I.name}'s build doesn't use ${e.set}, and their build guide doesn't list it.`, y.main ? "" : `${STAT_LABEL[e.main] || "Its main stat"} isn't a main stat recommended for ${y.x.I.name} on a ${e.cost}-cost echo.`].filter(Boolean).join(" "))}"`}>${avatar(avName(y.x.I), y.x.I.q)}<b>${esc(y.x.I.name)}</b>${gradePill(gradeOf(y.s))}<small>${gPct(y.s)}%</small></span>`).join("");
+  const D = bagDups(n);
+  box.innerHTML = head + `<div class="bd-slots">${slots}</div>
+    ${D.length ? `<p class="note warn bg-dup" style="margin:0 0 12px">${esc(dupText(D, x))}</p>` : ""}
+    ${RER.has(n) ? (r => { const fv = x => subLabel(x.k) + " " + (/F$/.test(x.k) ? fmt(Math.round(num(x.v))) : (+num(x.v).toFixed(1)) + "%"), wo = echoByName(r.w.o.echo);
+      return `<p class="note bg-rer">${RER_SVG}<span><b>Worth a Transducer, not the bin.</b> ${r.p.k ? `Its ${esc(r.p.lock.map(fv).join(" and "))} ${r.p.k === 1 ? "is a rare roll" : "are rare rolls"}: lock ${r.p.k === 1 ? "it" : "them"} and reroll the rest` : "Reroll it"}, and there's a ${Math.round(r.pB * 100)}% chance it beats ${esc(r.best.x.I.name)}'s ${esc(wo ? wo.n : "weakest " + q0cost(r.w.o) + " echo")} (${r.w.g[0]}, ${gPct(r.w.g[2])}%). That's ${Math.round(r.p.edge)} times likelier than farming a fresh echo that good. Its best plan is on the Transducer tab.</span></p>`; })(RER.get(n)) : ""}
+    ${DIS.has(n) ? (b => `<p class="note bg-dis">${DIS_SVG}<span><b>Nowhere to go.</b> It isn't an upgrade for any of your builds${b ? `, and its best fit is ${esc(b.x.I.name)}, where it's only ${gradeOf(b.s)[0]} (${gPct(b.s)}%)` : ", and nobody you've built uses its Sonata set with this main stat"}. In the game you can feed it to an echo you're levelling as EXP material, then remove it here.</span></p>`)(DIS.get(n).best) : ""}
+    <div class="bd-edit">
+      <div class="bd-left">
+        <button type="button" class="bd-pick ${x ? "has" : ""}" data-gpick="${n}" title="${x ? "Change echo" : "Select echo"}">${x && x.i ? `<img src="${esc(x.i)}" alt="">` : `<span class="plus">+</span>`}</button>
+        <div class="bd-ename">${x ? esc(x.n) : "Select Echo"}</div>
+        ${x ? `<span class="note">Cost ${e.cost}</span>` : `<div class="field"><span>Cost</span>${gSel(p + ".cost", [[4, "Cost 4"], [3, "Cost 3"], [1, "Cost 1"]], e.cost)}</div>`}
+        <div class="field"><span class="hq">Level${qi("The echo's level in the game. A substat unlocks every 5 levels: +5, +10, +15, +20 and +25. The main stat values follow the level.")}</span>${gSel(p + ".lv", ECHO_LV_OPTS, String(echoLv(e)))}</div>
+        <div class="field"><span>Sonata</span>${gSel(p + ".set", setOpts, e.set || "", { search: true, icon: setIconSrc })}</div>
+        <button class="btn-sm" data-gdel="${n}" style="margin-top:8px">Remove from bag</button>
+      </div>
+      <div>
+        <h3>Main stat</h3>
+        <div class="erow">${gSel(p + ".main", MAINS[e.cost].map(([k]) => [k, STAT_LABEL[k]]), e.main, { search: true })}${mainBox(e)}</div>
+        <div class="erow"><span class="fixed">${STAT_LABEL[sec[0]]}</span><span class="fixv" data-tip="Set by the echo's cost and level">${fmt(secAt(e))}</span></div>
+        <h3 class="bd-subh" style="margin-top:16px">Substats${f ? gradePill(gradeOf(f.s), on(f)) : ""}${rar}</h3>
+        ${e.subs.map((s, j) => j >= subCap(e) ? `<div class="erow"><div class="sub-lock">${LOCK_SVG}<span>Unlocks at +${(j + 1) * 5}</span></div></div>`
+          : `<div class="erow">${gSel(`${p}.subs.${j}.k`, subOptsFor(e, j), s.k, { search: true })}${gSel(`${p}.subs.${j}.v`, rollOpts(s.k, s.v), s.v === "" || s.v == null ? "" : String(num(s.v)))}</div>`).join("")}
+        ${fits ? `<h3 class="hq" style="margin-top:16px">Suits${qi("Who could wear this echo, best first: resonators whose build has a bonus of its Sonata set or whose build guide lists it, and whose recommended main stats at this cost include its main stat. The grade is how close its substats come to the best five substats for them.\n\nDimmed (only when fewer than six fit): the set or the main stat is wrong for them. Hover one to see which.")}</h3><div class="bg-fits">${fits}</div>` : ""}
+      </div>
+    </div>`;
+}
+// redraw after an edit: changed grades bounce, and the field that was changed keeps the focus
+function bagRedraw(path) {
+  const box = $("ecBag"), G = () => [...box.querySelectorAll(".bd-slotw .sim-grade, .bd-subh .sim-grade")], old = G().map(g => g.textContent), hadDup = !!box.querySelector(".bg-dup");
+  renderBag();
+  G().forEach((g, j) => { if (old[j] != null && g.textContent !== old[j]) replayClass(g, "chg"); });
+  if (!hadDup) { replayClass(box.querySelector(".bg-dup"), "in"); replayClass(box.querySelector(".bd-slot.on .dupw"), "in"); }
+  const fb = path && box.querySelector(`[data-g="${path}"] .dd-btn`); if (fb) fb.focus({ preventScroll: true });
+}
+function onBagInput(ev) {
+  const t = ev.target, path = t.dataset && t.dataset.g, m = path && /^(\d+)[.](.+)$/.exec(path);
+  if (!m || !BAG[+m[1]]) return;
+  const n = +m[1], f = m[2], ec = BAG[n], v = t.value;
+  let k;
+  if (f === "cost") { BAG[n] = fixVals(Object.assign(newEcho(+v), { lv: ec.lv, set: ec.set || "", echo: "", subs: ec.subs })); }
+  else if (f === "set") { const x = echoByName(ec.echo); ec.set = v; if (v && x && !(x.s || []).includes(v)) ec.echo = ""; }
+  else if (f === "main") setMain(ec, v);
+  else if (f === "lv") {   // the values follow the new level; substats past its limit go (Undo brings them back)
+    const old = JSON.stringify(ec);
+    ec.lv = +v; fixVals(ec);
+    const cap = subCap(ec), lost = ec.subs.filter((s, j) => j >= cap && s.k).length;
+    lvClip(ec);
+    if (lost) setTimeout(() => undoBar(`${lost === 1 ? "A substat was" : lost + " substats were"} removed: a +${ec.lv} echo has ${cap}`, () => {
+      const at = BAG.indexOf(ec); if (at < 0) return; BAG[at] = JSON.parse(old); bagSave(); if (state.view === "echoes" && ecTab.t === "bag") renderBag();
+    }), 0);
+  }
+  else if ((k = /^subs[.](\d)[.]k$/.exec(f))) {
+    if (subTaken(ec, v, +k[1])) { renderBag(); return; }
+    const s = ec.subs[k[1]]; s.k = v; if (!(ROLLS[v] || []).includes(num(s.v, NaN))) s.v = "";
+  }
+  else if ((k = /^subs[.](\d)[.]v$/.exec(f))) ec.subs[k[1]].v = v;
+  else return;
+  bagSave(); bagRedraw(path);
+}
+// the echo picker's choice for a bag echo: the echo decides the cost (a new cost resets the main stat, the substats stay)
+function bagPick(name) {
+  const i = ep.slot, old = BAG[i], x = echoByName(name);
+  if (!old || !x) return;
+  const e = x.c === +old.cost ? old : (BAG[i] = Object.assign(newEcho(x.c), { lv: old.lv, subs: old.subs }));
+  e.echo = x.n; fixVals(e);
+  const s = x.s || [];
+  e.set = [ep.set, old.set].find(n => n && s.includes(n)) || s[0] || "";
+  ep.fresh = false; bagSave();
+  closeEchoPicker(); renderBag();
+  const box = $("ecBag");
+  replayClass(box.querySelector(`.bd-slot[data-gslot="${i}"]`), "ping");
+  replayClass(box.querySelector(".bd-edit"), "swap");
+}
+$("ecBag").addEventListener("change", e => { if (e.target.classList && e.target.classList.contains("cs")) onBagInput(e); });
+$("ecBag").addEventListener("click", e => {
+  const box = $("ecBag");
+  if (e.target.closest("[data-gadd]")) {   // a new echo, straight into the picker (closing it without a pick drops it again)
+    BAG.push(Object.assign(newEcho(4), { set: "", echo: "" })); bag.sel = BAG.length - 1; bagSave(); renderBag();
+    popIn(box.querySelectorAll(".bd-edit"));
+    openEchoPicker(bag.sel, true); ep.fresh = true;
+    return;
+  }
+  const s = e.target.closest("[data-gslot]");
+  if (s) {
+    const n = +s.dataset.gslot;
+    if (n !== bag.sel) { bag.sel = n; renderBag(); replayClass(box.querySelector(".bd-edit"), "swap"); }
+    replayClass(box.querySelector(`.bd-slot[data-gslot="${n}"]`), "ping");
+    return;
+  }
+  const pk = e.target.closest("[data-gpick]");
+  if (pk) { openEchoPicker(+pk.dataset.gpick, true); return; }
+  if (e.target.closest("[data-gdis]")) {   // every echo with nowhere to go at once; Undo puts them all back where they were
+    const idx = [...bagInfo().dis.keys()].sort((a, b) => a - b); if (!idx.length) return;
+    const old = BAG.slice(), sel = bag.sel;
+    for (let j = idx.length - 1; j >= 0; j--) BAG.splice(idx[j], 1);
+    bag.sel = 0; bagSave(); renderBag(); popIn(box.querySelectorAll(".bd-slotw"));
+    undoBar(`${idx.length} echo${idx.length === 1 ? "" : "es"} removed from the bag`, () => {
+      BAG.splice(0, BAG.length, ...old); bag.sel = sel; bagSave();
+      if (state.view === "echoes" && ecTab.t === "bag") renderBag();
+    });
+    return;
+  }
+  const d = e.target.closest("[data-gdel]");
+  if (!d) return;   // goes at once; the bar at the bottom can bring it back
+  const n = +d.dataset.gdel, old = BAG[n]; if (!old) return;
+  BAG.splice(n, 1); bagSave(); renderBag(); popIn(box.querySelectorAll(".bd-edit"));
+  const xi = echoByName(old.echo);
+  undoBar(`${xi ? xi.n : "Echo"} removed from the bag`, () => {
+    BAG.splice(Math.min(n, BAG.length), 0, old); bag.sel = n; bagSave();
+    if (state.view === "echoes" && ecTab.t === "bag") renderBag();
+  });
+});
+
 // ---------- best builds: each resonator's five echoes together. Usefulness is the average of their echo grades (an
-// empty slot counts 0%); rarity is the typical echo's odds (the geometric mean of the five, a slot without wanted substats counting 1 in 1)
-const best = { by: store.get("wuwa.bbSort") === "rare" ? "rare" : "use" };
+// empty slot counts 0%); rarity is the typical echo's odds (the geometric mean of the five, a slot without substats counting 1 in 1)
+const best = { by: store.get("wuwa.bbSort") === "rare" ? "rare" : "use", sc: store.get("wuwa.bbScope") === "for" ? "for" : "all" };
 const avName = I => /^Rover \(/.test(I.name) ? "Rover" : I.name;
+// rarity "Overall" or "For them" (Best Echoes and Best Builds, rarity view)
+// a one-piece toggle: the highlight slides to the picked option. The lists re-render on a switch, so it's drawn where it
+// was last time (SEG_AT) and segGo() then moves it to the new one.
+const SEG_AT = {};
+const segSw = (id, items, val, attr, cls) => {
+  const i = Math.max(0, items.findIndex(([v]) => v === val)), f = id in SEG_AT ? SEG_AT[id] : i; SEG_AT[id] = i;
+  return `<div class="seg${cls ? " " + cls : ""}" id="${id}" role="group" style="--n:${items.length};--i:${f}" data-to="${i}"><span class="seg-ind"></span>${items.map(([v, l], j) => `<button type="button" class="seg-b${j === i ? " on" : ""}" ${attr}="${v}" aria-pressed="${j === i}">${l}</button>`).join("")}</div>`;
+};
+const segGo = root => root.querySelectorAll(".seg[data-to]").forEach(el => { void el.offsetWidth; el.style.setProperty("--i", el.dataset.to); el.removeAttribute("data-to"); });
+// off (the usefulness view): still there but invisible, so nothing beside it moves; it fades in when rarity is picked
+const SC_OFF = {};
+const scope = (p, v, off) => { const id = p + "Scope", was = SC_OFF[id]; SC_OFF[id] = !!off;
+  return segSw(id, [["all", "Overall"], ["for", "For them"]], v === "for" ? "for" : "all", "data-" + p + "sc", "sm sc-pills" + (off ? " off" : was ? " in" : "")); };
 function buildScores() {
   const out = [];
   Object.keys(BUILDS).forEach(key => {
@@ -5045,27 +6079,31 @@ function buildScores() {
     let I, want, GR = [];
     try { I = buildInfoFor(key, b); want = echoWants(I, b); } catch (e) { return; }
     try { GR = echoGrades(I, b); } catch (e) { }
-    const per = b.echoes.map((q, i) => ({ q, g: GR[i], r: echoRarity(q, want) }));
+    const per = b.echoes.map((q, i) => ({ q, g: GR[i], r: echoRarity(q, want), rf: echoForOdds(q, want, I.name) }));
     const use = per.reduce((a, x) => a + (x.g ? x.g[2] : 0), 0) / 5;
     const L = per.reduce((a, x) => a + (x.r && x.r.n > 1 ? Math.log10(x.r.n) : 0), 0) / 5;
+    const Lf = per.reduce((a, x) => a + (x.rf && x.rf.n > 1 ? Math.log10(x.rf.n) : 0), 0) / 5;
     const g = ECHO_GRADES.find(t => use >= t[0] - 1e-9);
     // their stats as on the Attributes screen: typed on the build, else worked out from it
     const ty = b.stats || {}, typed = k => ty[k] !== "" && ty[k] != null && isFinite(parseFloat(ty[k]));
     let C = {}; try { C = calcStats(I.name, b, I.wr, I.el); } catch (e) { }
     const st = {}; ["hp", "atk", "def", "er", "cr", "cd"].forEach(k => { st[k] = typed(k) ? { v: parseFloat(ty[k]), t: true } : C[k] !== "" && C[k] != null ? { v: parseFloat(C[k]), t: false } : null; });
-    out.push({ key, b, I, per, use, st, grade: [g[1], g[2], use], n: Math.pow(10, L), done: per.filter(x => x.g).length,
+    out.push({ key, b, I, want, per, use, st, grade: [g[1], g[2], use], n: Math.pow(10, L), nf: Math.pow(10, Lf), done: per.filter(x => x.g).length,
       cv: b.echoes.reduce((a, q) => a + echoCV(q), 0) });
   });
   return out;
 }
+let bbEcp = [];   // the hover cards of the echo rings drawn last
 function renderBest() {
   const all = buildScores(), box = $("ecBest");
+  bbEcp = [];
   if (!all.length) { box.innerHTML = `<div class="panel-head"><h2>Best builds</h2></div><div class="empty" style="text-align:center">No builds with echo substats yet. Open a character from Collection and fill in their echoes: they show up here.</div>`; return; }
-  const byUse = all.slice().sort((a, b) => b.use - a.use || b.n - a.n), byRare = all.slice().sort((a, b) => b.n - a.n || b.use - a.use);
+  const FT = best.by === "rare" && best.sc === "for", NN = x => FT ? x.nf : x.n;
+  const byUse = all.slice().sort((a, b) => b.use - a.use || b.n - a.n), byRare = all.slice().sort((a, b) => NN(b) - NN(a) || b.use - a.use);
   const l = best.by === "rare" ? byRare : byUse;
   const elIc = I => /^Rover \(/.test(I.name) && typeIcon(I.el) ? `<img class="bb-el" src="${esc(typeIcon(I.el))}" alt="" data-tip="${esc(I.el)}">` : "";
-  const rTip = x => `About 1 in ${fmtOdds(x.n)} for a typical echo of this build: the geometric mean of its five echoes' odds (an echo without wanted substats counts as 1 in 1). Each echo's own odds are on the Rarest Echoes tab.`;
-  const chip = x => rarChip({ n: x.n }, rTip(x)) || `<span class="ev-rar r0" style="--g:var(--fg-50)" data-tip="${esc(rTip(x))}"><span class="w">Common</span></span>`;
+  const rTip = x => `About 1 in ${fmtOdds(NN(x))} for a typical echo of this build${FT ? ", counting only the substats " + esc(x.I.name) + " wants" : ""}: the geometric mean of its five echoes' odds (an echo without ${FT ? "wanted " : ""}substats counts as 1 in 1). Each echo's own odds are on the Best Echoes tab.`;
+  const chip = x => rarChip({ n: NN(x) }, rTip(x)) || `<span class="ev-rar r0" style="--g:var(--fg-50)" data-tip="${esc(rTip(x))}"><span class="w">Common</span></span>`;
   const pill = x => gradePill(x.grade, `${DOT}the average of their five echo grades${x.done < 5 ? " (" + (5 - x.done) + " without substats count 0%)" : ""}`);
   const ST6 = [["hp", "HP"], ["atk", "ATK"], ["def", "DEF"], ["er", "Energy Regen", 1], ["cr", "Crit Rate", 1], ["cd", "Crit DMG", 1]];
   const stats = x => {
@@ -5074,38 +6112,60 @@ function renderBest() {
     const tip = allT ? "As typed on their build (the game's Attributes screen)." : (anyT ? "Some are worked out from their build" : "Worked out from their build") + ", so HP, ATK and DEF can be 1 or 2 off from the game. Type the game's numbers into the build's Stats for exact ones.";
     return `<div class="bb-stats" data-tip="${esc(tip)}">${l.map(([k, n, pc]) => `<span class="bb-st${x.st[k].t ? "" : " calc"}"><small>${n}</small><b>${pc ? (+x.st[k].v.toFixed(1)) + "%" : fmt(Math.round(x.st[k].v))}</b></span>`).join("")}</div>`;
   };
-  const award = (x, kind) => `<div class="bb-award ${kind}" role="button" tabindex="0" data-bb="${esc(x.key)}" title="Open ${esc(x.I.name)}'s build">
-      <span class="bb-lbl">${kind === "use" ? ICON_UP : RAR_GEM}${kind === "use" ? "Most useful echoes" : "Luckiest echoes"}</span>
-      ${avatar(avName(x.I), x.I.q)}
+  // each echo's ring: its grade colour by usefulness, its rarity tier (Overall or For them) by rarity
+  // pointing at a ring shows the whole echo: its grade (or rarity) for them, then its stats
+  const card = (p, x) => {
+    const r = FT ? p.rf : p.r, U = best.by !== "rare";
+    const sum = U ? (p.g ? `${gradePill(p.g)}<b>${gPct(p.g[2])}%</b><small>for ${esc(x.I.name)}</small>` : `<small>No substats yet</small>`)
+      : `${rarChip(r) || `<span class="ev-rar r0" style="--g:var(--fg-50)"><span class="w">Common</span></span>`}${r ? `<b><small>1 in</small> ${fmtOdds(r.n)}</b>` : ""}<small>${FT ? "for " + esc(x.I.name) : "overall"}</small>`;
+    return echoHeadHTML(p.q) + `<div class="ecs-g">${sum}</div>` + echoStatsHTML(p.q, U || FT ? x.want : null);
+  };
+  const ring = (p, x) => {
+    const xi = echoByName(p.q.echo), img = xi && xi.i ? `<img src="${esc(xi.i)}" alt="">` : "", nm = xi ? xi.n : "Empty slot";
+    const hov = bagBlank(p.q) ? `data-tip="${esc(nm)}"` : `data-tip="" data-ecp="${bbEcp.push(() => card(p, x)) - 1}"`;
+    if (best.by !== "rare") return `<span class="bb-ec${p.g ? "" : " none"}${p.g && p.g[0] === "Divine" ? " my" : ""}" style="--g:${p.g ? p.g[1] : "var(--input)"}" ${hov}>${img}</span>`;
+    const r = FT ? p.rf : p.r, t = rarTier(r);
+    return `<span class="bb-ec${r ? "" : " none"}${t && t.lvl >= 5 ? " my" : ""}" style="--g:${t ? t.col : r ? "color-mix(in oklab,var(--fg) 22%,transparent)" : "var(--input)"}" ${hov}>${img}</span>`;
+  };
+  // the top 3 on a podium, by the sort picked (the same cards as Best Echoes), with their stats and five echoes
+  const U = best.by !== "rare", MED = ["var(--five)", "var(--four)", "var(--three)"];
+  const big = x => U ? `<span class="rk-odds" style="color:${x.grade[1]}">${gPct(x.use)}<small style="margin:0 0 0 1px">%</small></span>`
+    : `<span class="rk-odds"><small>1 in</small> ${fmtOdds(NN(x))}<small style="margin:0 0 0 3px">per echo</small></span>`;
+  const pod = l.length >= 3 ? l.slice(0, 3) : [];
+  const podium = pod.length ? `<div class="rk-pod">${pod.map((x, j) => `<div class="rk-card bb-pc p${j + 1}" role="button" tabindex="0" data-bb="${esc(x.key)}" style="--m:${MED[j]}" title="Open ${esc(x.I.name)}'s build">
+      <span class="rk-medal">${j + 1}</span>${avatar(avName(x.I), x.I.q)}
       <span class="bb-nm">${esc(x.I.name)}${elIc(x.I)}</span>
-      ${kind === "use" ? `<span class="bb-big">${Math.round(x.use * 100)}%</span><span class="bb-tags">${pill(x)}</span>`
-        : `<span class="bb-big"><small>1 in</small> ${fmtOdds(x.n)}<small> per echo</small></span><span class="bb-tags">${chip(x)}</span>`}
-      ${stats(x)}
-    </div>`;
-  const ring = p => { const xi = echoByName(p.q.echo); return `<span class="bb-ec${p.g ? "" : " none"}" style="--g:${p.g ? p.g[1] : "var(--input)"}" data-tip="${esc((xi ? xi.n : "Empty slot") + (p.g ? DOT + p.g[0] + " " + Math.round(p.g[2] * 100) + "%" : ""))}">${xi && xi.i ? `<img src="${esc(xi.i)}" alt="">` : ""}</span>`; };
-  const rows = l.map((x, j) => `<div class="bb-row${j < 3 ? " top t" + (j + 1) : ""}" role="button" tabindex="0" data-bb="${esc(x.key)}" title="Open ${esc(x.I.name)}'s build">
-      <span class="rk-n">${j + 1}</span>
+      ${big(x)}<span class="rk-tags">${U ? pill(x) : chip(x)}</span>
+      <span class="bb-ecs">${x.per.map(p => ring(p, x)).join("")}</span>${stats(x)}</div>`).join("")}</div>` : "";
+  const rows = l.slice(pod.length).map((x, j) => `<div class="bb-row" role="button" tabindex="0" data-bb="${esc(x.key)}" title="Open ${esc(x.I.name)}'s build">
+      <span class="rk-n">${j + pod.length + 1}</span>
       <span class="rk-who">${avatar(avName(x.I), x.I.q)}<span>${esc(x.I.name)}</span>${elIc(x.I)}</span>
-      <span class="bb-ecs">${x.per.map(ring).join("")}</span>
-      <span class="bb-use"><b>${Math.round(x.use * 100)}%</b>${pill(x)}</span>
-      <span class="bb-rar">${chip(x)}<span class="rk-odds"><small>1 in</small> ${fmtOdds(x.n)}</span></span>
+      <span class="bb-ecs">${x.per.map(p => ring(p, x)).join("")}</span>
+      ${U ? `<span class="bb-use"><b>${gPct(x.use)}%</b>${pill(x)}</span>` : `<span class="bb-rar">${chip(x)}<span class="rk-odds"><small>1 in</small> ${fmtOdds(NN(x))}</span></span>`}
       <span class="bb-cv" data-tip="Crit Value of the five echoes">CV <b>${x.cv.toFixed(1)}</b></span></div>`).join("");
-  const help = "Each resonator's five echoes, judged for that resonator.\n\nUsefulness is the average of their five echo grades (Godly 70%+, Great 60%+, Good 50%+, Usable 35%+, below that Fodder). An empty slot or one without substats counts as 0%, so a full build ranks above a half-done one.\n\nRarity is how lucky the echoes are: the odds of a typical echo of the build (the geometric mean of the five), with the same tiers and gems as single echoes.\n\nClick a resonator to open their build.";
-  box.innerHTML = `<div class="panel-head"><h2 class="hq">Best builds${qi(help)}</h2><div class="pills" id="bbSort"><button class="pill${best.by === "use" ? " on" : ""}" data-by="use">By usefulness</button><button class="pill${best.by === "rare" ? " on" : ""}" data-by="rare">By rarity</button></div></div>
-    <div class="bb-awards">${award(byUse[0], "use")}${award(byRare[0], "rare")}</div>
-    <div class="bb-list">${rows}</div>`;
+  const help = "Each resonator's five echoes.\n\nUsefulness is judged for that resonator: the average of their five echo grades (Divine 80%+, Godly 65%+, Great 55%+, Good 42%+, Usable 30%+, below that Fodder). An empty slot or one without substats counts as 0%, so a full build ranks above a half-done one.\n\nRarity is how lucky the echoes are: the odds of a typical echo of the build (the geometric mean of the five), with the same tiers and gems as single echoes. Overall counts how good all their substat rolls are, the same whoever wears them. For them counts only the substats that resonator wants: getting those exact ones, rolled this well.\n\nClick a resonator to open their build.";
+  box.innerHTML = `<div class="panel-head ph3"><h2 class="hq">Best builds${qi(help)}</h2>${segSw("bbSort", [["use", "By usefulness"], ["rare", "By rarity"]], best.by, "data-by")}<div class="ev-right">${scope("bb", best.sc, best.by !== "rare")}</div></div>
+    ${podium}${rows ? `<div class="bb-list">${rows}</div>` : ""}`;
+  segGo(box);
 }
 $("ecBest").addEventListener("click", e => {
+  const sc = e.target.closest("[data-bbsc]");
+  if (sc) { if (best.sc !== sc.dataset.bbsc) { best.sc = sc.dataset.bbsc; store.set("wuwa.bbScope", best.sc); renderBest(); popIn($("ecBest").querySelectorAll(".rk-card, .bb-row")); } return; }
   const s = e.target.closest("[data-by]");
-  if (s) { if (best.by !== s.dataset.by) { best.by = s.dataset.by; store.set("wuwa.bbSort", best.by); renderBest(); popIn($("ecBest").querySelectorAll(".bb-row")); } return; }
+  if (s) { if (best.by !== s.dataset.by) { best.by = s.dataset.by; store.set("wuwa.bbSort", best.by); renderBest(); popIn($("ecBest").querySelectorAll(".rk-card, .bb-row")); } return; }
   const c = e.target.closest("[data-bb]"); if (!c) return;
   bld.key = c.dataset.bb; bld.b = null; bld.slot = 0;
   location.hash = "#build/" + c.dataset.bb;
 });
+$("ecBest").addEventListener("mouseover", e => {
+  const a = e.target.closest("[data-ecp]"), f = a && bbEcp[+a.dataset.ecp];
+  if (f) ecPop.show(a, f()); else if (ecPop.cur) ecPop.hide();
+});
+$("ecBest").addEventListener("mouseleave", () => ecPop.hide());
 $("ecBest").addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-bb]")) { e.preventDefault(); e.target.click(); } });
 
-// ---------- rarest echoes: every echo on every build, ranked by how rare its wanted substats are for whoever wears it
-const rare = { who: "", all: false };
+// ---------- rarest echoes: every echo on every build, ranked by how lucky its substat rolls are (the same whoever wears it)
+const rare = { who: "", all: false, by: store.get("wuwa.rkSort") === "rare" ? "rare" : "use", sc: store.get("wuwa.rkScope") === "for" ? "for" : "all" };
 function buildInfoFor(key, b) {   // buildInfo() for any build, not only the open one
   const k0 = bld.key, b0 = bld.b;
   bld.key = key; bld.b = b;
@@ -5121,7 +6181,8 @@ function rareEchoes() {
     try { GR = echoGrades(I, b); } catch (e) { }
     b.echoes.forEach((q, i) => {
       const r = echoRarity(q, want);
-      if (r && isFinite(r.n) && q.subs.some(x => x.k && want[x.k] && parseFloat(x.v) > 0)) out.push({ key, i, q, I, want, r, t: rarTier(r), g: GR[i] });
+      const rf = echoForOdds(q, want, I.name);
+      if (r && isFinite(r.n)) out.push({ key, i, q, I, want, r, t: rarTier(r), g: GR[i], rf, tf: rarTier(rf) });
     });
   });
   return out.sort((a, b) => b.r.n - a.r.n);
@@ -5130,41 +6191,58 @@ function renderRare() {
   const all = rareEchoes(), box = $("ecRare");
   const owners = [...new Map(all.map(x => [x.key, x.I])).entries()].sort((a, b) => a[1].name.localeCompare(b[1].name));
   if (rare.who && !owners.some(([k]) => k === rare.who)) rare.who = "";
-  const l = rare.who ? all.filter(x => x.key === rare.who) : all;
+  const U = rare.by === "use", FT = !U && rare.sc === "for", gs = x => x.g ? x.g[2] : -1;
+  // the rarity shown: overall (the same whoever wears it) or for the one wearing it (only their wanted substats)
+  const R = x => FT ? x.rf || { n: 1, k: 0, who: x.I.name } : x.r, T = x => FT ? x.tf : x.t;
+  const l = (rare.who ? all.filter(x => x.key === rare.who) : all).slice().sort(U ? (a, b) => gs(b) - gs(a) || b.r.n - a.r.n : (a, b) => R(b).n - R(a).n || gs(b) - gs(a));
   const pic = I => /^Rover \(/.test(I.name) ? "Rover" : I.name;
-  const help = "Every echo on your builds that has substats, rarest first. Rarity is judged for the character wearing it: only the substats they want count, with how rare each roll is (from the game's published odds). The number is about how many fully tuned echoes it takes to get those substats with rolls this good or better.\n\nA rare echo isn't always the best one: the grade badge is what it's worth to them. Click an echo to open that build.";
-  const tally = {}; l.forEach(x => { if (x.t) tally[x.t.lvl] = (tally[x.t.lvl] || 0) + 1; });
-  const tal = Object.keys(tally).sort((a, b) => b - a).slice(0, 3).map(v => tally[v] + " " + RAR_TIERS[v - 1][0]).join(DOT);
+  const help = "Every echo on your builds that has substats. Sort them two ways:\n\nBy usefulness: the grade it gets for whoever wears it (Divine 80%+, Godly 65%+, Great 55%+, Good 42%+, Usable 30%+, below that Fodder), from how close its substats come to the best five for them.\n\nBy rarity: how lucky it is, about 1 in how many echoes is this lucky (from the game's published odds). Two ways:\nOverall: how good its substat rolls are, whichever stats they are, so it's the same whoever wears it.\nFor them: only the substats the one wearing it wants count: getting those exact ones, rolled this well. Stats they don't use are dimmed.\n\nA rare echo isn't always the best one: the grade badge is what it's worth to them. Click an echo to open that build.";
+  const tally = {}; l.forEach(x => { const t = T(x); if (t) tally[t.lvl] = (tally[t.lvl] || 0) + 1; });
+  const gTally = {}; l.forEach(x => { if (x.g) gTally[x.g[0]] = (gTally[x.g[0]] || 0) + 1; });
+  // how many of each grade (usefulness) or rarity tier (rarity), as tiles under the head
+  const sumL = U ? ECHO_GRADES.map(t => [gTally[t[1]] || 0, `<span class="sim-grade sm${t[1] === "Divine" ? " dv" : ""}" style="--g:${t[2]}">${t[1]}</span>`, t[1], t[2]])
+    : [...RAR_TIERS.map((t, j) => [tally[j + 1] || 0, `<span class="ev-rar r${j + 1}" style="--g:${t[1]}"><span class="w">${t[0]}</span></span>`, t[0], t[1]]).reverse(),
+       [l.filter(x => !T(x)).length, `<span class="ev-rar r0" style="--g:var(--fg-50)"><span class="w">Common</span></span>`, "Common", "var(--fg-50)"]];
+  const sum = l.length ? `<span class="rk-tot"><b>${l.length}</b>${l.length === 1 ? "echo" : "echoes"}</span>${sumL.filter(([n]) => n).map(([n, chip, name, col], j) =>
+    `<span class="rk-st" style="--d:${j * 40}ms;--gc:${col}" data-tip="${n} of ${l.length} (${Math.round(n / l.length * 100)}%) ${n === 1 ? "is" : "are"} ${name}${name === "Common" ? " (under 1 in 100)" : ""}${U || FT ? " for whoever wears them" : ""}">${chip}<b>${n}</b><i style="--w:${(n / l.length * 100).toFixed(1)}%"></i></span>`).join("")}` : "";
   const filter = owners.length > 1 ? csel('id="rkWho"', [["", "All resonators"], ...owners.map(([k, I]) => [k, I.name])], rare.who,
     { icon: k => k ? ICONS[pic(owners.find(o => o[0] === k)[1])] || "" : "", cls: "rk-who-sel" }) : "";
   const fvS = (k, v) => /F$/.test(k) ? fmt(Math.round(num(v))) : (+num(v).toFixed(1)) + "%";
   const tierOf = (k, v) => { const R = ROLLS[k]; if (!R || !(v > 0)) return 0; let bi = 0; R.forEach((x, j) => { if (Math.abs(x - v) < Math.abs(R[bi] - v)) bi = j; }); return simTier({ k, i: bi, L: R.length }); };
-  const subs = x => `<span class="rk-subs">${x.q.subs.filter(s => s.k && x.want[s.k] && parseFloat(s.v) > 0).sort((a, b) => (x.want[b.k] || 0) - (x.want[a.k] || 0))
-    .map(s => `<span class="rk-sub t${tierOf(s.k, num(s.v))}">${esc(subLabel(s.k))} <b>${fvS(s.k, s.v)}</b></span>`).join("")}</span>`;
+  const subs = x => `<span class="rk-subs">${x.q.subs.filter(s => s.k && parseFloat(s.v) > 0)
+    .map(s => `<span class="rk-sub t${tierOf(s.k, num(s.v))}${FT && !x.want[s.k] ? " off" : ""}">${esc(subLabel(s.k))} <b>${fvS(s.k, s.v)}</b></span>`).join("")}</span>`;
   const slot = x => { const xi = echoByName(x.q.echo), si = setIconSrc(x.q.set);
     return `<span class="bd-slot ${xi ? "has" : ""}">${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">?</span>`}<span class="cost">${x.q.cost}</span>${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</span>`; };
   const ename = x => { const xi = echoByName(x.q.echo); return esc(xi ? xi.n : "Cost " + x.q.cost + " echo"); };
   const who = x => `<span class="rk-who">${avatar(pic(x.I), x.I.q)}<span>${esc(x.I.name)}</span></span>`;
-  const odds = x => `<span class="rk-odds"><small>1 in</small> ${fmtOdds(x.r.n)}</span>`;
-  const glow = x => x.t && x.t.lvl >= 5 ? " my" : x.t && x.t.lvl >= 4 ? " ur" : "";
+  const odds = x => `<span class="rk-odds"><small>1 in</small> ${fmtOdds(R(x).n)}</span>`;
+  const pct = x => `<span class="rk-odds" style="color:${x.g ? x.g[1] : "var(--fg-50)"}">${x.g ? gPct(x.g[2]) : 0}<small style="margin:0 0 0 1px">%</small></span>`;
+  const big = x => U ? pct(x) : odds(x);
+  const glow = x => { if (U) return !x.g ? "" : x.g[0] === "Divine" ? " my" : x.g[0] === "Godly" ? " ur" : ""; const t = T(x); return t && t.lvl >= 5 ? " my" : t && t.lvl >= 4 ? " ur" : ""; };
   const MED = ["var(--five)", "var(--four)", "var(--three)"];
   const pod = l.length >= 3 ? l.slice(0, 3) : [];
   const podium = pod.length ? `<div class="rk-pod">${pod.map((x, j) => `<div class="rk-card p${j + 1}${glow(x)}" role="button" tabindex="0" data-rk="${esc(x.key)}|${x.i}" style="--m:${MED[j]}" title="Open ${esc(x.I.name)}'s build">
       <span class="rk-medal">${j + 1}</span>${slot(x)}
       <span class="rk-name"><b>${ename(x)}</b><span>${esc(x.q.set || "No Sonata set")}</span></span>${who(x)}
-      ${odds(x)}<span class="rk-tags">${rarChip(x.r)}${gradePill(x.g)}</span>${subs(x)}</div>`).join("")}</div>` : "";
+      ${big(x)}<span class="rk-tags">${U ? gradePill(x.g) : rarChip(R(x)) || `<span class="rk-none">Common</span>`}</span>${subs(x)}</div>`).join("")}</div>` : "";
   const rest = l.slice(pod.length), shown = rare.all ? rest : rest.slice(0, 17);
   const rows = shown.map((x, j) => `<div class="rk-row${glow(x)}" role="button" tabindex="0" data-rk="${esc(x.key)}|${x.i}" title="Open ${esc(x.I.name)}'s build">
       <span class="rk-n">${j + pod.length + 1}</span>${slot(x)}
       <span class="rk-name"><b>${ename(x)}</b><span>${esc(x.q.set || "No Sonata set")}</span></span>${who(x)}${subs(x)}
-      <span class="rk-rar">${rarChip(x.r) || `<span class="rk-none">Common</span>`}${odds(x)}</span><span class="rk-g">${gradePill(x.g)}</span></div>`).join("");
+      ${U ? `<span class="rk-g">${gradePill(x.g)}${x.g ? `<span class="rk-pct">${gPct(x.g[2])}%</span>` : ""}</span>`
+        : `<span class="rk-rar">${rarChip(R(x)) || `<span class="rk-none">Common</span>`}${odds(x)}</span>`}</div>`).join("");
   const more = rest.length > shown.length ? `<button class="btn-sm rk-more" data-rkall>Show all ${l.length}</button>` : rare.all && rest.length > 17 ? `<button class="btn-sm rk-more" data-rkall>Show top 20</button>` : "";
-  box.innerHTML = `<div class="panel-head"><h2 class="hq">Rarest echoes${qi(help)}</h2><div class="ev-right"><span class="note">${l.length ? l.length + (l.length === 1 ? " echo" : " echoes") + (tal ? DOT + tal : "") : ""}</span>${filter}</div></div>
-    ${l.length ? podium + (rows ? `<div class="rk-list">${rows}</div>` : "") + more
-      : `<div class="empty" style="text-align:center">No echoes with substats yet. Open a character from Collection and fill in their echoes: they show up here, rarest first.</div>`}`;
+  box.innerHTML = `<div class="panel-head ph3"><h2 class="hq">Best echoes${qi(help)}</h2>${segSw("rkSort", [["use", "By usefulness"], ["rare", "By rarity"]], rare.by, "data-rkby")}<div class="ev-right">${scope("rk", rare.sc, U)}</div></div>
+    ${sum || filter ? `<div class="rk-sum">${sum}${filter ? `<span class="rk-fl">${filter}</span>` : ""}</div>` : ""}${l.length ? podium + (rows ? `<div class="rk-list">${rows}</div>` : "") + more
+      : `<div class="empty" style="text-align:center">No echoes with substats yet. Open a character from Collection and fill in their echoes: they show up here.</div>`}`;
+  segGo(box);
 }
 $("ecRare").addEventListener("change", e => { if (e.target.id === "rkWho") { rare.who = e.target.value; rare.all = false; renderRare(); popIn($("ecRare").querySelectorAll(".rk-card, .rk-row")); } });
 $("ecRare").addEventListener("click", e => {
+  const sc = e.target.closest("[data-rksc]");
+  if (sc) { if (rare.sc !== sc.dataset.rksc) { rare.sc = sc.dataset.rksc; store.set("wuwa.rkScope", rare.sc); renderRare(); popIn($("ecRare").querySelectorAll(".rk-card, .rk-row")); } return; }
+  const sb = e.target.closest("[data-rkby]");
+  if (sb) { if (rare.by !== sb.dataset.rkby) { rare.by = sb.dataset.rkby; store.set("wuwa.rkSort", rare.by); renderRare(); popIn($("ecRare").querySelectorAll(".rk-card, .rk-row")); } return; }
   if (e.target.closest("[data-rkall]")) { rare.all = !rare.all; renderRare(); if (rare.all) popIn($("ecRare").querySelectorAll(".rk-row")); return; }
   const c = e.target.closest("[data-rk]"); if (!c) return;
   const [key, i] = c.dataset.rk.split("|");
@@ -5254,7 +6332,7 @@ $("view-echoes").addEventListener("click", e => {
     buildSave();
     const SK = { total: kit.stat, cr: "cr", cd: "cd", elem: "elem", heal: "heal", er: "er", basic: "basicD", heavy: "heavyD", skill: "skillD", lib: "libD" };
     Object.entries(SK).forEach(([k, b]) => { c.S[k] = moved(c.S[k], d(b), k === "total"); });
-    const cnt = setCounts(bb.echoes.map(q => ({ n: q.set, c: 1 })));
+    const cnt = setCounts(setPieces(bb.echoes));
     c.S.sets = Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([n, k]) => ({ n, c: String(k) }));
     c.A = Object.assign(pick(bb.echoes[i]), { from: i });
     c.B = pick(JSON.parse(was.A));
@@ -5335,6 +6413,9 @@ const setIconSrc = n => (n && DATA && DATA.sonata && DATA.sonata[nameKey(n)]) ||
 const typeIcon = k => { const I = (DATA && DATA.leaks && DATA.leaks.icons) || {}; return I[k] || (k === "Pistol" ? I.Pistols : "") || ""; };
 const EL_COLOR = { Glacio: "#4fb6ff", Fusion: "#ff7a4d", Electro: "#b77bff", Aero: "#4fe3a8", Spectro: "#f3d75c", Havoc: "#e0559f" };
 const BUILDS = (() => { try { return JSON.parse(store.get("wuwa.builds") || "{}") || {}; } catch (e) { return {}; } })();
+// the Bag: echoes owned but not worn (Echoes page), saved like the builds
+const BAG = (() => { try { const a = JSON.parse(store.get("wuwa.bag") || "[]"); return Array.isArray(a) ? a.filter(q => q && SECOND[q.cost] && Array.isArray(q.subs)).map(fixVals) : []; } catch (e) { return []; } })();
+const bagSave = () => store.set("wuwa.bag", JSON.stringify(BAG));
 Object.values(BUILDS).forEach(b => ((b && b.echoes) || []).forEach(fixVals));
 const buildSave = () => store.set("wuwa.builds", JSON.stringify(BUILDS));
 if (Object.values(BUILDS).map(b => ((b && b.echoes) || []).map(dedupeSubs).some(Boolean)).some(Boolean)) buildSave();
@@ -5395,7 +6476,7 @@ function buildInfo() {
 }
 function setSummary(echoes) {
   const cnt = {};
-  echoes.forEach(e => { if (e.set) cnt[e.set] = (cnt[e.set] || 0) + 1; });
+  setPieces(echoes).forEach(x => { cnt[x.n] = (cnt[x.n] || 0) + 1; });
   return Object.entries(cnt).map(([n, c]) => {
     const p = (SONATAS.find(s => s[0] === n) || [n, 2])[1];
     return { n, c, on: p === 2 ? (c >= 5 ? 5 : c >= 2 ? 2 : 0) : (c >= p ? p : 0) };
@@ -5500,6 +6581,27 @@ function ownWeapon(n) {   // a weapon made for them (5-star limited resonators h
   return Object.keys(W).find(w => W[w] && W[w].r && nameKey(W[w].r) === k) || "";
 }
 const sigWeapon = n => ownWeapon(n);
+// who holds each weapon: the build card it's on, or the resonator it's made for (if you own them and their card names no other)
+// worked out once and kept until the current render is done (it used to be rebuilt on every check, ~950 per page switch)
+let _wHold = null, _wCnt = null;
+function wHolders() {
+  if (_wHold) return _wHold;
+  const own = ownedRes();
+  // Rover's forms are one character in the game, holding one weapon
+  const H = {}, put = (w, n) => { const k = nameKey(w); n = /^rover/i.test(n) ? "Rover" : n; (H[k] = H[k] || []).includes(n) || H[k].push(n); };
+  own.forEach((y, k) => { const b = BUILDS[k] || BUILDS[nameKey(y.name)], sig = ownWeapon(y.name);
+    if (b && b.wpn) put(b.wpn, y.name); else if (sig) put(sig, y.name); });
+  _wCnt = {}; collItems().forEach(x => { if (x.weapon) _wCnt[nameKey(x.name)] = (_wCnt[nameKey(x.name)] || 0) + (x.count || 0); });
+  setTimeout(() => { _wHold = _wCnt = null; }, 0);
+  return (_wHold = H);
+}
+// the others using weapon w, and whether you have a copy left for resonator n
+const wHolderKey = n => /^rover/i.test(n) ? "rover" : nameKey(n);
+const wUsers = (w, n) => (wHolders()[nameKey(w)] || []).filter(x => wHolderKey(x) !== wHolderKey(n));
+function wFree(w, n) {
+  const H = wHolders(), k = nameKey(w), hn = wHolderKey(n);
+  return (_wCnt[k] || 0) > (H[k] || []).filter(x => wHolderKey(x) !== hn).length;
+}
 function recWeapons(n, opts) {
   const m = {}, find = w => (opts.find(o => o[0] && nameKey(o[0]) === nameKey(w)) || [])[0];
   const sig = ownWeapon(n), c = g8Char(n), g = (c && c.wpn) || [];
@@ -5510,7 +6612,27 @@ function recWeapons(n, opts) {
 const recEchoes = n => { const c = g8Char(n), out = []; ((c && c.sets) || []).forEach(x => { if (x.e && !out.includes(x.e)) out.push(x.e); }); return out; };
 
 // ================================================================== Teams page
-const tm = { all: false, allTeams: false };
+const tm = { all: false, allTeams: false, pOpen: new Set() };
+// the next steps on a resonator's build, most useful first: [what, detail]
+function focusSteps(f, B, TD) {
+  const k = f.x.k, x = B[k], S = [];
+  if (!f.Q || !x) return [["Fill in their build card", "Their echoes, weapon and skills: then the steps to improve them show up here"]];
+  const Q = f.Q, good = gradeCut("Good") - 1e-9;
+  if (Q.wBest) S.push([`Equip ${esc(Q.wBest.n)}`, `You own it${DOT}${wSwitchWhy(Q)}`]);
+  const mv = bagInfo().moves.find(m => m.s[0].X.key === k), y = mv && mv.s[0];
+  if (y) S.push([`Equip ${esc(y.get.echo || "an echo")} from your Bag`, `${y.g0 ? y.g0[0] : "Empty slot"} to ${y.g1 ? y.g1[0] : "graded"}${y.give && y.give.echo ? DOT + "in place of " + esc(y.give.echo) : ""}`]);
+  const empty = x.b.echoes.filter((q, i) => bagBlank(q) && !(y && y.i === i)).length;
+  if (empty) S.push([`Fill ${empty} empty echo slot${empty === 1 ? "" : "s"}`, "Any echo of the right cost beats an empty slot"]);
+  x.b.echoes.map((q, i) => ({ q, i, g: x.GR[i] })).filter(z => z.g && z.g[2] < good && !(y && y.i === z.i)).sort((a, c) => a.g[2] - c.g[2]).slice(0, 2)
+    .forEach(z => S.push([`Replace ${esc(z.q.echo || "slot " + (z.i + 1))}`, `It's ${z.g[0]} (${gPct(z.g[2])}%)${DOT}farm a ${z.q.cost}-cost${z.q.set ? " " + esc(z.q.set) : ""} echo with ${esc(statLbl(z.q.main))} on it`]));
+  const t = TD[k];
+  if (t && t.best.edge >= 15) S.push([`Reroll ${esc(t.q.echo || "an echo")} with a Transducer`, `${t.best.k ? "Lock " + t.best.lock.map(z => esc(subLabel(z.k))).join(" + ") : "Reroll all 5"}${DOT}${Math.round(t.best.pUp * 100)}% chance it improves, rolls you'd rarely farm`]);
+  if (Q.skill < 9.5) S.push(["Level up their skills", `Average Lv ${Q.skill.toFixed(1)} of 10`]);
+  const lk = (x.b.locked || []).length;
+  if (lk) S.push([`Unlock ${lk} skill tree node${lk === 1 ? "" : "s"}`, "Stats they're still missing"]);
+  if (!S.length) S.push(["Nothing big left", "Their build is in good shape: what's left is luck with echoes"]);
+  return S;
+}
 function ownedRes() {
   const m = new Map();
   collItems().filter(x => !x.weapon && x.count > 0).forEach(x => m.set(x.k, x));
@@ -5558,6 +6680,29 @@ function allTeams() {
   return [...seen.values()];
 }
 const sameRole = (a, b) => a === b || (/support|healer/i.test(a) && /support|healer/i.test(b));
+// the same three people under different team names count once: the first one kept (put the best first), the others
+// listed in .aka. skip: lineups to leave out (ones you can already make)
+const lineupKey = t => t.mem.map(m => nameKey(m.c)).sort().join("+");
+function uniqTeams(list, skip) {
+  const seen = new Map(), out = [];
+  list.forEach(t => { const k = lineupKey(t); if (skip && skip.has(k)) return;
+    if (seen.has(k)) { seen.get(k).aka.push(t.n); return; }
+    const u = Object.assign({}, t, { aka: [] }); seen.set(k, u); out.push(u); });
+  return out;
+}
+// whose team it is: the main DPS (both, in a dual-DPS team); else a DPS; else the first member
+function teamCarries(t) {
+  let c = t.mem.filter(m => /main dps/i.test(m.r || ""));
+  if (!c.length) c = t.mem.filter(m => /dps/i.test(m.r || "") && !/sub/i.test(m.r || ""));
+  // the name as the game writes it (team lists drop punctuation: Yangyang Xuanling)
+  return (c.length ? c : t.mem.slice(0, 1)).map(m => { const k = nameKey(m.c), K = Object.keys(KITS).find(x => nameKey(x) === k); return K || m.c; });
+}
+// the main DPS whose teams resonator k is in (k themselves if they're the main DPS of one)
+const carriesWith = (teams, k) => uniqNames(teams.filter(t => t.mem.some(m => nameKey(m.c) === k)).flatMap(teamCarries));
+// "Jinhsi", "Jinhsi and Calcharo", "Jinhsi, Calcharo and 3 more"
+const nameList = a => a.length <= 2 ? a.join(" and ") : a.length === 3 ? a[0] + ", " + a[1] + " and " + a[2] : a.slice(0, 2).join(", ") + " and " + (a.length - 2) + " more";
+// a team's name, plus who stands in for whom: "Shorekeeper Coordinated Attack Team (Verina in for Shorekeeper)"
+const teamLabel = t => { const sub = t.mem.filter(m => m.instead && m.has); return t.n + (sub.length ? " (" + sub.map(m => m.c + " in for " + m.instead).join(", ") + ")" : ""); };
 function fitTeam(t, own) {
   const used = new Set(t.m.filter(m => own.has(nameKey(m.c))).map(m => nameKey(m.c)));
   const mem = t.m.map(m => {
@@ -5582,10 +6727,17 @@ function focusList(own, ready) {
       const wNeed = Q.wBest ? .6 : 0, sNeed = Math.max(0, 1 - Q.skill / 10), eNeed = Math.max(0, 1 - Q.echo / .6), fNeed = (5 - Q.filled) / 5;
       need = Math.min(1, .55 * eNeed + .2 * sNeed + .15 * wNeed + .3 * fNeed);
     }
-    const nTeams = ready.filter(t => t.mem.some(m => nameKey(m.c) === x.k)).length;
-    const score = (TIER_V[tier] || .4) * kind * (.3 + .7 * need) * (1 + .08 * Math.min(4, nTeams));
-    return { x, name, tier, role, limited, Q, need, nTeams, score };
+    const carries = carriesWith(ready, x.k), nTeams = carries.length, others = carries.filter(c => nameKey(c) !== x.k);
+    const score = (TIER_V[tier] || .4) * kind * (.3 + .7 * need) * (1 + .12 * Math.min(3, nTeams));
+    return { x, name, tier, role, limited, Q, need, nTeams, others, own: others.length < carries.length, score };
   }).sort((a, b) => b.score - a.score);
+}
+// the Transducer search, kept until your builds or Bag change (it takes a while, and the Teams page reads it on every visit)
+let _tdMemo = null;
+function tdSearchMemo() {
+  const key = JSON.stringify([BUILDS, BAG, !!(G8() && G8().chars)]);
+  if (!_tdMemo || _tdMemo.key !== key) _tdMemo = { key, v: tdSearch() };
+  return _tdMemo.v;
 }
 function renderTeams() {
   const box1 = $("tmFocus"), box2 = $("tmTeams");
@@ -5596,8 +6748,10 @@ function renderTeams() {
     box2.innerHTML = ""; return;
   }
   const own = ownedRes(), teams = allTeams().map(t => fitTeam(t, own));
-  const ready = teams.filter(t => !t.miss.length).sort((a, b) => (a.subs - b.subs) || (b.score - a.score));
+  const ready = uniqTeams(teams.filter(t => !t.miss.length).sort((a, b) => (a.subs - b.subs) || (b.score - a.score))), readyK = new Set(ready.map(lineupKey));
   const F = focusList(own, ready), mE1 = snapMotion(box1), mE2 = snapMotion(box2);
+  const BC = buildCtx(), TD = {};
+  try { tdSearchMemo().forEach(x => { if (x.bag == null && !TD[x.key]) TD[x.key] = x; }); } catch (e) { }
   const chip = (t, cls) => `<span class="tm-chip ${cls || ""}">${t}</span>`;
   const tierChip = t => t ? chip(t, "tier t" + t.replace("+", "p")) : "";
   const why = f => {
@@ -5606,23 +6760,25 @@ function renderTeams() {
     if (f.limited) out.push(`Limited 5${STAR}: worth the investment`);
     if (!f.Q) out.push(`No echoes on their build card yet: fill it in to get tips`);
     else {
-      out.push(`Echoes at <b>${Math.round(f.Q.echo * 100)}%</b> of ideal` + (f.Q.worst && f.Q.worst.score < .45 ? `; weakest is ${esc(f.Q.worst.e.echo || "slot " + (f.Q.worst.i + 1))}` : ""));
+      out.push(`Echoes at <b>${gPct(f.Q.echo)}%</b> of ideal` + (f.Q.worst && f.Q.worst.score < gradeCut("Good") - 1e-9 ? `; weakest is ${esc(f.Q.worst.e.echo || "slot " + (f.Q.worst.i + 1))}` : ""));
       if (f.Q.filled < 5) out.push(`${5 - f.Q.filled} echo slot${5 - f.Q.filled === 1 ? "" : "s"} empty`);
       if (f.Q.skill < 9.5) out.push(`Skills average Lv ${f.Q.skill.toFixed(1)}`);
       if (f.Q.wBest) out.push(`You own a better weapon: ${esc(f.Q.wBest.n)} (${wSwitchWhy(f.Q)})`);
     }
-    if (f.nTeams) out.push(`In ${f.nTeams} of the teams you can make`);
+    if (f.others.length) out.push(`Plays in ${esc(nameList(f.others))}'s team${f.others.length === 1 ? "" : "s"}`);
     return out;
   };
   const show = tm.all ? F : F.slice(0, 6), max = F.length ? F[0].score : 1;
-  box1.innerHTML = `<div class="panel-head"><h2 class="hq">Focus next${qi("Who to invest in now, among the resonators you own. Higher for: a better place on the tier list, limited 5-stars (then standard 5-stars, then 4-stars), being in more of the teams you can make, and how much their build card still has to gain (echo scores, empty slots, skill levels, a better weapon you own).\n\nCharacters without a build card count as unbuilt. Fill in their echoes on the Build page for a sharper ranking.")}</h2>
+  const meta = f => [f.role, f.others.length ? `with ${esc(nameList(f.others))}` : f.own ? "their own team" : "", f.Q ? `echoes at ${gPct(f.Q.echo)}% of ideal` : ""].filter(Boolean).join(DOT);
+  box1.innerHTML = `<div class="panel-head"><h2 class="hq">Focus next${qi("Who to invest in now, among the resonators you own. Higher for: a better place on the tier list, limited 5-stars (then standard 5-stars, then 4-stars), supporting more of your main DPS (several teams built around the same main DPS count once), and how much their build card still has to gain (echo scores, empty slots, skill levels, a better weapon you own).\n\nUnder each: what to do next on their build, most useful first (a better weapon you own, an echo from your Bag, empty slots, echoes below Good and what to farm instead, a Transducer worth spending, skills). Characters without a build card count as unbuilt: fill in their echoes on the Build page for steps and a sharper ranking.")}</h2>
       ${F.length > 6 ? `<button class="btn-sm" data-tmall>${tm.all ? "Show top 6" : "Show all " + F.length}</button>` : ""}</div>
     <div class="fc-grid">${show.map((f, i) => `<a class="fc" href="#build/${esc(f.x.k)}">
       <span class="fc-n">${i + 1}</span>
       <span class="fc-pic">${resPic(f.name) ? `<img src="${esc(resPic(f.name))}" alt="">` : ""}</span>
       <div class="fc-body"><div class="fc-top"><b>${esc(f.name)}</b>${tierChip(f.tier)}${f.limited ? chip("Limited", "lim") : ""}</div>
         <div class="fc-bar"><i style="width:${(f.score / max * 100).toFixed(1)}%"></i></div>
-        <ul class="fc-why">${why(f).map(w => `<li>${w}</li>`).join("")}</ul></div></a>`).join("")}</div>`;
+        ${meta(f) ? `<div class="fc-meta">${meta(f)}</div>` : ""}
+        <ol class="fc-steps">${focusSteps(f, BC, TD).slice(0, 4).map(([t, d]) => `<li><b>${t}</b><small>${d}</small></li>`).join("")}</ol></div></a>`).join("")}</div>`;
   // ---- teams
   const memHtml = m => {
     const sets = (m.s || []).map(s => { const sm = /^(.*) (\d)-pc$/.exec(s); return sm ? [sm[1], sm[2]] : null; }).filter(Boolean);
@@ -5636,24 +6792,36 @@ function renderTeams() {
   const teamHtml = t => `<div class="tc">
       <div class="tc-head"><b>${esc(t.n)}</b>${t.subs ? chip(t.subs === 1 ? "1 stand-in" : t.subs + " stand-ins", "dim") : chip("Ready", "ok")}
         <a class="tc-link" href="${esc(g8Url(t.id))}" target="_blank" rel="noopener" title="Open ${esc(t.owner)}'s build guide">Guide<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8 7h9v9"/></svg></a></div>
-      <div class="tc-mems">${t.mem.map(memHtml).join("")}</div></div>`;
+      <div class="tc-mems">${t.mem.map(memHtml).join("")}</div>${t.aka && t.aka.length ? `<div class="tc-aka">Also listed as ${t.aka.map(esc).join(", ")}</div>` : ""}</div>`;
   // characters that would complete the most teams you're one short of
   const near = teams.filter(t => t.miss.length === 1), pull = {};
   near.forEach(t => { const c = t.miss[0].c; (pull[c] = pull[c] || []).push(t); });
+  Object.keys(pull).forEach(c => { pull[c] = uniqTeams(pull[c].sort((a, b) => a.subs - b.subs), readyK); if (!pull[c].length) delete pull[c]; });
   const pulls = Object.entries(pull).map(([c, ts]) => ({ c, ts, tier: g8Tier(c), lim: !STANDARD_5.includes(c) && !/^Rover/.test(c) }))
     .sort((a, b) => (b.ts.length * (TIER_V[b.tier] || .4)) - (a.ts.length * (TIER_V[a.tier] || .4))).slice(0, 6);
   const tShow = tm.allTeams ? ready : ready.slice(0, 9);
   box2.innerHTML = `<div class="panel-head"><h2 class="hq">Your teams${qi("Recommended teams you can make with the resonators you own, best first. When you're missing someone, a recommended stand-in for that role is used if you have one.\n\nThe numbers next to the set icons are pieces. Click a member to open their build.")}</h2>
       ${ready.length > 9 ? `<button class="btn-sm" data-tmteams>${tm.allTeams ? "Show fewer" : "Show all " + ready.length}</button>` : ""}</div>
     ${ready.length ? `<div class="tc-grid">${tShow.map(teamHtml).join("")}</div>` : `<p class="note" style="margin:0">None of the recommended teams can be made from your resonators yet.</p>`}
-    ${pulls.length ? `<h3 class="hq" style="margin-top:28px">One pull away${qi("Characters you don't have who would complete the most recommended teams you're one member short of.")}</h3>
-      <div class="tm-pulls">${pulls.map(p => `<div class="tm-pull"><span class="tm-pic">${resPic(p.c) ? `<img src="${esc(resPic(p.c))}" alt="">` : ""}</span>
-        <div><div class="fc-top"><b>${esc(p.c)}</b>${tierChip(p.tier)}</div><span class="note">Completes ${p.ts.length} team${p.ts.length === 1 ? "" : "s"}: ${p.ts.slice(0, 3).map(t => esc(t.n)).join(", ")}${p.ts.length > 3 ? "&hellip;" : ""}</span></div></div>`).join("")}</div>` : ""}`;
+    ${pulls.length ? `<h3 class="hq" style="margin-top:28px">One pull away${qi("Characters you don't have who would complete the most recommended teams you're one member short of. Click one to see those teams (the greyed-out face is them).")}</h3>
+      <div class="tm-pulls">${pulls.map(p => { const on = tm.pOpen.has(p.c);
+        return `<div class="tm-pull${on ? " on" : ""}" role="button" tabindex="0" aria-expanded="${on}" data-tpo="${esc(p.c)}"><span class="tm-pic">${resPic(p.c) ? `<img src="${esc(resPic(p.c))}" alt="">` : ""}</span>
+        <div class="tp-body"><div class="fc-top"><b>${esc(p.c)}</b>${tierChip(p.tier)}</div><span class="note">Completes ${p.ts.length} team${p.ts.length === 1 ? "" : "s"}: ${p.ts.slice(0, 3).map(t => esc(teamLabel(t))).join(", ")}${p.ts.length > 3 ? "&hellip;" : ""}</span></div>
+        <svg class="sf-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        <div class="sf-det${on ? " on" : ""}"><div><div class="tp-list">${p.ts.map(t => `<div class="tp-t"><b>${esc(teamLabel(t))}</b><span class="tp-m">${t.mem.map(m => `<span class="tm-pic${m.has ? "" : " miss"}" data-tip="${esc(m.c + (m.has ? (m.instead ? " (instead of " + m.instead + ")" : "") : DOT + "you'd pull them"))}">${resPic(m.c) ? `<img src="${esc(resPic(m.c))}" alt="">` : ""}</span>`).join("")}</span></div>`).join("")}</div></div></div></div>`; }).join("")}</div>` : ""}`;
   const sig = tm.all + "|" + tm.allTeams;
   if (box1.dataset.sig !== sig) { box1.dataset.sig = sig; popIn(document.querySelectorAll("#view-teams .fc, #view-teams .tc, #view-teams .tm-pull")); }
   else { playMotion(box1, mE1); playMotion(box2, mE2); }
 }
+function tpToggle(c) {
+  const k = c.dataset.tpo, on = !tm.pOpen.has(k);
+  if (on) tm.pOpen.add(k); else tm.pOpen.delete(k);
+  c.classList.toggle("on", on); c.setAttribute("aria-expanded", on);
+  const d = c.querySelector(".sf-det"); if (d) d.classList.toggle("on", on);
+}
+$("view-teams").addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-tpo]")) { e.preventDefault(); tpToggle(e.target); } });
 $("view-teams").addEventListener("click", e => {
+  const tp = e.target.closest("[data-tpo]"); if (tp) { tpToggle(tp); return; }
   if (e.target.closest("[data-tmall]")) { tm.all = !tm.all; renderTeams(); }
   else if (e.target.closest("[data-tmteams]")) { tm.allTeams = !tm.allTeams; renderTeams(); }
 });
@@ -5748,7 +6916,7 @@ function statParts(name, b, wr, el) {
   if (W && WSTAT_KEY[W.st] && W.sv) wv[WSTAT_KEY[W.st]] -= W.sv * (1 - w.sub);
   let ev = {};
   b.echoes.forEach(e => { ev = addVec(ev, echoVec(e, el)); });
-  const cnt = setCounts(b.echoes.map(q => ({ n: q.set, c: 1 })));
+  const cnt = setCounts(setPieces(b.echoes));
   onTiers(cnt).forEach(([n, t]) => { const v = fxVec((setFx(n) || {})[t] || "", el); if (v) ev = addVec(ev, v); });
   return { d, W, ev, wAtk: W ? W.atk * w.atk : 0, own: { hp: d.hp * c.hp, atk: d.atk * c.atk, def: d.def * c.def }, all: addVec(addVec(ev, wv), treeVec(name, b)) };
 }
@@ -5792,29 +6960,33 @@ const avgRoll = k => { const r = ROLLS[k], w = rollOdds(k), t = w.reduce((a, x) 
 const subLabel = k => /^(atk|hp|def)P$/.test(k) ? STAT_LABEL[k].replace(/ %$/, "%") : STAT_LABEL[k].replace(/ %$/, "").replace(/^Resonance /, "");
 // game8 mode: a substat is worth its stars (3 for the top ones) times how rare its roll is (rollCredit); Energy Regen past the goal counts for nothing (only the part of a roll needed to reach it counts)
 const maxRoll = k => ROLLS[k][ROLLS[k].length - 1];
-function g8Weights(G, P, erGoal) {
-  const w = Object.assign({}, G.w);
-  if (w.er && erGoal && P.er >= erGoal) delete w.er;   // goal met: more of it isn't part of their best echo any more
-  return w;
-}
 function adviseEchoesG8(name, b, kit, P, G) {
-  const erGoal = num(kit.er, 0), w = g8Weights(G, P, erGoal);
-  // the best five for an echo: Energy Regen stays in when this echo's ER is needed to reach the goal, since the rest don't cover it
+  const erGoal = num(kit.er, 0), w = Object.assign({}, G.w);
+  // With an Energy Regen goal, ER is graded build-wide: the ER substats share the part of the goal the rest of the build
+  // (base, weapon, main stats) leaves (f = needed / all ER substats); the surplus is a dead stat. An echo without ER is
+  // never marked down for it, so its grade doesn't move when ER changes on another echo.
+  if (erGoal) delete w.er;
+  // (b.real: the build's own echoes, when b.echoes are ones graded for it from elsewhere)
+  const erSubs = (b.real || b.echoes).reduce((a, e) => a + e.subs.reduce((s, x) => s + (x.k === "er" && parseFloat(x.v) > 0 ? parseFloat(x.v) : 0), 0), 0);
+  const erNeed = Math.max(0, erGoal - (P.er - erSubs)), f = erGoal && erSubs ? Math.min(1, erNeed / erSubs) : 0;
+  // an echo from elsewhere onto a build with no ER substats: its ER counts as far as the build needs it
+  const fOf = v => erSubs ? f : erGoal && erNeed > 0 ? Math.min(1, erNeed / v) : 0;
+  // the best five for an echo; with its ER counting, ER takes a place in them as far as it counts (f)
   const ideal = wi => { const t = Object.keys(wi).filter(k => ROLLS[k]).sort((a, c) => wi[c] - wi[a]).slice(0, 5); return { top: t, sum: t.reduce((a, k) => a + wi[k], 0) || 1 }; };
-  const base = ideal(w), withEr = G.w.er && !w.er ? ideal(Object.assign({}, w, { er: G.w.er })) : base;
+  const base = ideal(w), withEr = erGoal && G.w.er ? ideal(Object.assign({}, w, { er: G.w.er })) : base;
   const val = (k, v) => {   // its stars x how rare a roll it is
     if (!ROLLS[k]) return 0;
-    if (k === "er" && erGoal) {   // only the part of it that keeps Energy Regen at the goal counts; the surplus is a dead stat
-      const need = Math.max(0, Math.min(v, erGoal - (P.er - v)));
-      return (G.w.er || 0) * rollCredit(k, v) * need / v;
-    }
+    if (k === "er" && erGoal) return (G.w.er || 0) * rollCredit(k, v) * fOf(v);
     return (w[k] || 0) * rollCredit(k, v);
   };
+  const r1 = v => +v.toFixed(1);
+  const erNote = !erGoal || !erSubs ? "" : `\n\nEnergy Regen: ${name}'s echoes have ${r1(erSubs)}% of it in substats and ${erNeed > 0 ? r1(Math.min(erNeed, erSubs)) + "% of that is needed" : "none of it is needed"} to reach the ${r1(erGoal)}% goal, so each Energy Regen roll counts ${Math.round(f * 100)}%. ${f < 1 ? "The rest is past the goal and does nothing, which is why ER on one echo changes the grade of the others with ER." : ""}`;
   return b.echoes.map((e, i) => {
     const has = e.echo || e.subs.some(s => s.k);
     const subs = e.subs.map((s, j) => { const x = parseFloat(s.v); return !s.k || !(x > 0) ? { j, k: "", v: 0, gain: 0 } : { j, k: s.k, v: x, gain: val(s.k, x) }; });
-    const erHere = subs.reduce((a, x) => a + (x.k === "er" ? x.v : 0), 0), id = erHere && P.er - erHere < erGoal ? withEr : base, top = id.top;
-    const sum = subs.reduce((a, x) => a + x.gain, 0), score = Math.max(0, Math.min(1, sum / id.sum));
+    const erX = subs.find(x => x.k === "er"), fe = erGoal && erX ? fOf(erX.v) : 0, top = fe >= .5 ? withEr.top : base.top;
+    const idSum = base.sum + fe * (withEr.sum - base.sum);
+    const sum = subs.reduce((a, x) => a + x.gain, 0), score = Math.max(0, Math.min(1, sum / idSum));
     const erKeep = x => x.k === "er" && erGoal && P.er - x.v < erGoal;   // dropping it would put ER under the goal
     const weak = subs.filter(x => !erKeep(x)).sort((a, c) => a.gain - c.gain)[0];
     let aim = null;
@@ -5833,7 +7005,7 @@ function adviseEchoesG8(name, b, kit, P, G) {
     const erMain = e.main === "er" && erGoal && P.er - num(e.mainV) < erGoal;
     if (opts.length && !opts.includes(e.main) && !erMain) main = { k: opts[0], opts, g8: true };
     const crit = e.subs.some(x => (x.k === "cr" || x.k === "cd") && parseFloat(x.v) > 0) || e.main === "cr" || e.main === "cd";
-    return { i, e, has, worth: sum, score, weak, aim, main, crit, ideal: top, g8: true };
+    return { i, e, has, worth: sum, score, weak, aim, main, crit, ideal: top, g8: true, erNote: erX && !b.real ? erNote : "" };
   });
 }
 // a grade for each echo of a build: how close its substats come to the best five for this character (their substat
@@ -5841,7 +7013,9 @@ function adviseEchoesG8(name, b, kit, P, G) {
 // for almost every DPS, so it still counts most, but stats they don't use count for nothing. null without substats yet.
 const ICON_UP = '<svg class="up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
 const LOCK_SVG = '<svg class="lk" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
-const ECHO_GRADES = [[.7, "Godly", "var(--five)"], [.6, "Great", "var(--four)"], [.5, "Good", "var(--three)"], [.35, "Usable", "var(--good)"], [0, "Fodder", "var(--fg-50)"]];
+// grade cut-offs, as % of a perfect echo for them: for a typical DPS, Divine is about 1 echo in 5,000, Godly about the
+// top 1% of echoes the game rolls, Great the top 5%, Good the top 20% and Usable the top half
+const ECHO_GRADES = [[.8, "Divine", "var(--five)"], [.65, "Godly", "var(--five)"], [.55, "Great", "var(--four)"], [.42, "Good", "var(--three)"], [.3, "Usable", "var(--good)"], [0, "Fodder", "var(--fg-50)"]];
 function echoGrades(I, b) {
   const name = I.name, kit = Object.assign({}, EC.kits[nameKey(name)] || defaultKit(name), { el: I.el });
   let fit = null;
@@ -5850,10 +7024,10 @@ function echoGrades(I, b) {
     if (!q.subs.some(x => x.k && parseFloat(x.v) > 0)) return null;
     const x = fit && fit.find(y => y.i === i); if (!x || !isFinite(x.score)) return null;
     const g = ECHO_GRADES.find(t => x.score >= t[0] - 1e-9);
-    return [g[1], g[2], x.score];
+    return [g[1], g[2], x.score, x.erNote || ""];
   });
 }
-const gradePill = (g, more) => g ? `<span class="sim-grade sm" style="--g:${g[1]}" data-tip="${Math.round(g[2] * 100)}% of the best substats this echo could have for them${more || ""}">${g[0]}</span>` : "";
+const gradePill = (g, more) => g ? `<span class="sim-grade sm${g[0] === "Divine" ? " dv" : ""}" style="--g:${g[1]}" data-tip="${gPct(g[2])}% of the best substats this echo could have for them${more || ""}${esc(g[3] || "")}">${g[0]}</span>` : "";
 // the substats a character wants, with their stars: their guide's priority, or the best five worked out for them
 function echoWants(I, b) {
   const kit = Object.assign({}, EC.kits[nameKey(I.name)] || defaultKit(I.name), { el: I.el }), G = g8Build(I.name), want = {};
@@ -5861,20 +7035,28 @@ function echoWants(I, b) {
   else { try { const P = bParts(I.name, b, kit, I.wr); if (P.base > 0) { const A = adviseEchoes(I.name, b, kit, P); ((A[0] && A[0].ideal) || []).forEach((k, j) => { want[k] = Math.max(1, 3 - Math.floor(j / 2)); }); } } catch (er) { } }
   return want;
 }
-// rarity: 1 in how many fully tuned echoes gets these wanted substats with rolls this good or better. Each echo gets
-// 5 of the 13 substats, all equally likely, and each value comes with the game's published odds. 0 without wanted ones.
-const nCk = (n, k) => { let r = 1; for (let i = 1; i <= k; i++) r = r * (n - k + i) / i; return r; };
+// rarity: 1 in how many tuned echoes rolls values this good or better on all its substats, each on its own published odds
+// (crit's included: its high values are rarer than most). It's the same whoever wears it: which stats an echo got doesn't
+// count, since any five of the 13 are equally likely. null without substats. (want is no longer used.)
 function echoRarity(q, want) {
-  const subs = q.subs.filter(x => x.k && want[x.k] && ROLLS[x.k]);
+  const subs = (q && q.subs || []).filter(x => x.k && ROLLS[x.k] && parseFloat(x.v) > 0);
   if (!subs.length) return null;
+  let p = 1;
+  subs.forEach(x => { const o = rollOdds(x.k), i = rollIdx(x.k, parseFloat(x.v)); p *= o.slice(i).reduce((a, y) => a + y, 0) / o.reduce((a, y) => a + y, 0); });
+  return { n: 1 / p, k: subs.length, dc: subs.some(x => x.k === "cr") && subs.some(x => x.k === "cd") };
+}
+// rarity for one character ("For them"): 1 in how many echoes gets their wanted substats (these exact ones, any five of
+// the 13 being equally likely) with rolls this good or better. who = their name for the chip's tooltip. An echo with none
+// of them counts 1 in 1. null without substats at all.
+const nCk = (n, k) => { let r = 1; for (let i = 1; i <= k; i++) r = r * (n - k + i) / i; return r; };
+function echoForOdds(q, want, who) {
+  if (!(q && q.subs || []).some(x => x.k && ROLLS[x.k] && parseFloat(x.v) > 0)) return null;
+  const subs = q.subs.filter(x => x.k && want && want[x.k] && ROLLS[x.k] && parseFloat(x.v) > 0);
+  if (!subs.length) return { n: 1, k: 0, who };
   const N = Math.max(subs.length, subCap(q));   // a lower-level echo has fewer substats
   let p = nCk(13 - subs.length, N - subs.length) / nCk(13, N);   // these stats all on it
-  subs.forEach(x => {
-    const v = parseFloat(x.v); if (!(v > 0)) return;
-    const o = rollOdds(x.k), i = rollIdx(x.k, v);
-    p *= o.slice(i).reduce((a, y) => a + y, 0) / o.reduce((a, y) => a + y, 0);   // a roll this good or better
-  });
-  return { n: 1 / p, k: subs.length, dc: subs.some(x => x.k === "cr") && subs.some(x => x.k === "cd") };
+  subs.forEach(x => { const o = rollOdds(x.k), i = rollIdx(x.k, parseFloat(x.v)); p *= o.slice(i).reduce((a, y) => a + y, 0) / o.reduce((a, y) => a + y, 0); });
+  return { n: 1 / p, k: subs.length, who };
 }
 const fmtOdds = n => n < 1000 ? String(Math.max(1, Math.round(n))) : n < 1e6 ? (+(n / 1e3).toFixed(n < 1e4 ? 1 : 0)) + "k" : (+(n / 1e6).toFixed(n < 1e7 ? 1 : 0)) + "M";
 // rarity tier from 1 in N: each tier is 10x rarer than the one before, and its 3 gems split it in thirds
@@ -5887,12 +7069,22 @@ const rarTier = r => {
   return { name: RAR_TIERS[lvl - 1][0], col: RAR_TIERS[lvl - 1][1], lvl, pip };
 };
 const RAR_GEM = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.2 14.2 8 8 14.8 1.8 8Z" fill="currentColor"/><path d="M8 1.2 11 8 8 14.8 5 8Z" fill="#fff" opacity=".28"/></svg>';
+// the rarity chip. r from echoRarity (overall) or echoForOdds (r.who: for that character); r.more is added to its tooltip
 const rarChip = (r, tip) => {
-  const t = rarTier(r);
-  if (!t) return r && r.n > 0 && !tip ? `<span class="ev-rar r0" style="--g:var(--fg-50)" data-tip="Common: about 1 in ${fmtOdds(r.n)} fully tuned echoes gets ${r.k === 1 ? "this wanted substat" : "these " + r.k + " wanted substats"} with rolls this good or better. Rare starts at 1 in 100.${r.dc ? "\n\nCrit Rate and Crit DMG together aren't rare on their own: about 1 in 8 fully tuned echoes has both. High rolls on both are what make an echo rare." : ""}"><span class="w">Common</span></span>` : "";
+  const t = rarTier(r), more = r && r.more || "";
+  const what = r && r.who ? (r.k ? `gets ${esc(r.who)}'s ${r.k === 1 ? "wanted substat" : r.k + " wanted substats"} with rolls this good or better` : "") : `rolls values this good or better on ${r && r.k === 1 ? "its substat" : "its " + (r && r.k) + " substats"}`;
+  if (!t) return r && r.n > 0 && !tip ? `<span class="ev-rar r0" style="--g:var(--fg-50)" data-tip="${r.who && !r.k ? `Common: none of its substats are ones ${esc(r.who)} wants.` : `Common: about 1 in ${fmtOdds(r.n)} echoes ${what}. Rare starts at 1 in 100.`}${more}"><span class="w">Common</span></span>` : "";
   const pips = [1, 2, 3].map(i => `<i class="${i <= t.pip ? "on" : ""}">${RAR_GEM}</i>`).join("");
   if (tip) return `<span class="ev-rar r${t.lvl}" style="--g:${t.col}" data-tip="${esc(t.name + ", " + t.pip + " of 3 gems. " + tip)}"><span class="pips">${pips}</span><span class="w">${t.name}</span></span>`;
-  return `<span class="ev-rar r${t.lvl}" style="--g:${t.col}" data-tip="${t.name}, ${t.pip} of 3 gems: about 1 in ${fmtOdds(r.n)} fully tuned echoes gets ${r.k === 1 ? "this wanted substat" : "these " + r.k + " wanted substats"} with rolls this good or better (from the game's published odds).\n\nEach tier is 10 times rarer than the one before, and its gems split it in thirds. It's how lucky the echo is, not how good: the grade is what it's worth to them."><span class="pips">${pips}</span><span class="w">${t.name}</span></span>`;
+  const how = r.who ? `Only the substats ${esc(r.who)} wants count: getting those exact ones (any five of the 13 are equally likely), and each roll from the game's published odds.`
+    : `From the game's published odds, where Crit Rate and Crit DMG have their own. Which stats it got doesn't count: any five are equally likely.`;
+  return `<span class="ev-rar r${t.lvl}" style="--g:${t.col}" data-tip="${t.name}, ${t.pip} of 3 gems: about 1 in ${fmtOdds(r.n)} echoes ${what}. ${how}\n\nEach tier is 10 times rarer than the one before, and its gems split it in thirds. It's how lucky the echo is, not how good: the grade is what it's worth to them.${more}"><span class="pips">${pips}</span><span class="w">${t.name}</span></span>`;
+};
+// the build page's chip: rarity for the one wearing it ("For them"), with the overall odds in its tooltip
+const rarChipFor = (q, want, who) => {
+  const f = echoForOdds(q, want, who); if (!f) return "";
+  const r = echoRarity(q, want);
+  return rarChip(Object.assign({}, f, { more: r ? `\n\nOverall (whoever wears it): about 1 in ${fmtOdds(r.n)} echoes rolls values this good or better on ${r.k === 1 ? "its substat" : "its " + r.k + " substats"}.` : "" }));
 };
 function adviseEchoes(name, b, kit, P) {
   const G = g8Build(name);
@@ -5949,11 +7141,11 @@ function adviseWeapons(name, b, kit, P, I) {
   const cands = new Map();
   const add = (n, r, own) => { const w = wStats(n), WT = weaponTable()[nameKey(n)]; if (!w || (wType && WT && WT.t && WT.t !== wType)) return; const k = nameKey(n); if (!cands.has(k)) cands.set(k, { n: WT ? WT.n : n, r, own }); };
   if (b.wpn) add(b.wpn, I.wr, true);
-  owned.forEach(x => add(x.name, wRank(x), true));
+  owned.forEach(x => add(x.name, wRank(x), wFree(x.name, name)));
   const d = defaultKit(name);
-  if (d.known && d.wpn) add(d.wpn, 1, owned.some(x => nameKey(x.name) === nameKey(d.wpn)));
+  if (d.known && d.wpn) add(d.wpn, 1, owned.some(x => nameKey(x.name) === nameKey(d.wpn)) && wFree(d.wpn, name));
   const G = g8Build(name), rank = [];
-  if (G) [ownWeapon(name), ...G.wpn].filter(Boolean).forEach(n => { if (!rank.includes(nameKey(n))) rank.push(nameKey(n)); add(n, 1, owned.some(x => nameKey(x.name) === nameKey(n))); });
+  if (G) [ownWeapon(name), ...G.wpn].filter(Boolean).forEach(n => { if (!rank.includes(nameKey(n))) rank.push(nameKey(n)); add(n, 1, owned.some(x => nameKey(x.name) === nameKey(n)) && wFree(n, name)); });
   return [...cands.values()].map(c => {
     const W = weaponParts(c.n, c.r, kit.el);
     const Q = bMod(P, st, curVec, W.vec, (st === "atk" ? W.atk : 0) - curAtk);
@@ -6023,7 +7215,7 @@ function renderAdvice() {
   const topT = G && crit ? Object.keys(DT).filter(t => (G.w[t] || 0) >= 2).sort((a, c) => G.w[c] - G.w[a])[0] : null;
   if (topT) goalT.push(`<div class="tile goal"><span class="l">${DS[topT]} DMG${qi(`${name}'s damage is mostly ${DT[topT]}, so ${DT[topT]} DMG Bonus is the damage bonus to stack after crit.`)}</span>`
     + `<span class="v">${r1(P[topT] || 0)}%</span><span class="s">Main damage type</span></div>`);
-  setWaste(setCounts(b.echoes.map(q => ({ n: q.set, c: 1 })))).forEach(w => tips.push(["warn", esc(w)]));
+  setWaste(setCounts(setPieces(b.echoes))).concat(dupWarn(b.echoes)).forEach(w => tips.push(["warn", esc(w)]));
   const lowE = b.echoes.filter(q => q.echo && echoLv(q) < 25);
   if (lowE.length === 1) {
     const q = lowE[0], more = 5 - subCap(q), m25 = mainAt(Object.assign({}, q, { lv: 25 }), q.main);
@@ -6050,7 +7242,7 @@ function renderAdvice() {
   else {
     // all of them together, graded like one echo (the average of their %), with what that means for spending Tuners
     const avg = withSubs.reduce((a, x) => a + x.score, 0) / withSubs.length, g = ECHO_GRADES.find(t => avg >= t[0] - 1e-9);
-    const w = slotName(worst), wp = Math.round(worst.score * 100) + "%";
+    const w = slotName(worst), wp = gPct(worst.score) + "%";
     const say = {
       Godly: ["Your echoes are Godly.", `There's nothing left to min-max: even the weakest, ${w}, is at ${wp}.`],
       Great: ["Your echoes are Great.", `No need to spend more Tuners on them. If you want to push further anyway, start with ${w} (${wp}).`],
@@ -6068,14 +7260,14 @@ function renderAdvice() {
       <button type="button" class="bd-slot ${xi ? "has" : ""}" data-aslot="${x.i}" title="Open this echo">${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">${x.e.cost}</span>`}<span class="cost">${x.e.cost}</span>${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</button>
       <div class="adv-main"><div class="adv-top"><b>${slotName(x)}</b>${x.score < .3 ? `<span class="adv-tag bad">Change this</span>` : x === worst ? `<span class="adv-tag">Weakest</span>` : ""}
         ${x.g8 ? "" : `<span class="adv-num note">substats worth ${pctS(x.worth)}</span>`}</div>
-        <div class="adv-bar ${tier(x.score)}" title="${Math.round(x.score * 100)}% of the best substats this echo could have for ${esc(name)} (${x.ideal.map(subLabel).join(", ")})"><i style="width:${(x.score * 100).toFixed(1)}%"></i></div>
+        <div class="adv-bar ${tier(x.score)}" title="${gPct(x.score)}% of the best substats this echo could have for ${esc(name)} (${x.ideal.map(subLabel).join(", ")})"><i style="width:${(x.score * 100).toFixed(1)}%"></i></div>
         ${lines.length ? `<ul class="adv-list">${lines.map(l => `<li>${l}</li>`).join("")}</ul>` : ""}</div>
-      <span class="adv-score t-${tier(x.score)}">${Math.round(x.score * 100)}%</span></div>`;
+      <span class="adv-score t-${tier(x.score)}">${gPct(x.score)}%</span></div>`;
   };
-  const echoQi = G ? `Each bar is how close an echo's substats come to the best five for ${name} in their substat priority (${Object.keys(G.w).filter(k => ROLLS[k]).map(k => subLabel(k) + " " + STAR_G.repeat(G.w[k])).join(", ")}). A 3-star stat counts three times a 1-star one, and higher rolls count more.${num(kit.er, 0) ? `\n\nEnergy Regen only counts up to ${num(kit.er, 0)}%: an Energy Regen roll you could lose without dropping under that counts as a dead stat.` : ""}\n\nThe line at the top grades all of them together (the average of their %), with the same grades as the echo cards: Godly 70%+, Great 60%+, Good 50%+, Usable 35%+, below that Fodder.\n\nThe worst echo always gets a tip, even when everything is good: that's where min-maxing pays off most.`
+  const echoQi = G ? `Each bar is how close an echo's substats come to the best five for ${name} in their substat priority (${Object.keys(G.w).filter(k => ROLLS[k]).map(k => subLabel(k) + " " + STAR_G.repeat(G.w[k])).join(", ")}). A 3-star stat counts three times a 1-star one, and higher rolls count more.${num(kit.er, 0) ? `\n\nEnergy Regen only counts up to ${num(kit.er, 0)}%: an Energy Regen roll you could lose without dropping under that counts as a dead stat.` : ""}\n\nThe line at the top grades all of them together (the average of their %), with the same grades as the echo cards: Divine 80%+, Godly 65%+, Great 55%+, Good 42%+, Usable 30%+, below that Fodder.\n\nThe worst echo always gets a tip, even when everything is good: that's where min-maxing pays off most.`
     : null;
   const goalHtml = goalT.length ? `<h3 class="hq">Stat goals${qi(`What ${name} has now against the targets in ${src}. Uses the stats you typed into Stats when there are any, otherwise the worked-out ones.`)}</h3><div class="tiles goals">${goalT.join("")}</div>` : "";
-  const echoHtml = goalHtml + `<h3 class="hq">Echoes${qi(echoQi || `Each bar is how close an echo's substats come to the best five ${name} could have on it (100% = five top rolls of their most useful stats). "Worth" is how much ${kit.role === "heal" ? "healing" : "damage"} its substats add.\n\nThe line at the top grades all of them together (the average of their %), with the same grades as the echo cards: Godly 70%+, Great 60%+, Good 50%+, Usable 35%+, below that Fodder.\n\nThe worst echo always gets a tip, even when everything is good: that's where min-maxing pays off most.`)}</h3>
+  const echoHtml = goalHtml + `<h3 class="hq">Echoes${qi(echoQi || `Each bar is how close an echo's substats come to the best five ${name} could have on it (100% = five top rolls of their most useful stats). "Worth" is how much ${kit.role === "heal" ? "healing" : "damage"} its substats add.\n\nThe line at the top grades all of them together (the average of their %), with the same grades as the echo cards: Divine 80%+, Godly 65%+, Great 55%+, Good 42%+, Usable 30%+, below that Fodder.\n\nThe worst echo always gets a tip, even when everything is good: that's where min-maxing pays off most.`)}</h3>
     ${lead}${tips.map(([c, t]) => `<p class="note ${c === "warn" ? "warn" : c === "lv" ? "adv-lv" : ""}" style="margin:0 0 8px">${c === "lv" ? ICON_UP + "<span>" + t + "</span>" : t}</p>`).join("")}
     ${withSubs.length ? `<div class="adv-echoes">${sorted.map(rowHtml).join("")}</div>` : ""}`;
   // ---- Sonata sets: the guide's set combinations (best first) against what this card wears, and the main echo that goes with them
@@ -6278,23 +7470,23 @@ function renderBuild() {
         return `<li class="ev-sub${w ? " want" : ""}"><span class="k"><span class="kl">${esc(subLabel(x.k))}</span>${w ? `<i class="ev-st">${STAR_G.repeat(w)}</i>` : ""}</span><span class="v t${tierOf(x.k, num(x.v))}">${has ? fv(x.k, x.v) : "-"}</span></li>`;
       }).join("");
       const nW = q.subs.filter(x => x.k && want[x.k]).length;
-      const rt = rarTier(echoRarity(q, want));
+      const rt = rarTier(echoForOdds(q, want, I.name));
       return `<div class="ev-card${rt && rt.lvl >= 5 ? " my" : rt && rt.lvl >= 4 ? " ur" : ""}" role="button" tabindex="0" data-eedit="${i}" title="Edit this echo">
         <div class="ev-head"><span class="bd-slot ${xi ? "has" : ""}">${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">+</span>`}<span class="cost">${q.cost}</span>${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</span>
           <span class="ev-name"><b>${esc(xi ? xi.n : "No echo picked")}</b><span>${esc(q.set || "No Sonata set")}</span></span>${echoLv(q) < 25 ? `<span class="ev-lv" data-tip="Level +${echoLv(q)}: ${subCap(q)} of 5 substats unlocked">+${echoLv(q)}</span>` : ""}</div>
         <div class="ev-main${mCls}"><span>${esc(STAT_LABEL[q.main] ? subLabel(q.main) : "Main stat")}</span><b>${q.mainV !== "" && q.mainV != null ? (+num(q.mainV).toFixed(1)) + "%" : "-"}</b></div>
         <div class="ev-main sec"><span>${esc(STAT_LABEL[SECOND[q.cost][0]])}</span><span>${fmt(secAt(q))}</span></div>
         <ul class="ev-subs">${subs}</ul>
-        <div class="ev-foot">${GR[i] ? `${gradePill(GR[i], `${DOT}Crit Value ${echoCV(q).toFixed(1)}${Object.keys(want).length ? DOT + nW + " of 5 substats wanted" : ""}`)}<span class="ev-pct">${Math.round(GR[i][2] * 100)}%</span>` : `<span class="ev-pct">No substats yet</span>`}${rarChip(echoRarity(q, want))}</div>
+        <div class="ev-foot">${GR[i] ? `${gradePill(GR[i], `${DOT}Crit Value ${echoCV(q).toFixed(1)}${Object.keys(want).length ? DOT + nW + " of 5 substats wanted" : ""}`)}<span class="ev-pct">${gPct(GR[i][2])}%</span>` : `<span class="ev-pct">No substats yet</span>`}${rarChipFor(q, want, I.name)}</div>
       </div>`;
     }).join("");
   }
   $("bdEchoes").innerHTML = `<div class="panel">
-    <div class="panel-head"><h2 class="hq">Echoes${qi((view ? "Click an echo to edit it. Highlighted substats are the ones " + I.name + " wants (their stars are its place in the substat priority), and a value's colour shows how rare that roll is: gold for 1 in 10 or rarer, purple for 1 in 3 or rarer (from the game's published odds). A red main stat isn't the recommended one for that cost.\n\n" : "Click a slot to edit that echo. A dot on a slot means it still misses its echo, Sonata set or a substat. ") + "Set each echo's level in Edit: a substat unlocks every 5 levels, and the main stat values follow the level.\n\nThe grade badge is how close an echo's substats come to the best five for this character: each substat counts its stars in their priority times how rare its roll is (the lowest value counts half, the top one fully, from the game's published odds), against five top rolls of their five best stats. Godly is 70% or more, Great 60%, Good 50%, Usable 35%, below that Fodder. Crit has the most stars for almost every DPS so it counts most, but a stat they don't use counts for nothing: double crit with three dead stats is Good at best. Hover a badge for its Crit Value and how many of its substats they want.\n\nThe gems are how rare the echo is: about how many fully tuned echoes it takes to get its wanted substats with rolls this good or better. Rare is 1 in 100 or rarer, then each tier is 10 times rarer: Very rare 1 in 1,000, Epic 10,000, Legendary 100,000, Mythic 1 million, Unreal 10 million. Its 1 to 3 gems split a tier in thirds, so a 1 in 3M Mythic has 2 gems and a 1 in 1M one has 1. Hover it for the exact odds. A rare echo isn't always a better one: two top crit rolls with three dead stats is very rare, yet an echo with three wanted stats and average rolls does about as much.")}</h2>
+    <div class="panel-head"><h2 class="hq">Echoes${qi((view ? "Click an echo to edit it. Highlighted substats are the ones " + I.name + " wants (their stars are its place in the substat priority), and a value's colour shows how rare that roll is: gold for 1 in 10 or rarer, purple for 1 in 3 or rarer (from the game's published odds). A red main stat isn't the recommended one for that cost.\n\n" : "Click a slot to edit that echo. A dot on a slot means it still misses its echo, Sonata set or a substat. ") + "Set each echo's level in Edit: a substat unlocks every 5 levels, and the main stat values follow the level.\n\nThe grade badge is how close an echo's substats come to the best five for this character: each substat counts its stars in their priority times how rare its roll is (the lowest value counts half, the top one fully, from the game's published odds), against five top rolls of their five best stats. Divine is 80% or more (about 1 echo in 5,000 for a typical DPS), Godly 65% (about 1 in 100), Great 55% (1 in 20), Good 42% (1 in 5), Usable 30%, below that Fodder. Crit has the most stars for almost every DPS so it counts most, but a stat they don't use counts for nothing: double crit with three dead stats is Good at best. Hover a badge for its Crit Value and how many of its substats they want.\n\nThe gems are how lucky the echo is for " + I.name + ": about how many echoes it takes to get the substats they want, rolled this well (only those count). Hover it for the overall odds, the same whoever wears it. Rare is 1 in 100 or rarer, then each tier is 10 times rarer: Very rare 1 in 1,000, Epic 10,000, Legendary 100,000, Mythic 1 million, Unreal 10 million. Its 1 to 3 gems split a tier in thirds, so a 1 in 3M Mythic has 2 gems and a 1 in 1M one has 1. Hover it for the exact odds. A rare echo isn't always a better one: three of their stats at top rolls can be rarer than five average ones, while the grade is how close it comes to their best five.")}</h2>
       <div class="ev-right"><span class="note">${esc(summary || "No set bonus yet")}${DOT}Crit Value ${cvAll.toFixed(1)}${DOT}<span class="cost-tot ${costSum(b.echoes) > COST_MAX ? "over" : ""}">Cost ${costSum(b.echoes)}/${COST_MAX}</span></span>${modeHtml}</div></div>
     ${view ? "" : `<div class="bd-slots">${slots}</div>`}
     ${costSum(b.echoes) > COST_MAX ? `<p class="note warn" style="margin:0 0 12px">These echoes cost ${costSum(b.echoes)}, over the ${COST_MAX} the game allows. Swap one for a cheaper echo.</p>` : ""}
-    ${setWaste(setCounts(b.echoes.map(q => ({ n: q.set, c: 1 })))).map(w => `<p class="note warn" style="margin:0 0 12px">${esc(w)}</p>`).join("")}
+    ${setWaste(setCounts(setPieces(b.echoes))).concat(dupWarn(b.echoes)).map(w => `<p class="note warn" style="margin:0 0 12px">${esc(w)}</p>`).join("")}
     ${view ? `<div class="ev-grid">${cards}</div>` : `<div class="bd-edit">
       <div class="bd-left">
         <button type="button" class="bd-pick ${x ? "has" : ""}" data-pick="${sel}" title="${x ? "Change echo" : "Select echo"}">${x && x.i ? `<img src="${esc(x.i)}" alt="">` : `<span class="plus">+</span>`}</button>
@@ -6308,7 +7500,7 @@ function renderBuild() {
         <h3>Main stat</h3>
         <div class="erow">${bSel(p + ".main", recFirst(MAINS[e.cost].map(([k]) => [k, STAT_LABEL[k]]), RM), e.main, { search: true, rec: RM })}${mainBox(e)}</div>
         <div class="erow"><span class="fixed">${STAT_LABEL[sec[0]]}</span><span class="fixv" data-tip="Set by the echo's cost and level">${fmt(secAt(e))}</span></div>
-        <h3 class="bd-subh" style="margin-top:16px">Substats${gradePill(GR[sel])}${rarChip(echoRarity(e, echoWants(I, b)))}</h3>
+        <h3 class="bd-subh" style="margin-top:16px">Substats${gradePill(GR[sel])}${rarChipFor(e, echoWants(I, b), I.name)}</h3>
         ${e.subs.map((s, j) => j >= subCap(e) ? `<div class="erow"><div class="sub-lock">${LOCK_SVG}<span>Unlocks at +${(j + 1) * 5}</span></div></div>`
           : `<div class="erow">${bSel(`${p}.subs.${j}.k`, subOptsFor(e, j), s.k, { search: true })}${bSel(`${p}.subs.${j}.v`, rollOpts(s.k, s.v), s.v === "" || s.v == null ? "" : String(num(s.v)))}</div>`).join("")}
       </div>
@@ -6322,15 +7514,18 @@ function renderBuild() {
 }
 
 // ---------- echo picker: a grid of echo pictures grouped by cost, filtered by Sonata set and name
-const ep = { slot: 0, set: "", q: "" };
-function openEchoPicker(i) {
-  const b = bld.b, cnt = {};
-  b.echoes.forEach(q => { if (q.set) cnt[q.set] = (cnt[q.set] || 0) + 1; });
+const ep = { slot: 0, set: "", q: "", bag: false, fresh: false };
+// it opens from the build page and the Echoes page's Bag, so it lives on the page itself (not inside the hidden build page)
+document.body.appendChild($("epModal"));
+function openEchoPicker(i, inBag) {
+  ep.bag = !!inBag; ep.fresh = false;   // a build's slot, or an echo in the bag
+  const L = ep.bag ? BAG : bld.b.echoes, cnt = {};
+  if (!ep.bag) L.forEach(q => { if (q.set) cnt[q.set] = (cnt[q.set] || 0) + 1; });
   // start on this slot's set, else the set most of the other echoes use
   ep.slot = i; ep.q = "";
   // (nothing picked yet: game8's best set for them)
-  const REC = recSets(buildInfo().name);
-  ep.set = b.echoes[i].set || (Object.entries(cnt).sort((a, c) => c[1] - a[1])[0] || [""])[0] || Object.keys(REC)[0] || "";
+  const REC = ep.bag ? {} : recSets(buildInfo().name);
+  ep.set = L[i].set || (Object.entries(cnt).sort((a, c) => c[1] - a[1])[0] || [""])[0] || Object.keys(REC)[0] || "";
   $("epFind").value = "";
   $("epSetBox").innerHTML = csel('id="epSet"', recFirst([["", "All Sonatas"], ...SONATAS.map(([n]) => [n, n])], REC), ep.set, { search: true, icon: setIconSrc, rec: REC });
   renderEchoPicker();
@@ -6340,10 +7535,10 @@ function openEchoPicker(i) {
   setTimeout(() => $("epFind").focus(), 0);
 }
 function renderEchoPicker() {
-  const q = ep.q.trim().toLowerCase(), cur = bld.b.echoes[ep.slot].echo;
+  const q = ep.q.trim().toLowerCase(), cur = ((ep.bag ? BAG : bld.b.echoes)[ep.slot] || {}).echo;
   const list = echoList().filter(x => (!ep.set || (x.s || []).includes(ep.set)) && (!q || x.n.toLowerCase().includes(q)));
-  const recN = recEchoes(buildInfo().name), recL = recN.map(n => list.find(x => x.n === n)).filter(Boolean);
-  const room = costRoom(bld.b, ep.slot), over = x => x.c > room && x.n !== cur;
+  const recN = ep.bag ? [] : recEchoes(buildInfo().name), recL = recN.map(n => list.find(x => x.n === n)).filter(Boolean);
+  const room = ep.bag ? COST_MAX : costRoom(bld.b, ep.slot), over = x => x.c > room && x.n !== cur;
   const tile = x => `<button type="button" class="ep-tile ${x.n === cur ? "on" : ""}" data-echo="${esc(x.n)}"${over(x) ? ` disabled title="Over the ${COST_MAX} cost limit"` : ""}><span class="ep-pic">${x.i ? `<img src="${esc(x.i)}" alt="" loading="lazy">` : ""}</span>${esc(x.n)}</button>`;
   $("epBody").innerHTML = (recL.length ? `<div class="ep-rec"><h3>Recommended main echo</h3><div class="ep-grid">${recL.map(tile).join("")}</div></div>` : "") + [4, 3, 1].map(c => {
     const xs = list.filter(x => x.c === c);
@@ -6354,12 +7549,17 @@ function renderEchoPicker() {
 function closeEchoPicker() {   // fades and shrinks out before it's hidden
   const m = $("epModal");
   if (m.hidden || m.classList.contains("closing")) return;
+  if (ep.bag && ep.fresh) {   // a bag echo just added and nothing picked: it goes again
+    ep.fresh = false;
+    if (bagBlank(BAG[ep.slot])) { BAG.splice(ep.slot, 1); bagSave(); renderBag(); }
+  }
   document.body.classList.remove("noscroll");
   if (REDUCED) { m.hidden = true; return; }
   m.classList.add("closing");
   setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
 }
 function pickEcho(name) {
+  if (ep.bag) { bagPick(name); return; }
   const b = bld.b, i = ep.slot, old = b.echoes[i], x = echoByName(name);
   if (!x || x.c > costRoom(b, i)) return;
   // the echo decides the cost; a new cost resets the main stat (its values differ) but keeps the substats
@@ -6433,7 +7633,30 @@ function onBuildInput(e) {
     re = path === "el" || path === "wpn";
   }
   BUILDS[bld.key] = b; buildSave();
-  if (re) renderBuild(); else { statHints(); drawBuildSoon(); }
+  if (re) renderBuild(); else { statHints(); drawBuildSoon(); if (/^echoes[.]/.test(path)) bdEchoLive(); }
+}
+// a substat value (or main stat value) changed: refresh the slots' CV, grades and to-do dots, the Substats heading and
+// the Crit Value total in place, without redrawing the editor
+function bdEchoLive() {
+  const b = bld.b, box = $("bdEchoes"); if (!b || !box) return;
+  let I; try { I = buildInfo(); } catch (er) { return; }
+  let GR = []; try { GR = echoGrades(I, b); } catch (er) { }
+  box.querySelectorAll(".bd-slotw").forEach((w, i) => {
+    const q = b.echoes[i]; if (!q) return;
+    const cv = w.querySelector(":scope > span:not(.sim-grade)"); if (cv) cv.textContent = "CV " + echoCV(q).toFixed(1);
+    const g = w.querySelector(":scope > .sim-grade"), html = gradePill(GR[i]) || `<span class="sim-grade sm none">-</span>`;
+    if (g && g.outerHTML !== html) { g.outerHTML = html; replayClass(w.querySelector(":scope > .sim-grade"), "chg"); }
+    const done = q.echo && q.set && q.subs.slice(0, subCap(q)).every(s => s.k && s.v !== "" && s.v != null), slot = w.querySelector(".bd-slot"), dot = slot && slot.querySelector(".todo");
+    if (done && dot) dot.remove(); else if (!done && slot && !dot) slot.insertAdjacentHTML("beforeend", `<i class="todo"></i>`);
+  });
+  const h = box.querySelector(".bd-subh"), e = b.echoes[bld.slot];
+  if (h && e) {
+    const old = h.querySelector(".sim-grade"), oldTxt = old ? old.textContent : "";
+    h.innerHTML = "Substats" + gradePill(GR[bld.slot]) + rarChipFor(e, echoWants(I, b), I.name);
+    const nw = h.querySelector(".sim-grade"); if (nw && nw.textContent !== oldTxt) replayClass(nw, "chg");
+  }
+  const note = box.querySelector(".panel-head .ev-right .note"), sets = setSummary(b.echoes).map(s => s.on + "pc " + s.n).join(DOT);
+  if (note) note.innerHTML = `${esc(sets || "No set bonus yet")}${DOT}Crit Value ${b.echoes.reduce((a, q) => a + echoCV(q), 0).toFixed(1)}${DOT}<span class="cost-tot ${costSum(b.echoes) > COST_MAX ? "over" : ""}">Cost ${costSum(b.echoes)}/${COST_MAX}</span>`;
 }
 // keeps the "%" after a value box's number while typing
 $("view-build").addEventListener("input", e => { if (e.target.tagName === "INPUT" && e.target.dataset.b) onBuildInput(e); });
@@ -6809,6 +8032,7 @@ const HM_P = {
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   cal: '<rect x="3" y="4.5" width="18" height="16" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/>',
   go: '<path d="m9 6 6 6-6 6"/>',
+  bag: '<path d="M5 8h14l-1.2 12.1a1 1 0 0 1-1 .9H7.2a1 1 0 0 1-1-.9L5 8z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/>',
   dl: '<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V17"/>',
 };
 const home = { allTodo: false };
@@ -6835,14 +8059,14 @@ function homeNow(C) {
   };
   const cls = C.chance >= .9 ? "t-good" : C.chance >= .5 ? "t-mid" : "t-bad";
   const what = goalLabel(C.W, C.goal) + (C.W ? " featured weapon" : C.goal > 1 ? " featured resonator" : "");
-  const meta = [`${hmSvg(HM_P.clock, 13)}Daily reset <b class="hm-rd">${esc($("rDaily").textContent)}</b>`, `${hmSvg(HM_P.cal, 13)}Weekly reset <b class="hm-rw">${esc($("rWeekly").textContent)}</b>`];
+  const meta = [];   // the daily and weekly resets are in the top bar already
   if (plan.subEnd) meta.push(`${hmSvg(HM_P.moon, 13)}Lunite Subscription <b>${C.subLeft ? C.subLeft + " day" + (C.subLeft === 1 ? "" : "s") + " left" : "ended"}</b>`);
   return `<div class="panel-head"><h2>Right now</h2></div>
     ${rows.length ? `<div class="hn-list">${rows.map(ban).join("")}</div>` : `<p class="note" style="margin:0">The banners on now show up once the tracker has run while online.</p>`}
     <a class="hn-chance" href="#planner"><span class="v ${cls}">${planPct(C.chance)}</span>
       <span class="hn-cm"><b>Chance for ${esc(what)}</b><span>with the ${fmt(C.have)} pulls you'll have${C.D ? " in " + C.D + " day" + (C.D === 1 ? "" : "s") : ""}</span></span>
       <span class="td-go">${hmSvg(HM_P.go, 16)}</span></a>
-    <div class="hn-meta">${meta.map(m => `<span>${m}</span>`).join("")}</div>
+    ${meta.length ? `<div class="hn-meta">${meta.map(m => `<span>${m}</span>`).join("")}</div>` : ""}
     <h3 class="hm-sec hq">Coming next${qi("Banners that are announced but haven't started, then characters teased for later versions. New banners are usually announced a few days before the current ones end, and show up here once the tracker has run after that.")}</h3>
     ${homeUpcoming(C)}`;
 }
@@ -6876,6 +8100,291 @@ function homeUpcoming(C) {
     <span class="hn-mid"><b>${esc(x.names.join(", "))}</b><span>${x.ver ? "Version " + esc(x.ver) : ""}${x.teased ? DOT + "teased" : ""}</span></span>
     <span class="hn-when"><b>${esc(x.when)}</b><span>${esc(x.sub)}</span></span>${x.teased ? `<span class="td-go">${hmSvg(HM_P.go, 16)}</span>` : ""}</${t}>`; }).join("")}</div>`;
 }
+const hmEcho = { key: "", v: null };
+function homeEchoes() {
+  const key = JSON.stringify([BUILDS, BAG, !!(G8() && G8().chars)]);
+  if (hmEcho.key === key && hmEcho.v) return hmEcho.v;
+  const v = { moves: [], all: [] };
+  v.moves = bagInfo().moves;
+  try { v.all = rareEchoes(); } catch (e) { }
+  hmEcho.key = key; hmEcho.v = v; return v;
+}
+// ---------- what to pull next: each banner's 5-star scored for your account: the teams it completes or improves, its place
+// on the tier list, the copies you have, a weapon your resonators are missing
+const STD_W = () => { const W = (DATA && DATA.wstats) || {}, T = weaponTable(); return Object.keys(W).filter(n => W[n] && !W[n].r && (T[nameKey(n)] || {}).q === 5); };
+// a resonator's element, and their Resonance Chain node i (0-5) as [name, effect], when the game data has it
+const elOf = n => { const k = nameKey(n), K = KITS[n] || KITS[Object.keys(KITS).find(x => nameKey(x) === k)]; return (K || [])[0] || ""; };   // team lists may drop punctuation (Yangyang Xuanling)
+const chainNode = (n, i) => { const C = ((DATA && DATA.chains) || {})[nameKey(n)]; return Array.isArray(C) && C[i] ? C[i].map(x => String(x).replace(/\s+/g, " ").trim()) : null; };
+// what a chain node does, roughly: [kind, element, %]. team-el: an element's DMG Bonus for the whole team; team: a buff for
+// the whole team; heal; energy; self: more damage for them
+function chainKind(t) {
+  t = String(t || "");
+  const el = t.match(/(Glacio|Fusion|Electro|Aero|Spectro|Havoc) DMG Bonus[^.]*?(all team members|all Resonators|the team|nearby Resonators|team members)/i)
+    || t.match(/(all team members|all Resonators|the team|team members)[^.]*?(Glacio|Fusion|Electro|Aero|Spectro|Havoc) DMG/i);
+  const pc = (t.match(/by (\d+(?:\.\d+)?%)/) || [])[1] || "";
+  if (el) return ["team-el", /^(Glacio|Fusion|Electro|Aero|Spectro|Havoc)$/i.test(el[1]) ? el[1] : el[2], pc];
+  if (/(all team members|all Resonators in the team|the whole team|team members'|nearby Resonators)[^.]*(ATK|DMG|Crit)/i.test(t)) return ["team", "", pc];
+  if (/Heal|recover|Shield/i.test(t) && !/DMG|Crit/i.test(t)) return ["heal", "", pc];
+  if (/Energy|Concerto|Cooldown/i.test(t) && !/DMG|Crit|ATK/i.test(t)) return ["energy", "", pc];
+  if (/DMG|Crit|ATK|Multiplier|damage/i.test(t)) return ["self", "", pc];
+  return ["other", "", pc];
+}
+// the guide's rating of Resonance Chain node i (0-5): [stars 1-5, label, why], or null
+const chainRate = (n, i) => { const c = g8Char(n), q = c && arr(c.seq).find(x => +x[0] === i + 1); return q ? [+q[1], q[2], q[3]] : null; };
+const RATE_W = { 5: 1.2, 4: 1, 3: .6, 2: .3, 1: .15 };
+// Simulated damage at each Resonance Chain level, S0 to S6: one target, their own rotation, with two teammates' buffs.
+// A fixed copy of version 3.8's numbers: it doesn't update by itself. key -> [rotation seconds, [DPS S0..S6], teammates]
+const DPS_SIM_V = "3.8";
+const DPS_SIM = {
+  aalto: [5.5, [12903,12903,13763,16944,17730,18342,19612], ""],
+  aemeath: [10.96, [146568,156675,191124,247491,261606,261606,465426], "Lynae+Mornye"],
+  augusta: [12.51, [117278,137202,171642,202030,212882,212882,289208], "Iuno+The Shorekeeper"],
+  brant: [7.67, [78893,91385,123328,151452,151452,157401,196223], "Lupa+Jingran"],
+  calcharo: [13.4, [29219,29219,29311,31974,34451,34805,37994], ""],
+  camellya: [15.5, [74249,81786,100572,112935,118199,126877,161059], "Lynae+Mornye"],
+  cantarella: [7.06, [40355,47727,63137,74367,74367,75041,92336], "Phrolova+Qiuyuan"],
+  carlotta: [13.3, [90807,100246,121103,152529,161685,167117,212136], "Lynae+Mornye"],
+  cartethyia: [13.23, [107200,122853,161578,201993,213731,213731,263152], "Ciaccona+Chisa"],
+  changli: [9.78, [68304,68498,80348,85102,91264,112413,141034], "Brant+Lupa"],
+  chisa: [7.21, [31826,37678,50835,64347,64347,69410,89147], "Aemeath+Denia"],
+  chixia: [8.83, [29162,30622,30622,31421,31421,34872,34872], ""],
+  ciaccona: [4.5, [84287,94667,100525,102785,117711,123806,134816], "Cartethyia+Chisa"],
+  danjin: [7.61, [16075,17697,19416,20157,20704,23349,25033], ""],
+  denia: [5.63, [83102,88727,117285,168777,176688,180485,263568], "Aemeath+Chisa"],
+  encore: [11.69, [31763,32960,34013,34013,36574,36919,39482], ""],
+  galbrena: [12.2, [116333,125420,156697,188381,202250,205755,291763], "Lupa+Mornye"],
+  hiyuki: [10.5, [162781,184523,221075,290851,306790,319535,423759], "Lucilla+Suisui"],
+  hsin: [10.6, [215294,234405,276931,342552,362770,362770,579518], "Suoming+The Shorekeeper"],
+  iuno: [13.36, [112013,126388,146978,174328,174328,184846,241705], "Lynae+Mornye"],
+  jingran: [13.37, [167329,179776,241043,278255,293390,293390,470749], "Iuno+The Shorekeeper"],
+  jinhsi: [10.2, [96558,111129,111129,128200,137615,158510,194439], "Hsin+The Shorekeeper"],
+  jiyan: [12.17, [58922,58922,65466,80382,86054,100965,132430], "Iuno+Ciaccona"],
+  lingyang: [12.7, [25234,25234,25234,26279,28345,29359,32339], ""],
+  lucilla: [7.53, [91534,97324,114416,128958,129569,132141,196969], "Hiyuki+Suisui"],
+  lucy: [11.83, [104445,110212,137101,186148,196251,196251,273857], "Rebecca+Mornye"],
+  lumi: [12.41, [10762,10762,11100,11569,12231,12231,12552], ""],
+  lupa: [7.18, [55225,64023,73910,95989,116146,120801,139400], "Aemeath+Mornye"],
+  luukherssen: [12.4, [127869,145202,181097,225804,241357,247885,353878], "Denia+Mornye"],
+  lynae: [6.84, [79761,85371,95476,114987,121451,131645,151415], "Aemeath+Mornye"],
+  mortefi: [5.9, [29027,30541,30541,31647,41172,43657,47410], "Jingran+Lupa"],
+  phoebe: [11.6, [93822,103808,121025,151499,168096,174802,187201], "Lynae"],
+  phrolova: [9.78, [132778,143072,174702,231511,248237,248237,348688], "Lucilla+Qiuyuan"],
+  qingxiao: [12.4, [169516,195156,225322,273146,290349,293229,395003], "Denia+Mornye"],
+  qiuyuan: [6.35, [31079,35828,40431,49401,53577,58030,68121], "Sigrika+Ciaccona"],
+  rebecca: [6.56, [71049,72521,83640,103998,113500,119662,151140], "Yangyang Xuanling+Suisui"],
+  roccia: [6.65, [47605,49493,58178,68655,85055,89531,108901], "Phrolova+Cantarella"],
+  roveraero: [5.96, [19408,19408,19408,21035,22130,22929,25269], ""],
+  roverelectro: [7.69, [41311,41311,41311,44780,47029,49945,49945], "Hsin+Suisui"],
+  roverhavoc: [11.3, [28228,28922,28922,28922,31534,32778,38428], ""],
+  roverspectro: [5.56, [21732,23608,26016,26016,26016,27643,30546], ""],
+  sanhua: [3.4, [32793,32793,32793,37014,40408,51666,56869], "Suoming+The Shorekeeper"],
+  sigrika: [11.36, [153622,164589,213787,238022,255231,262283,418233], "Qiuyuan+Ciaccona"],
+  suoming: [8.47, [68857,76501,86545,101775,109539,114020,140268], "Hsin+The Shorekeeper"],
+  taoqi: [8.44, [7222,7222,7826,7826,7826,8376,8590], ""],
+  xiangliyao: [13.3, [73383,84147,91457,100627,103916,131364,157151], "Lynae+Mornye"],
+  yangyang: [5.03, [16094,16094,16094,16641,18003,21059,21495], ""],
+  yangyangxuanling: [11.38, [198998,219891,254241,309507,328347,328347,545789], "Chisa+Suisui"],
+  yinlin: [6.46, [58753,60759,63161,82369,87546,92183,103646], "The Shorekeeper"],
+  yuanwu: [2.96, [26470,26470,26470,32779,32779,34827,38943], ""],
+  zani: [12.64, [92760,112544,131727,144547,155455,159766,194597], "Phoebe+The Shorekeeper"],
+  zhezhi: [7.02, [55428,60933,66871,76652,80999,101139,119679], "Carlotta+The Shorekeeper"]
+};
+const simDps = n => DPS_SIM[nameKey(n)] || null;
+// how much more damage going from S a to S b does (0.295 = +29.5%), or null without numbers
+const simGain = (n, a, b) => { const x = simDps(n); if (!x) return null; const p = x[1][Math.max(0, a)], q = x[1][b]; return p && q ? q / p - 1 : null; };
+const gainTxt = g => (g >= 0 ? "+" : "") + (Math.abs(g) < .1 ? (g * 100).toFixed(1) : Math.round(g * 1000) / 10).toString().replace(/\.0$/, "") + "%";
+const kDps = v => v >= 1e6 ? (v / 1e6).toFixed(2) + "M" : Math.round(v / 1e3) + "k";
+function simTip(n, a, b) {
+  const x = simDps(n); if (!x) return "";
+  return `Simulated on one target: their own rotation (${x[0]}s), with ${x[2] ? x[2].replace(/\+/g, " and ") + " buffing them" : "no teammates"}.\n\nS${Math.max(0, a)}: ${kDps(x[1][Math.max(0, a)])} DPS\nS${b}: ${kDps(x[1][b])} DPS\n\nVersion ${DPS_SIM_V} numbers: they don't update by themselves. Compare the % between resonators, not the DPS: each one is simulated with different teammates.`;
+}
+// the soonest new limited resonators: an announced banner, the next version's notice, or what's been teased; { names, at }
+function nextNewRes() {
+  const o = (DATA && DATA.official) || {}, all = arr(o.banners), now = srvNow().slice(0, 16), maxV = Math.max(0, ...all.map(b => verN(b.version)));
+  const ban = all.filter(b => String(b.start).slice(0, 16) > now && b.item === "resonator" && b.kind === "featured").sort((a, b) => String(a.start).localeCompare(String(b.start)));
+  if (ban.length) return { names: uniqNames(arr(ban[0].five)), at: ban[0].start };
+  const up = arr(o.upcoming).filter(x => x && x.name && verN(x.version) > maxV);
+  if (up.length) return { names: uniqNames(up.map(x => x.name)), at: "" };
+  const LK = (DATA && DATA.leaks) || {}, lk = arr(LK.chars).filter(x => x && x.name && verN(x.ver) > maxV && !ICONS[x.name]);
+  if (!lk.length) return null;
+  const v = lk.map(x => x.ver).sort((a, b) => verN(a) - verN(b))[0], st = (LK.rel || {})[v];
+  return { names: lk.filter(x => x.ver === v).map(x => x.name), at: st ? st + " 00:00" : "" };
+}
+// how much an upgrade for this role moves your damage: a main DPS fully, a sub-DPS about 3/4, a support about half
+const ROLE_W = r => /sub/i.test(r) ? .75 : /support|heal/i.test(r) ? .5 : /dps/i.test(r) ? 1 : .8;
+// worked out again only when what it reads changes (it checks every limited resonator you are missing for reruns)
+let _paMemo = null;
+function pullAdvice() {
+  const key = JSON.stringify([ownedRes().size, collItems().map(x => x.name + ":" + x.count), Object.keys(BUILDS).map(k => k + ":" + (BUILDS[k].wpn || "")), plan.tides, plan.tidesW, inv.lt, srvNow().slice(0, 13), !!(G8() && G8().chars), DATA && DATA.official && arr(DATA.official.banners).length]);
+  if (_paMemo && _paMemo.key === key) return _paMemo.v;
+  const v = pullAdvice0(); _paMemo = { key, v }; return v;
+}
+function pullAdvice0() {
+  const g = G8(); if (!g || !g.chars) return null;
+  const own = ownedRes(), teams = allTeams(), fit = o => teams.map(t => fitTeam(t, o)), T0 = fit(own);
+  const ready0 = uniqTeams(T0.filter(t => !t.miss.length).sort((a, b) => a.subs - b.subs)), readyK = new Set(ready0.map(lineupKey));
+  const items = collItems(), copies = n => { const it = items.find(x => !x.weapon && nameKey(x.name) === nameKey(n)); return it ? it.count : 0; };
+  const inTeams = k => carriesWith(ready0, k).length;   // how many main DPS's teams they're in
+  const res = name => {
+    const k = nameKey(name), tier = g8Tier(name), tv = TIER_V[tier] || .4, n = own.has(k) ? Math.max(1, copies(name)) : 0, why = [];
+    let sc, doneC = [];
+    if (!n) {
+      const o2 = new Map(own); o2.set(k, { k, name, q: 5, count: 1 });
+      const T1 = fit(o2), done = uniqTeams(T1.filter((t, i) => !t.miss.length && T0[i].miss.length).sort((a, b) => a.subs - b.subs), readyK), better = T1.filter((t, i) => !t.miss.length && !T0[i].miss.length && t.subs < T0[i].subs);
+      doneC = uniqNames(done.flatMap(teamCarries)); const betterC = uniqNames(better.flatMap(teamCarries));
+      if (done.length) why.push(`New teams for ${esc(nameList(doneC.map(c => nameKey(c) === k ? "themselves" : c)))}: ${done.slice(0, 2).map(t => esc(teamLabel(t))).join(", ")}${done.length > 2 ? "&hellip;" : ""}`);
+      if (better.length) why.push(`Takes over from a stand-in in ${esc(nameList(betterC))}'s team${betterC.length === 1 ? "" : "s"}`);
+      if (!done.length && !better.length) why.push("Not in any recommended team you're close to making");
+      sc = tv * (0.45 + 0.3 * Math.min(doneC.length, 6) + 0.12 * Math.min(betterC.length, 6)) * (.75 + .25 * ROLE_W(g8Role(name)));
+    } else {
+      const S = n - 1, C = carriesWith(ready0, k), used = C.length, withC = nameList(C.map(c => nameKey(c) === k ? "their own" : c + "'s"));
+      if (S >= 6) return { name, k, sc: 0, why: ["You have their whole Resonance Chain (S6): nothing more to get"], have: S };
+      const node = chainNode(name, S), role = g8Role(name), rate = chainRate(name, S);
+      let helped = used, w = ROLE_W(role), what = used ? `a boost in ${esc(withC)} team${used === 1 ? "" : "s"}` : "but they're in none of the teams you can make";
+      if (node) {
+        const [kind, el, pc] = chainKind(node[1]), mine = ready0.filter(t => t.mem.some(m => nameKey(m.c) === k));
+        if (kind === "team-el") {
+          const H = uniqNames(mine.flatMap(t => t.mem.filter(m => nameKey(m.c) !== k && elOf(m.c) === el && !/support|heal/i.test(m.r || g8Role(m.c))).map(m => m.c)));
+          helped = H.length; w = 1;
+          what = `the team gets ${pc ? "+" + pc + " " : ""}${el} DMG Bonus: ${H.length ? `it helps ${esc(nameList(H))}, the ${el} damage dealer${H.length === 1 ? "" : "s"} they play with` : `but none of the damage dealers they play with are ${el}`}`;
+        } else if (kind === "team") { w = 1; what = used ? `a buff for the whole team, in ${esc(withC)} team${used === 1 ? "" : "s"}` : "a buff for the whole team, but they're in none of the teams you can make"; }
+        else if (kind === "self") what = `more damage for them${role ? " (" + esc(role) + ")" : ""}${used ? `, in ${esc(withC)} team${used === 1 ? "" : "s"}` : ", but they're in none of the teams you can make"}`;
+        else if (kind === "heal") { w = .3; what = "more healing: nice to have, but no more damage"; }
+        else if (kind === "energy") { w = .4; what = "more energy: smoother rotations, but little more damage"; }
+        else { w = .5; what = "a small extra, not much more damage"; }
+      }
+      if (rate) w = RATE_W[rate[0]] * (node && chainKind(node[1])[0] === "team-el" && !helped ? .3 : 1);
+      // simulated damage, for a damage dealer whose node isn't a team buff: +22% counts like a 4-star node
+      const gain = /support|heal/i.test(role) ? null : simGain(name, S, S + 1), teamNode = node && /^team/.test(chainKind(node[1])[0]);
+      if (gain != null && !teamNode) w = Math.max(.1, Math.min(1.4, gain / .22));
+      const nm = node ? `<span class="pn-node" data-tip="${esc("S" + (S + 1) + " " + node[0] + ": " + node[1])}">S${S + 1} ${esc(node[0])}</span>` : `Resonance Chain node ${S + 1}`;
+      if (gain != null && !teamNode) why.push(`Another copy unlocks ${nm}: <span class="pn-node" data-tip="${esc(simTip(name, S, S + 1))}">${gainTxt(gain).replace(/^[+]/, "")} more damage</span> for them`);
+      else { why.push(`Another copy unlocks ${nm}, ${what}`);
+        if (gain != null) why.push(`<span class="pn-node" data-tip="${esc(simTip(name, S, S + 1))}">${gainTxt(gain).replace(/^[+]/, "")} more damage</span> for them`); }
+      if (rate) why.push(`<span class="pn-node" data-tip="${esc(rate[2])}">S${S + 1} is rated ${"&#9733;".repeat(rate[0])}${"&#9734;".repeat(5 - rate[0])} ${esc(rate[1])}</span>`);
+      sc = tv * (0.2 + 0.14 * Math.min(helped, 4)) * (S === 0 ? 1 : .8) * w;
+      return Object.assign({ name, k, sc, why, have: S, rate, gain: teamNode ? null : gain }, tier ? { why: why.concat([`${tier} on the tier list${role ? DOT + esc(role) : ""}`]) } : {});
+    }
+    if (tier) why.push(`${tier} on the tier list${g8Role(name) ? DOT + esc(g8Role(name)) : ""}`);
+    return { name, k, sc, why, have: n ? n - 1 : -1, doneC };
+  };
+  const ownedW = items.filter(x => x.weapon && x.count > 0).map(x => nameKey(x.name));
+  const wpn = name => {
+    const k = nameKey(name), why = [], hits = [];
+    [...own.values()].forEach(x => {
+      const G = g8Build(x.name); if (!G) return;
+      const rank = [ownWeapon(x.name), ...G.wpn].filter(Boolean).map(nameKey).filter((v, i, a) => a.indexOf(v) === i);
+      const r = rank.indexOf(k); if (r < 0 || r > 3) return;
+      if (ownedW.includes(k) && (nameKey((BUILDS[x.k] || {}).wpn || "") === k || wFree(k, x.name))) return;   // they have it already
+      const ob = rank.findIndex(w => w !== k && (w === nameKey(ownWeapon(x.name)) || nameKey((BUILDS[x.k] || {}).wpn || "") === w ? ownedW.includes(w) : ownedW.includes(w) && wFree(w, x.name)));
+      const busy = rank.slice(0, ob < 0 ? rank.length : ob).filter(w => w !== k && ownedW.includes(w) && !wFree(w, x.name)).map(w => [(weaponTable()[w] || {}).n || w, wUsers(w, x.name)[0]]);
+      if (ob >= 0 && ob <= r) return;   // they already have one at least as good
+      const role = g8Role(x.name);
+      let v = (TIER_V[g8Tier(x.name)] || .4) * (ob < 0 ? 1 : Math.min(1, (ob - r) / 3)) * (r === 0 ? 1 : .75) * (1 + .1 * Math.min(inTeams(x.k), 3)) * ROLE_W(role);
+      if (/support|heal/i.test(role) && ob >= 0 && ob <= 2) v = Math.min(v, .3);   // their top-3 weapon already does the job
+      hits.push({ x, r, ob, role, busy, best: ob >= 0 ? rank[ob] : "", v });
+    });
+    hits.sort((a, b) => b.v - a.v);
+    hits.slice(0, 2).forEach(h => { const bn = h.best ? (weaponTable()[h.best] || {}).n || h.best : "";
+      why.push(`${h.r === 0 ? "The top pick" : "The #" + (h.r + 1) + " pick"} for ${esc(h.x.name)}${h.role ? " (" + esc(h.role) + ")" : ""}: ${bn ? `your best for them now is ${esc(bn)}, the #${h.ob + 1}` : "you own none of their recommended weapons"}${h.busy.length ? ` (${esc(h.busy[0][0])} is on ${esc(h.busy[0][1])})` : ""}`);
+      if (/support|heal/i.test(h.role) && h.ob >= 0 && h.ob <= 2) why.push(`A support's weapon mostly adds a little to the team, and ${esc(bn)} already does the job`); });
+    if (hits.length > 2) why.push(`Also good for ${hits.slice(2, 5).map(h => esc(h.x.name)).join(", ")}`);
+    if (!hits.length) why.push("None of your resonators needs it: they already have a weapon at least as good, or don't use it");
+    const have = ownedW.includes(k); if (have) why.push("You already own it: another copy only raises its Rank");
+    return { name, k, sc: hits.reduce((a, h, i) => a + h.v * (i ? .35 : 1), 0) * (have ? .3 : 1), why, who: uniqNames(hits.map(h => h.x.name)) };
+  };
+  const live = t => uniqNames(liveBanners(t).flatMap(b => arr(b.five)));
+  const now = srvNow().slice(0, 16), up = arr(DATA && DATA.official && DATA.official.banners).filter(b => String(b.start).slice(0, 16) > now && b.item === "resonator" && b.kind === "featured");
+  const out = [], p1 = pools.find(p => p.type === FEATURED_RES);
+  const upW = arr(DATA && DATA.official && DATA.official.banners).filter(b => String(b.start).slice(0, 16) > now && b.item === "weapon" && b.kind === "featured");
+  const soonAll = [...uniqNames(up.flatMap(b => arr(b.five))).map(res), ...uniqNames(upW.flatMap(b => arr(b.five))).map(wpn)].sort((a, b) => b.sc - a.sc);
+  const day = at => at ? " (from " + fmtSrv(at).replace(/, .*/, "") + ")" : "";
+  const saveFor = x => { const soon = soonAll[0];
+    if (soon && soon.sc > x.sc * 1.3 && soon.sc > .3) { const b = [...up, ...upW].find(y => arr(y.five).includes(soon.name)); x.save = { text: `${esc(soon.name)}${day(b && b.start)}: they'd do more for your teams`, names: [soon.name], at: b && b.start, sub: "they'd do more for your teams" }; } };
+  // what's worth more than a weak pull now: the next new resonator, or a rerun of a limited one you're missing
+  const LIMITED = Object.keys(KITS).filter(n => !STANDARD_5.includes(n) && !/^Rover/.test(n) && !own.has(nameKey(n)) && g8Char(n));
+  const rerun = LIMITED.map(res).filter(r => r.doneC.length).sort((a, b) => b.sc - a.sc)[0];
+  const saveText = W => { const nn = nextNewRes(), parts = [];
+    if (nn) parts.push(`the new ${esc(nameList(nn.names))}${day(nn.at)}${W ? ", and their signature weapon" : ""}`);
+    if (!W && rerun) parts.push(`a rerun of ${esc(rerun.name)}, who'd make new teams for ${esc(nameList(rerun.doneC.map(c => nameKey(c) === rerun.k ? "themselves" : c)))}`);
+    return parts.length ? parts.join(", or ") : "a banner that does more for your teams"; };
+  const rerunWhy = r => "new teams for " + nameList(r.doneC.map(c => nameKey(c) === r.k ? "themselves" : c));
+  const saveInfo = W => { const nn = nextNewRes(), o = { text: saveText(W), W };
+    if (nn) Object.assign(o, { names: nn.names, at: nn.at, isNew: 1, rerun: !W && rerun ? { name: rerun.name, why: rerunWhy(rerun) } : null });
+    else if (!W && rerun) Object.assign(o, { names: [rerun.name], sub: "when they're back: " + rerunWhy(rerun) });
+    return o; };
+  const R = live(FEATURED_RES).map(res).sort((a, b) => b.sc - a.sc);
+  if (R.length) {
+    const best = R[0];
+    if (p1 && p1.guaranteed) best.why.unshift(`Your next 5${STAR} on this banner is guaranteed to be the featured one`);
+    saveFor(best);
+    // a copy whose next node the guide rates 2 stars or less, or anything that does little for you: save instead
+    const lowGain = best.have >= 0 && best.gain != null && best.gain < .1, lowRate = best.have >= 0 && best.rate && best.rate[0] <= 2 && best.gain == null;
+    if (!best.save && (lowGain || lowRate || best.sc < .45))
+      best.save = Object.assign(saveInfo(false), { why: lowGain ? `S${best.have + 1} only does ${gainTxt(best.gain).replace(/^[+]/, "")} more damage` : lowRate ? `S${best.have + 1} is only rated ${best.rate[0]}/5` : "" });
+    out.push(Object.assign(best, { ban: "Featured Resonator Convene", tide: "Radiant Tides", also: R.slice(1) }));
+  }
+  const Wl = live(2).map(wpn).sort((a, b) => b.sc - a.sc);
+  if (Wl.length) { saveFor(Wl[0]); if (!Wl[0].save && Wl[0].sc < .45) Wl[0].save = saveInfo(true); out.push(Object.assign(Wl[0], { ban: "Featured Weapon Convene", tide: "Forging Tides", W: true, also: Wl.slice(1) })); }
+  // one Astrite budget: the featured banners compete, so only the one that does more for you says pull
+  const fe = out.filter(x => !x.std && !x.save).sort((a, b) => b.sc - a.sc);
+  if (fe.length === 2 && PULL_V(fe[1].sc)[1] <= "v2") { fe[1].pick = ["Second choice", "v4"]; fe[1].why.unshift(`${esc(fe[0].name)} does more for you with the same Astrites`); }
+  // Forging Tides are as hard to get as Astrites: when this weapon isn't worth it, keep them for one that is
+  const fw = out.find(x => x.ban === "Featured Weapon Convene"), ftN = Math.max(0, Math.floor(num(plan.tidesW) || 0));
+  if (fw && ftN && !fw.save && (fw.pick || PULL_V(fw.sc)[1] !== "v1" && PULL_V(fw.sc)[1] !== "v2"))
+    fw.why.push(`Keep your ${fmt(ftN)} Forging Tide${ftN === 1 ? "" : "s"} for a weapon that matters more, like the signature weapon of the next resonator you pull`);
+  // standard: you can't aim, so it's worth what its 5-stars are worth to you on average
+  const SR = STANDARD_5.map(res).sort((a, b) => b.sc - a.sc);
+  if (SR.length) out.push(Object.assign({}, SR[0], { ban: "Standard Resonator Convene", tide: "Lustrous Tides", sc: SR.reduce((a, r) => a + r.sc, 0) / SR.length, std: true, also: SR.slice(1) }));
+  const SW = STD_W().map(wpn).sort((a, b) => b.sc - a.sc);
+  if (SW.length) out.push(Object.assign({}, SW[0], { ban: "Standard Weapon Convene", tide: "Lustrous Tides", W: true, sc: SW.reduce((a, r) => a + r.sc, 0) / SW.length, std: true, n: SW.length, also: SW.slice(1) }));
+  // Lustrous Tides only go to the standard banners: the one worth more to you gets them
+  const st = out.filter(x => x.std).sort((a, b) => b.sc - a.sc);
+  st.forEach((x, i) => { x.pick = i === 0 ? ["Your goal", "v1"] : ["Second choice", "v4"]; });
+  if (SR.length) out.find(x => x.ban === "Standard Resonator Convene").n = SR.length;
+  return out;
+}
+// the standard banners can't be aimed: how glad you'd be to get each 5-star there
+const STD_V = sc => sc >= .45 ? ["Great to get", "v1"] : sc >= .2 ? ["Useful", "v2"] : sc > .05 ? ["A little", "v3"] : ["Not needed", "v4"];
+const PULL_V = sc => sc >= .85 ? ["Great pull", "v1"] : sc >= .45 ? ["Good pull", "v2"] : sc >= .2 ? ["Optional", "v3"] : ["Skip", "v4"];
+function homePull() {
+  let A = null; try { A = pullAdvice(); } catch (e) { }
+  const help = "Where your pulls do the most for your account right now, banner by banner. A resonator scores for the main DPS whose teams it completes or improves (taking over from a stand-in; variations of one main DPS's team count once), its place on the tier list, and, if you have them, what their next Resonance Chain node does (hover its name): a buff for one element only counts in your teams with a damage dealer of that element, and healing or energy counts for little. A weapon scores when it's a top pick in the build guide of a resonator you own whose best weapon you have is lower down.\n\nWeapons and copies count most for a main DPS, about 3/4 for a sub-DPS and about half for a support, whose top-3 weapon usually already does the job. The featured resonator and weapon banners are paid for with the same Astrites, so only the one that does more for you says pull; the other says Second choice. Forging Tides are treated the same way: when a weapon isn't worth it, keep them for one that is.\n\nAnother copy of a damage dealer is judged by how much more damage it does in a simulation of their rotation on one target (version 3.8 numbers, fixed). Other copies go by the build guide's rating of the node (hover it for why). When what's on isn't worth it (under +10% damage, a node rated 2 stars or less, or little use to your teams), it says Save, and what for: the next new resonator, or a rerun of a limited one you're missing that would make new teams.";
+  const head = `<div class="panel-head"><h2 class="hq">What to pull next${qi(help)}</h2><a class="lnk" href="#planner">Planner &rsaquo;</a></div>`;
+  if (!A) return head + `<p class="note" style="margin:0">Build guides haven't been loaded yet. Run the tracker once while online to fetch them.</p>`;
+  if (!A.length) return head + `<p class="note" style="margin:0">No banner info yet: it shows up once the tracker has run while online.</p>`;
+  const pic = n => { const s = ICONS[n] || resPic(n); return s ? `<img src="${esc(s)}" alt="">` : ""; };
+  // someone not out yet has a picture from the teasers
+  const upPic = n => { const s = ICONS[n] || resPic(n) || (arr(DATA && DATA.leaks && DATA.leaks.chars).find(y => y && nameKey(y.name) === nameKey(n)) || {}).img; return s ? `<img src="${esc(s)}" alt="">` : ""; };
+  const alsoSub = (x, a) => x.W ? (a.who && a.who.length ? "for " + nameList(a.who) : "none of yours need it") : a.have >= 6 ? "you have S6" : a.have >= 0 ? "you have S" + a.have : "not yours yet";
+  const alsoRow = x => (x.also || []).length ? `<div class="pn-also"><div class="pn-also-h">${x.std ? "Also in it" : "Also on now"}</div>${x.also.slice(0, 4).map(a => { const [v, c] = x.std ? STD_V(a.sc) : PULL_V(a.sc);
+    return `<div class="pn-ar"><span class="pn-pic xs${x.W ? " w" : ""}">${pic(a.name)}</span><span class="pn-an"><b>${esc(a.name)}</b><small>${esc(alsoSub(x, a))}</small></span><span class="pn-v sm ${c}" data-tip="${esc(a.why.map(w => w.replace(/<[^>]+>/g, "")).join("\n").replace(/&#39;/g, "'").replace(/&amp;/g, "&"))}">${v}</span></div>`; }).join("")}</div>` : "";
+  // a Save: who to save for first, then what's on now and why it isn't worth it
+  const saveCard = x => { const sv = x.save, tN = Math.max(0, Math.floor(num(x.W ? plan.tidesW : plan.tides) || 0)), one = sv.names.length === 1;
+    const when = sv.at ? "from " + fmtSrv(sv.at).replace(/, .*/, "") : "";
+    const sub = sv.W ? `${one ? "their signature weapon" : "their signature weapons"}${when ? ", " + when : ""}` : sv.isNew ? `new${when ? ", " + when : ""}` : esc(sv.sub || "") + (when ? DOT + when : "");
+    return `<div class="pn-card save">
+      <div class="pn-ban"><span>${x.ban}</span><small>${x.tide}</small></div>
+      <div class="pn-top"><span class="pn-pics">${sv.names.slice(0, 3).map(n => `<span class="pn-pic">${upPic(n)}</span>`).join("")}</span><span class="pn-nm"><small class="pn-pre">Save for</small><b>${esc(nameList(sv.names))}</b><small>${sub}</small></span><span class="pn-v v3">Save</span></div>
+      ${sv.rerun ? `<div class="pn-or"><span class="pn-pic xs">${upPic(sv.rerun.name)}</span><span>Or a rerun of <b>${esc(sv.rerun.name)}</b>: ${esc(sv.rerun.why)}</span></div>` : ""}
+      ${tN ? `<div class="pn-keep">Keep your ${fmt(tN)} ${x.W ? "Forging" : "Radiant"} Tide${tN === 1 ? "" : "s"} for ${one ? "it" : "them"} too</div>` : ""}
+      <div class="pn-now"><div class="pn-now-h"><span class="pn-pic xs${x.W ? " w" : ""}">${pic(x.name)}</span><span><b>${esc(x.name)}</b> is on now${x.W ? "" : x.have >= 0 ? DOT + "you have S" + x.have : ""}</span></div>
+        <ul class="pn-why">${[sv.why, ...x.why].filter(Boolean).slice(0, 3).map(w => `<li>${w}</li>`).join("")}</ul></div>
+      ${alsoRow(x)}</div>`; };
+  const card = x => { if (x.save && x.save.names && x.save.names.length) return saveCard(x);
+    const [v, c] = x.save ? ["Save", "v3"] : x.pick || PULL_V(x.sc);
+    return `<div class="pn-card">
+      <div class="pn-ban"><span>${x.ban}</span><small>${x.tide}</small></div>
+      <div class="pn-top"><span class="pn-pic${x.W ? " w" : ""}">${pic(x.name)}</span><span class="pn-nm"><b>${esc(x.name)}</b><small>${x.std ? `the best of its ${x.n} for you` : x.W ? "5" + STAR + " weapon" : x.have >= 0 ? "you have S" + x.have : "you don't have them yet"}</small></span><span class="pn-v ${c}">${v}</span></div>
+      <ul class="pn-why">${x.save ? `<li><b>Save for ${x.save.text}</b>${x.save.why ? ": " + x.save.why : ""}${x.W && num(plan.tidesW) > 0 ? `. That goes for your ${fmt(Math.floor(num(plan.tidesW)))} Forging Tides too` : !x.W && num(plan.tides) > 0 ? `. That goes for your ${fmt(Math.floor(num(plan.tides)))} Radiant Tides too` : ""}</li>` : ""}${x.why.slice(0, 3).map(w => `<li>${w}</li>`).join("")}</ul>
+      ${alsoRow(x)}</div>`; };
+  const FE = A.filter(x => !x.std), ST = A.filter(x => x.std), lt = Math.max(0, Math.floor(num(inv.lt) || 0));
+  const stHelp = "Nobody spends Astrites on the standard banners: they run on Lustrous Tides, which come from the store each version, events and Coral. They work on both standard banners, so this is where yours should go.\n\nThe standard banners can't be aimed, so each card shows the 5-star there you'd be happiest to get, and the two are compared by the average over all their 5-stars: the one worth more to you is your goal.";
+  return head + `<div class="pn-secs">` + (FE.length ? `<div class="pn-sec"><h3 class="pn-h">Featured banners<small>Astrites, Radiant and Forging Tides</small></h3><div class="pn-grid">${FE.map(card).join("")}</div></div>` : "")
+    + (ST.length ? `<div class="pn-sec"><h3 class="pn-h hq">Standard banners${qi(stHelp)}<small>${lt ? `your ${fmt(lt)} Lustrous Tide${lt === 1 ? "" : "s"}` : "Lustrous Tides only"}</small></h3><div class="pn-grid">${ST.map(card).join("")}</div></div>` : "") + `</div>`;
+}
+// "12h", "1d 4h", "under an hour"
+const hmLeft = ms => { const h = Math.floor(ms / 36e5); return h >= 24 ? Math.floor(h / 24) + "d " + (h % 24) + "h" : h ? h + "h" : "under an hour"; };
 function homeTodo(C, F) {
   const T = [], add = (w, ic, t, s, href) => T.push({ w, ic, t, s, href });
   const icon = k => `<span class="td-ic">${hmSvg(HM_P[k])}</span>`;
@@ -6889,10 +8398,32 @@ function homeTodo(C, F) {
   if (plan.subEnd && !plan.renew && C.subLeft > 0 && C.subLeft <= 3) add(90, icon("moon"), "Your Lunite Subscription runs out", C.subLeft + " day" + (C.subLeft === 1 ? "" : "s") + " left", "#collection/inv");
   const ob = plan.b === 2 ? 2 : 1, osc = invOsc() || 0, left = Math.max(0, 7 - (plan.oscB[ob] || 0)), k = Math.min(left, Math.floor(osc / 70));
   if (k > 0) add(80, icon("coral"), `Buy ${k} ${ob === 2 ? "Forging" : "Radiant"} Tide${k === 1 ? "" : "s"} with Oscillated Coral`, `You have ${fmt(osc)}${DOT}${left} left in the shop this version`, "#collection/inv");
+  const now = Date.now();
+  egList(now).forEach((g, i) => {
+    if (!g.at || g.verb === "Opens") return;
+    const ms = g.at - now; if (ms <= 0 || ms > 2 * 864e5) return;
+    add(95 - i, `<span class="td-ic">${hmSvg(EG_ICO[i])}</span>`, `${esc(g.n)} ${g.verb === "Ends" ? "ends" : "resets"} in ${hmLeft(ms)}`, `${esc(g.sub)}${DOT}clear it before then for this cycle's rewards`, "#teams");
+  });
+  const dup = BAG.map((q, n) => n).filter(n => bagDups(n).length);
+  if (dup.length) {
+    const n = dup[0], D = bagDups(n)[0], k = new Set(dup.map(j => echoSig(BAG[j]))).size;
+    add(75, icon("bag"), k === 1 ? "Check a possible duplicate in your Bag" : `Check ${k} possible duplicates in your Bag`,
+      `${esc(BAG[n].echo)} (echo ${n + 1}) is the same as ${D.bag != null ? "echo " + (D.bag + 1) + " in your Bag" : "the one " + esc(D.who) + " is wearing"}`, "#echoes/bag/" + n);
+  }
+  const EH = homeEchoes(), usedB = new Set(), usedK = new Set();
+  EH.moves.filter(m => { const k = m.s[0].X.key; if (usedB.has(m.bag) || usedK.has(k)) return false; usedB.add(m.bag); usedK.add(k); return true; }).slice(0, 2).forEach((m, j) => {
+    const x = m.s[0], give = x.give && x.give.echo ? esc(x.give.echo) : "";
+    add(66 - j, face(x.X.I.name), `Equip ${esc(x.get.echo || "an echo")} from your Bag on ${esc(x.X.I.name)}`,
+      `${x.g0 ? x.g0[0] : "Empty slot"} to ${x.g1 ? x.g1[0] : "graded"}${give ? DOT + "in place of " + give : ""}`, "#echoes/find/" + encodeURIComponent(sfMoveId(m)));
+  });
+  const DIS = bagInfo().dis;
+  if (DIS.size) add(45, icon("bag"), DIS.size === 1 ? "Discard an echo from your Bag" : `Discard ${DIS.size} echoes from your Bag`, `Not an upgrade for anyone${DOT}use ${DIS.size === 1 ? "it" : "them"} as EXP material for other echoes`, "#echoes/bag/" + Math.min(...DIS.keys()));
+  const undone = BAG.map((q, n) => n).filter(n => { const q = BAG[n]; return !(q.echo && q.set && q.subs.slice(0, subCap(q)).every(x => x.k && x.v !== "" && x.v != null)); });
+  if (undone.length) add(50, icon("bag"), undone.length === 1 ? "Finish an echo in your Bag" : `Finish ${undone.length} echoes in your Bag`, "Still missing their echo, set or substats", "#echoes/bag/" + undone[0]);
   const nInv = pullsSince(inv.at);
   if (nInv >= 10) add(70, icon("pulls"), "Update your Inventory", `${nInv} pulls since you last updated your Astrites and Tides`, "#collection/inv");
   if (F.length && !F[0].Q) {
-    const f = F[0], why = [f.tier ? f.tier + " on the tier list" : "", f.limited ? "limited 5" + STAR : "", f.nTeams ? "in " + f.nTeams + " of your teams" : ""].filter(Boolean).join(DOT);
+    const f = F[0], why = [f.tier ? f.tier + " on the tier list" : "", f.limited ? "limited 5" + STAR : "", f.others.length ? "with " + esc(nameList(f.others)) : ""].filter(Boolean).join(DOT);
     add(70, face(f.name), "Build next: " + esc(f.name), "Fill in their build card for tips" + (why ? DOT + why : ""), "#build/" + esc(f.x.k));
   }
   let n = 0;
@@ -6901,7 +8432,7 @@ function homeTodo(C, F) {
     const Q = f.Q, b = BUILDS[f.x.k] || {}, nm = esc(f.name), fixes = [];
     if (Q.wBest) fixes.push([`Equip ${esc(Q.wBest.n)} on ${nm}`, `You own it${DOT}${wSwitchWhy(Q)}`]);
     if (Q.filled < 5) fixes.push([`Fill ${nm}'s empty echo slots`, `${5 - Q.filled} of 5 empty`]);
-    else if (Q.worst && Q.worst.score < .45) fixes.push([`Replace ${nm}'s weakest echo`, `${esc(Q.worst.e.echo || "Slot " + (Q.worst.i + 1))} is at ${Math.round(Q.worst.score * 100)}% of ideal`]);
+    else if (Q.worst && Q.worst.score < gradeCut("Good") - 1e-9) fixes.push([`Replace ${nm}'s weakest echo`, `${esc(Q.worst.e.echo || "Slot " + (Q.worst.i + 1))} is graded ${gradeOf(Q.worst.score)[0]}`]);
     const lk = (b.locked || []).length;
     if (lk) fixes.push([`Unlock ${lk} skill tree node${lk === 1 ? "" : "s"} on ${nm}`, "Stats they're still missing"]);
     if (Q.skill < 9) fixes.push([`Level up ${nm}'s skills`, `Average Lv ${Q.skill.toFixed(1)} of 10`]);
@@ -6910,7 +8441,7 @@ function homeTodo(C, F) {
   T.sort((a, b) => b.w - a.w);
   const show = home.allTodo ? T : T.slice(0, 6);
   const help = "Things worth doing now, most useful first. Each one clears by itself once it's done: mark codes as used, update your Oscillated Coral in the Planner, or change the build card."
-    + "\n\nBuild tips cover the resonators the Teams page says to focus on.";
+    + "\n\nBuild tips cover the resonators the Teams page says to focus on: an echo below Good is worth replacing. Bag tips show an echo in your Bag that would do better on a build (the Swap Finder has them all), Bag echoes still to fill in or added twice, and ones with nowhere to go (EXP material in the game). Endgame modes show up two days before they reset.";
   return `<div class="panel-head"><h2 class="hq">To do${qi(help)}</h2>${T.length > 6 ? `<button class="btn-sm" type="button" data-hm-all>${home.allTodo ? "Show fewer" : "Show all " + T.length}</button>` : ""}</div>
     ${T.length ? `<div class="td-list">${show.map(x => `<a class="td" href="${x.href}">${x.ic}<span class="td-b"><span class="td-t">${x.t}</span><span class="td-s">${x.s}</span></span><span class="td-go">${hmSvg(HM_P.go, 16)}</span></a>`).join("")}</div>`
       : `<div class="td-done">${TICK_SVG}All caught up</div>`}`;
@@ -6925,12 +8456,15 @@ function homeAcct(F) {
   const items = collItems(), res = items.filter(x => !x.weapon && x.count > 0).length, resAll = items.filter(x => !x.weapon).length;
   const built = F.filter(f => f.Q).length;
   const last = allRows.filter(r => r.q === 5).slice(0, 12);
+  const EA = homeEchoes().all, gT = {}; EA.forEach(x => { if (x.g) gT[x.g[0]] = (gT[x.g[0]] || 0) + 1; });
+  const eTop = ECHO_GRADES.filter(t => gT[t[1]]).slice(0, 3).map(t => `<b class="hm-g${t[1] === "Divine" ? " dv" : ""}" style="--g:${t[2]}">${gT[t[1]]} ${t[1]}</b>`).join(DOT);
   return `<div class="panel-head"><h2>Your account</h2><a class="lnk" href="#tracker">Pull Tracker &rsaquo;</a></div>
     <div class="tiles hm-tiles">
       <div class="tile"><span class="l">Total pulls</span><span class="v">${fmt(all)}</span><span class="s">${fmt(all * 160)} Astrites</span></div>
       <div class="tile"><span class="l hq">5${STAR} average pity${qi("Across every banner except the beginner ones. With the community-estimated odds, a 5-star takes about " + AVG5.toFixed(1) + " pulls on average.")}</span><span class="v">${avg == null ? "-" : avg.toFixed(1)}</span><span class="s ${lc}">${luck}</span></div>
       <div class="tile"><span class="l">50/50s won</span><span class="v">${n50 ? Math.round(f1.won / n50 * 100) + "%" : "-"}</span><span class="s">${n50 ? f1.won + " won" + DOT + f1.lost + " lost" : "None yet"}</span></div>
       <div class="tile"><span class="l">Resonators owned</span><span class="v">${res} of ${resAll}</span><span class="s">${built} with a build card</span></div>
+      <a class="tile hm-tl" href="#echoes/rare" title="Open Best Echoes"><span class="l">Echoes on your builds</span><span class="v">${fmt(EA.length)}</span><span class="s">${eTop || "None with substats yet"}</span></a>
     </div>
     ${last.length ? `<h3 class="hm-sec">Latest 5${STAR}s</h3><div class="hm-last">${last.map(r => `<div class="hm-l">${avatar(r.n, 5, { pity: r.pity, spark: r.status === "won",
       title: `${r.n}\n${r.t}\nPity ${r.pity}${r.status === "lost" ? DOT + "lost 50/50" : r.status === "won" ? DOT + "won 50/50" : r.status === "guar" ? DOT + "guaranteed" : ""}` })}<span>${esc(fmtDay(r.t))}</span></div>`).join("")}</div>` : ""}`;
@@ -6996,16 +8530,17 @@ function renderHome() {
   homeWelcomeSync();
   if (!DATA) {
     $("hmNow").innerHTML = `<div class="hm-wait"><span class="spin"></span>Waiting for the tracker&hellip;</div>`;
-    $("hmTodo").innerHTML = ""; $("hmAcct").innerHTML = ""; $("hmWallet").innerHTML = ""; return;
+    $("hmTodo").innerHTML = ""; $("hmAcct").innerHTML = ""; if ($("hmPull")) $("hmPull").innerHTML = ""; $("hmWallet").innerHTML = ""; return;
   }
   const C = planCalc(), own = ownedRes();
   let F = [];
-  if (G8() && G8().chars) F = focusList(own, allTeams().map(t => fitTeam(t, own)).filter(t => !t.miss.length));
+  if (G8() && G8().chars) F = focusList(own, uniqTeams(allTeams().map(t => fitTeam(t, own)).filter(t => !t.miss.length).sort((a, b) => a.subs - b.subs)));
   const mN = snapMotion($("hmNow")), mA = snapMotion($("hmAcct"));
   $("hmNow").innerHTML = homeNow(C);
   $("hmTodo").innerHTML = homeTodo(C, F);
   $("hmWallet").innerHTML = homeWallet(); itemIcons($("hmWallet"));
   $("hmAcct").innerHTML = homeAcct(F);
+  if ($("hmPull")) { const mP = snapMotion($("hmPull")); $("hmPull").innerHTML = homePull(); playMotion($("hmPull"), mP); }
   playMotion($("hmNow"), mN); playMotion($("hmAcct"), mA);
 }
 $("view-home").addEventListener("click", e => {
@@ -7105,7 +8640,7 @@ function renderView() {
   else if (state.view === "build") renderBuild();
 }
 function showView(v) {
-  let [base, arg] = String(v || "").split("/");
+  let [base, arg, sub] = String(v || "").split("/");
   if (base === "build") {
     if (arg === "rover") arg = roverKey(roverEls().find(e => BUILDS[roverKey(e)]) || roverEls()[0]);
     if (!arg) base = "collection";
@@ -7113,7 +8648,11 @@ function showView(v) {
   }
   state.view = VIEWS.includes(base) ? base : "home";
   if (state.view === "collection" && arg === "inv") { coll.kind = "inv"; history.replaceState(null, "", "#collection"); }
-  if (state.view === "echoes" && (arg === "rare" || arg === "swap" || arg === "best" || arg === "tune")) { ecTab.t = arg; store.set("wuwa.ecTab", arg); history.replaceState(null, "", "#echoes"); }
+  if (state.view === "echoes" && ["swap", "find", "rare", "best", "td", "bag", "tune"].includes(arg)) {
+    ecTab.t = arg; store.set("wuwa.ecTab", arg); history.replaceState(null, "", "#echoes");
+    if (arg === "bag" && sub != null && sub !== "" && !isNaN(+sub)) bag.sel = +sub;
+    if (arg === "find" && sub) { sf.hl = decodeURIComponent(sub); sf.who = ""; }
+  }
   document.querySelectorAll(".view").forEach(s => s.classList.toggle("on", s.id === "view-" + state.view));
   document.querySelectorAll(".nav a").forEach(a => a.classList.toggle("on", a.dataset.view === (state.view === "build" ? "collection" : state.view)));
   if (state.view === "build") scrollTo(0, 0);
