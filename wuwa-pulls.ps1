@@ -1825,7 +1825,25 @@ $ReportTemplate = @'
   .pill svg{width:13px;height:13px}
   .pill:hover{background:var(--accent)}
   .pill.on{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
-  @media (max-width:860px){.head-right:has(> #ecTabs){flex:1 1 100%}#ecTabs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));width:100%}#ecTabs .pill{justify-content:center;height:32px}}
+  .head-right:has(> #ecBagBtn){flex:1 1 100%;justify-content:flex-start}
+  #ecTabs{gap:10px}
+  #ecTabs .pill{height:40px;padding:0 18px;font-size:15px;border-radius:calc(var(--r) + 2px)}
+  .ec-bag{position:relative;height:40px;margin-left:auto;padding:0 14px 0 12px;border-radius:calc(var(--r) + 2px);border:1px solid var(--accent);background:var(--bg);color:var(--fg);
+          font-weight:700;font-size:15px;cursor:pointer;display:flex;align-items:center;gap:10px;white-space:nowrap;flex:none;user-select:none;
+          transition:background .2s,border-color .2s,box-shadow .2s}
+  .ec-bag:hover{background:var(--accent)}
+  .ec-bag.on{background:color-mix(in oklab,var(--primary) 14%,var(--bg));border-color:var(--primary);box-shadow:0 0 0 3px color-mix(in oklab,var(--primary) 18%,transparent)}
+  .ec-bag-i{display:flex;transition:transform .3s var(--ease)}
+  .ec-bag-i svg{width:22px;height:22px}
+  .ec-bag:hover .ec-bag-i{transform:translateY(-1px) scale(1.08)}
+  .ec-bag-n{min-width:24px;height:22px;padding:0 7px;border-radius:11px;background:var(--accent);font-size:12.5px;font-weight:700;display:flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums;transition:background .2s,color .2s}
+  .ec-bag-n:empty{display:none}
+  .ec-bag:hover .ec-bag-n{background:var(--bg)}
+  .ec-bag.on .ec-bag-n{background:var(--primary);color:var(--on-primary)}
+  @media (prefers-reduced-motion:reduce){.ec-bag-i{transition:none}}
+  @media (max-width:860px){.ec-bag{height:38px}}
+  @media (max-width:860px){#ecTabs{gap:8px}#ecTabs .pill{padding:0 10px;font-size:14px}}
+  @media (max-width:860px){.head-right:has(> #ecTabs){flex:1 1 100%}#ecTabs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));width:100%}#ecTabs .pill{justify-content:center;height:38px}}
   @media (max-width:380px){#ecTabs{grid-template-columns:repeat(2,minmax(0,1fr))}#ecTabs .pill{padding:0 6px}}
   .seg{position:relative;display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;flex:none;padding:2px;border-radius:var(--r);
        border:1px solid var(--accent);background:var(--bg);isolation:isolate}
@@ -2777,7 +2795,7 @@ $ReportTemplate = @'
   .bg-fit.off{opacity:.45;cursor:help}
   .sf-bag,.td-bag{display:flex;align-items:center;justify-content:center;flex:none;border-radius:50%;background:color-mix(in oklab,var(--primary) 16%,transparent);color:var(--primary)}
   .sf-bag{width:40px;height:40px} .sf-bag svg{width:20px;height:20px}
-  .td-bag{width:20px;height:20px} .td-bag svg{width:12px;height:12px}
+  .td-bag{width:20px;height:20px} .td-bag svg{width:13px;height:13px}
   .sf-card:hover .sf-swap.bag svg{transform:translateY(-2px)}
   .sf-side.bag .sf-nm small{cursor:default}
   .sf-ec .bd-slot.none{border-style:dashed}
@@ -3439,7 +3457,7 @@ $ReportTemplate = @'
       <h1>Echoes</h1>
       <div class="sub" id="ecSub">Should you swap an echo? Compares the one a character is wearing with another, using their real stats.</div>
     </div>
-    <div class="head-right"><div class="pills" id="ecTabs"><button class="pill" data-t="swap">Swap Checker</button><button class="pill" data-t="find">Swap Finder</button><button class="pill" data-t="rare">Best Echoes</button><button class="pill" data-t="best">Best Builds</button><button class="pill" data-t="td">Transducer</button><button class="pill" data-t="bag">Bag</button><button class="pill" data-t="tune">Tuning Simulator</button></div></div>
+    <div class="head-right"><div class="pills" id="ecTabs"><button class="pill" data-t="swap">Swap Checker</button><button class="pill" data-t="find">Swap Finder</button><button class="pill" data-t="rare">Best Echoes</button><button class="pill" data-t="best">Best Builds</button><button class="pill" data-t="td">Transducer</button><button class="pill" data-t="tune">Tuning Simulator</button></div><button class="ec-bag" id="ecBagBtn" type="button"><span class="ec-bag-i"></span>Bag<b class="ec-bag-n"></b></button></div>
   </div>
   <div class="stack" id="ecFindBox" hidden><div class="panel" id="ecFind"></div></div>
   <div class="stack" id="ecRareBox" hidden><div class="panel" id="ecRare"></div></div>
@@ -3506,7 +3524,7 @@ $ReportTemplate = @'
       <dt>Your pulls</dt><dd>The game's own Convene History</dd>
       <dt>Banners &amp; 50/50</dt><dd><a href="https://wutheringwaves.kurogames.com/en/main/news/" target="_blank" rel="noopener">Official Wuthering Waves site</a>: current banners, 50/50 rules, Resonator Reviews</dd>
       <dt>Builds &amp; teams</dt><dd><a href="https://game8.co/games/Wuthering-Waves/archives/454729" target="_blank" rel="noopener">game8.co</a>: tier list, teams, substat priority, main stats, Sonata sets, main echoes, weapon ranking, Energy Regen and stat goals, damage types, scaling stat, skill priority, Lv 90 base stats, redemption codes, upcoming characters</dd>
-      <dt>Damage numbers</dt><dd><a href="https://www.prydwen.gg/wuthering-waves/characters" target="_blank" rel="noopener">prydwen.gg</a>: simulated damage at each Resonance Chain level (version 3.8, copied once: it doesn't update by itself)</dd>
+      <dt>Damage numbers</dt><dd><a href="https://www.prydwen.gg/wuthering-waves/characters" target="_blank" rel="noopener">prydwen.gg</a>: simulated damage at each Resonance Chain level, and Mornye's substat priority and stat goals (version 3.8, copied once: they don't update by themselves)</dd>
       <dt>Game data</dt><dd><a href="https://wutheringwaves.fandom.com/wiki/Wuthering_Waves_Wiki" target="_blank" rel="noopener">Wuthering Waves fandom wiki</a>: substat roll odds (as published by Kuro), echoes, Sonata effects and icons, weapon stats, effects and types</dd>
       <dt>Newest additions</dt><dd><a href="https://encore.moe/" target="_blank" rel="noopener">encore.moe</a>: weapons the wiki has no stats for yet, base stats a build guide doesn't list, skill tree stat nodes and how stats grow with level</dd>
       <dt>Portraits</dt><dd><a href="https://wuwatracker.com/" target="_blank" rel="noopener">wuwatracker.com</a></dd>
@@ -5440,14 +5458,17 @@ function renderEchoPage() {
   const T = ecTab.t, mT = snapMotion($("ecTabs"));
   $("ecTabs").querySelectorAll(".pill").forEach(x => x.classList.toggle("on", x.dataset.t === T));
   playMotion($("ecTabs"), mT);
+  $("ecBagBtn").classList.toggle("on", T === "bag"); $("ecBagBtn").querySelector(".ec-bag-n").textContent = BAG.length || "";
   $("ecSwap").hidden = T !== "swap"; $("ecFindBox").hidden = T !== "find"; $("ecRareBox").hidden = T !== "rare"; $("ecBestBox").hidden = T !== "best"; $("ecTdBox").hidden = T !== "td"; $("ecBagBox").hidden = T !== "bag"; $("ecSimBox").hidden = T !== "tune"; $("ecSub").textContent = EC_SUB[T];
   if (T === "find") renderFind(); else if (T === "rare") renderRare(); else if (T === "best") renderBest(); else if (T === "td") renderTd(); else if (T === "bag") renderBag(); else if (T === "tune") renderSim(); else renderEchoes();
 }
-$("ecTabs").querySelectorAll(".pill").forEach(b => b.onclick = () => {
-  if (ecTab.t === b.dataset.t) return;
-  ecTab.t = b.dataset.t; store.set("wuwa.ecTab", ecTab.t); renderEchoPage();
-  popIn(document.querySelectorAll(EC_POP[ecTab.t]));
-});
+function ecGo(t) {
+  if (ecTab.t === t) return;
+  ecTab.t = t; store.set("wuwa.ecTab", t); renderEchoPage();
+  popIn(document.querySelectorAll(EC_POP[t]));
+}
+$("ecTabs").querySelectorAll(".pill").forEach(b => b.onclick = () => ecGo(b.dataset.t));
+$("ecBagBtn").onclick = () => ecGo("bag");
 
 // ---------- swap finder: echoes worth trading between two resonators. Only trades the game allows as they stand: the
 // same cost, every Sonata bonus both builds have stays, each main stat recommended for its new wearer, main echoes (the
@@ -5747,7 +5768,9 @@ $("ecTd").addEventListener("keydown", e => { if ((e.key === "Enter" || e.key ===
 
 // ---------- Bag: echoes you own but aren't wearing. Edited like a build's echo; the Swap Finder and Transducer check them too.
 const bag = { sel: 0 };
-const BAG_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-1.2 12.1a1 1 0 0 1-1 .9H7.2a1 1 0 0 1-1-.9L5 8z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></svg>';
+// the game's echo bag icon: a backpack with side pockets, a strap and three sparkles
+const BAG_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M4 8.9V3.1Q4 1.7 5.4 1.7H9.6V8.9ZM20 8.9V3.1Q20 1.7 18.6 1.7H14.4V8.9ZM10.2 8.9V1.5Q10.2 .6 11.1 .6H12.9Q13.8 .6 13.8 1.5V8.9ZM12 2.6Q12.42 6.6 12 8.3Q11.58 6.6 12 2.6ZM4 9.6H20V21.2Q20 22.6 18.6 22.6H5.4Q4 22.6 4 21.2ZM12 10.2Q12.45 12.75 13.9 13.2Q12.45 13.65 12 21.8Q11.55 13.65 10.1 13.2Q11.55 12.75 12 10.2ZM8 10.3Q8.36 12.84 9.85 13.2Q8.36 13.56 8 17.3Q7.64 13.56 6.15 13.2Q7.64 12.84 8 10.3ZM16 10.3Q16.36 12.84 17.85 13.2Q16.36 13.56 16 17.3Q15.64 13.56 14.15 13.2Q15.64 12.84 16 10.3ZM3.4 4.6L1.7 5.6Q1 6 1 6.8V17.5Q1 18.3 1.7 18.7L3.4 19.8ZM20.6 4.6L22.3 5.6Q23 6 23 6.8V17.5Q23 18.3 22.3 18.7L20.6 19.8Z"/></svg>';
+$("ecBagBtn").querySelector(".ec-bag-i").innerHTML = BAG_SVG;
 const bagBlank = q => !q || (!q.echo && !(q.subs || []).some(s => s.k));
 const gradeOf = s => { const g = ECHO_GRADES.find(t => s >= t[0] - 1e-9); return [g[1], g[2], s]; };
 const gradeCut = n => ECHO_GRADES.find(t => t[1] === n)[0];
@@ -6488,10 +6511,20 @@ const bSel = (path, options, val, opts) => csel(`data-b="${path}"`, options, val
 
 // ================================================================== game8 guides: tiers, teams, sets, substat priority
 const G8 = () => (DATA && DATA.g8) || null;
+// hand-checked builds that replace the guide's (copied by hand from prydwen.gg, version 3.8). Mornye stacks Energy Regen to
+// 260% because her passive turns every 1% over 100% into Crit Rate and Crit DMG for her Liberation, so Liberation DMG and
+// crit substats count for her. subs: priority as stars (in-between values keep the order), goals: total stats on the
+// Attributes screen (er too), cap: a substat that stops counting at that total, crit: show the crit goals even for a healer,
+// erWhy: why that Energy Regen goal
+const G8_FIX = {
+  mornye: { subs: [["Energy Regen", 5], ["Resonance Liberation DMG", 4], ["CRIT DMG", 3.5], ["DEF%", 3], ["CRIT Rate", 2.5], ["ATK%", 2], ["Flat DEF", 1.5], ["Flat ATK", 1]],
+    er: 240, goals: { hp: 15000, atk: 1000, def: 3000, cr: 20, cd: 220 }, cap: { cr: 20 }, crit: true,
+    erWhy: "240% on the Attributes screen: her echo and passive add about 20% in combat, for the 260% her passive needs. Every 1% over 100% gives her Liberation 0.5% Crit Rate and 1% Crit DMG, so Energy Regen is her best substat up to there." }
+};
 function g8Char(n) {
   const g = G8(); if (!g || !g.chars || !n) return null;
   const k = nameKey(n), f = Object.keys(g.chars).find(x => nameKey(x) === k);
-  return f ? Object.assign({ name: f }, g.chars[f]) : null;
+  return f ? Object.assign({ name: f }, g.chars[f], G8_FIX[k] || {}) : null;
 }
 const g8Url = id => "https://game8.co/games/Wuthering-Waves/archives/" + id;
 const TIER_V = { SS: 1, "S+": .85, S: .7, A: .5, B: .3, C: .15 };
@@ -6544,7 +6577,7 @@ function g8Build(n) {
   const mains = (c.mains || []).length === 3 ? c.mains.map(g => [].concat(g || []).filter(Boolean)) : null;
   const one = mains && mains[2][0];
   const scale = one === "hpP" ? "hp" : one === "defP" ? "def" : one === "atkP" ? "atk" : "";
-  return { w, mains, scale, wpn: c.wpn || [], er: g8Er(n), id: c.id, goals: c.goals || {} };
+  return { w, mains, scale, wpn: c.wpn || [], er: g8Er(n), id: c.id, goals: c.goals || {}, cap: c.cap || {}, crit: !!c.crit, erWhy: c.erWhy || "" };
 }
 // saved kits: an Energy Regen goal that was never changed follows the build guide (or goes, when it gives none)
 const followG8 = () => Object.keys(EC.kits).forEach(k => {
@@ -6973,10 +7006,18 @@ function adviseEchoesG8(name, b, kit, P, G) {
   const fOf = v => erSubs ? f : erGoal && erNeed > 0 ? Math.min(1, erNeed / v) : 0;
   // the best five for an echo; with its ER counting, ER takes a place in them as far as it counts (f)
   const ideal = wi => { const t = Object.keys(wi).filter(k => ROLLS[k]).sort((a, c) => wi[c] - wi[a]).slice(0, 5); return { top: t, sum: t.reduce((a, k) => a + wi[k], 0) || 1 }; };
+  // a capped substat (Mornye's Crit Rate up to 20%): its rolls count as far as the build needs them to reach the cap;
+  // once the rest of the build reaches it, it drops out of the best five
+  const crCap = +(G.cap && G.cap.cr) || 0;
+  const crSubs = crCap ? (b.real || b.echoes).reduce((a, e) => a + e.subs.reduce((s, x) => s + (x.k === "cr" && parseFloat(x.v) > 0 ? parseFloat(x.v) : 0), 0), 0) : 0;
+  const crNeed = crCap ? Math.max(0, crCap - (P.cr - crSubs)) : 0;
+  const crOf = v => crSubs ? Math.min(1, crNeed / crSubs) : crNeed > 0 ? Math.min(1, crNeed / v) : 0;
+  if (crCap && crNeed <= 0) delete w.cr;
   const base = ideal(w), withEr = erGoal && G.w.er ? ideal(Object.assign({}, w, { er: G.w.er })) : base;
   const val = (k, v) => {   // its stars x how rare a roll it is
     if (!ROLLS[k]) return 0;
     if (k === "er" && erGoal) return (G.w.er || 0) * rollCredit(k, v) * fOf(v);
+    if (k === "cr" && crCap) return (G.w.cr || 0) * rollCredit(k, v) * crOf(v);
     return (w[k] || 0) * rollCredit(k, v);
   };
   const r1 = v => +v.toFixed(1);
@@ -7187,7 +7228,7 @@ function renderAdvice() {
   const tips = [];
   // ---- stat goals as tiles: what the build has now against the guide's target, with a bar that fills from where every
   // character starts (100% Energy Regen, 5% Crit Rate, 150% Crit DMG, 0 HP) to the goal
-  const erGoal = num(kit.er, 0), GL = (G && G.goals) || {}, crit = kit.role !== "heal";
+  const erGoal = num(kit.er, 0), GL = (G && G.goals) || {}, crit = kit.role !== "heal" || !!(G && G.crit);
   const R0 = b.stats || {}, typed = k => R0[k] !== "" && R0[k] != null && isFinite(parseFloat(R0[k])) ? parseFloat(R0[k]) : null;
   const CS = calcStats(name, b, I.wr, I.el), flatNow = k => typed(k) != null ? typed(k) : +CS[k] || 0;
   const r1 = v => Math.round(v * 10) / 10;
@@ -7202,7 +7243,7 @@ function renderAdvice() {
   };
   const src = G ? `${name}'s build guide` : "the goal set under Character";
   const goalT = [];
-  if (erGoal) goalT.push(gTile("Energy Regen", P.er, erGoal, 100, true, `${G && G.er === erGoal ? `${name}'s build guide aims` : "The goal set under Character aims"} for ${erGoal}% Energy Regen, so their Liberation is ready every rotation. Energy Regen substats or a 3-cost Energy Regen main stat raise it.`));
+  if (erGoal) goalT.push(gTile("Energy Regen", P.er, erGoal, 100, true, G && G.er === erGoal && G.erWhy ? `${name}'s build guide aims for ${G.erWhy}` : `${G && G.er === erGoal ? `${name}'s build guide aims` : "The goal set under Character aims"} for ${erGoal}% Energy Regen, so their Liberation is ready every rotation. Energy Regen substats or a 3-cost Energy Regen main stat raise it.`));
   [["hp", "HP"], ["atk", "ATK"], ["def", "DEF"]].forEach(([k, l]) => { if (GL[k]) goalT.push(gTile(l, flatNow(k), GL[k], 0, false, `${name}'s build guide aims for about ${fmt(GL[k])} ${l} (total, as on the Attributes screen). ${l}% substats and main stats, and flat ${l} from 1-cost echoes, raise it.`)); });
   if (crit) {
     const over = P.cr > 100.05 ? "Over 100%: the rest is wasted" : "";
