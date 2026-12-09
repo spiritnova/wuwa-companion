@@ -1642,6 +1642,27 @@ $ReportTemplate = @'
   .nav a{color:var(--fg-75);transition:color .15s}
   .nav a:hover,.nav a.on{color:var(--fg)}
   .nav{position:relative}
+  .nav a .nav-car{width:10px;height:10px;margin-left:-3px;opacity:.6;transition:transform .2s var(--ease),opacity .2s}
+  .nav a.dd-open .nav-car{transform:rotate(180deg);opacity:1}
+  .nav-pop{position:fixed;top:0;left:0;z-index:70;min-width:210px;padding:6px;border-radius:12px;background:var(--card);border:1px solid var(--accent);
+    box-shadow:var(--hl),0 12px 32px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:2px;
+    opacity:0;transform:translateY(-6px);pointer-events:none;visibility:hidden;transition:opacity .18s,transform .22s var(--ease),visibility 0s .22s}
+  .nav-pop.open{opacity:1;transform:none;pointer-events:auto;visibility:visible;transition:opacity .18s,transform .22s var(--ease)}
+  .nav-pop::before{content:"";position:absolute;left:0;right:0;top:-8px;height:8px}
+  .np-it{display:flex;align-items:center;gap:10px;height:36px;padding:0 12px;border:0;border-radius:8px;background:none;color:var(--fg-75);
+    font:inherit;font-size:14px;font-weight:600;text-align:left;cursor:pointer;white-space:nowrap;transition:background .15s,color .15s}
+  .np-it:hover,.np-it:focus-visible{background:var(--accent);color:var(--fg);outline:none}
+  .np-it.on{background:color-mix(in oklab,var(--primary) 14%,transparent);color:var(--fg)}
+  .np-it.on::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--primary);margin-left:auto}
+  .np-sep{height:1px;margin:4px 6px;background:var(--accent)}
+  .np-bi{display:flex}
+  .np-bi svg{width:20px;height:20px}
+  .np-n{min-width:22px;height:20px;padding:0 6px;border-radius:10px;background:var(--accent);font-size:11.5px;font-weight:700;color:var(--fg);display:flex;align-items:center;justify-content:center;margin-left:auto;font-variant-numeric:tabular-nums}
+  .np-n:empty{display:none}
+  .np-it:hover .np-n{background:var(--bg)}
+  .np-it.on .np-n{background:var(--primary);color:var(--on-primary)}
+  .np-it.on.np-bag::after{display:none}
+  @media (prefers-reduced-motion:reduce){.nav-pop,.nav a .nav-car{transition:none}}
   .nav-ink{position:absolute;bottom:0;left:0;width:0;height:3px;border-radius:3px 3px 0 0;background:var(--primary);pointer-events:none;
            transition:transform .4s var(--ease),width .4s var(--ease)}
   .bar .spacer{flex:1}
@@ -2017,10 +2038,23 @@ $ReportTemplate = @'
   .srv-dd .dd-btn svg{width:12px;height:12px}
   .srv-dd .dd-menu{min-width:130px}
   .dd .dd-btn svg.lead,.dd.open .dd-btn svg.lead{flex:none;width:13px;height:13px;margin-right:2px;transform:none;opacity:.85}
-  #tip{position:fixed;z-index:100;left:0;top:0;pointer-events:none;max-width:300px;padding:6px 10px;border-radius:var(--r);background:var(--card);
+  #tip{position:fixed;z-index:1000;left:0;top:0;pointer-events:none;max-width:300px;padding:6px 10px;border-radius:var(--r);background:var(--card);
        border:1px solid var(--accent);box-shadow:0 8px 24px rgba(0,0,0,.45);font-size:12px;line-height:18px;font-weight:500;color:var(--fg);
        white-space:pre-line;opacity:0;transform:translateY(2px);transition:opacity .12s,transform .12s}
   #tip.on{opacity:1;transform:none}
+  #tip.rich{max-width:320px;min-width:230px;padding:10px 12px;white-space:normal}
+  .bt-h{display:flex;align-items:baseline;justify-content:space-between;gap:12px;font-size:13px}
+  .bt-h span{font-size:11.5px;color:var(--fg-75);white-space:nowrap}
+  .bt-list{display:grid;gap:6px;margin-top:9px;padding-top:9px;border-top:1px solid var(--accent)}
+  .bt-row{display:grid;grid-template-columns:34px minmax(0,1fr) auto;align-items:center;gap:10px}
+  .bt-pic{width:34px;height:34px;border-radius:50%;overflow:hidden;background:var(--accent);box-shadow:0 0 0 1px color-mix(in oklab,var(--gold, #e8b84a) 55%,transparent)}
+  .bt-pic img{width:100%;height:100%;object-fit:cover}
+  .bt-nm{display:grid;min-width:0}
+  .bt-nm b{font-size:13px;line-height:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .bt-nm small{display:flex;align-items:center;gap:4px;font-size:11px;line-height:15px;color:var(--fg-75)}
+  .bt-nm small img{width:13px;height:13px}
+  .bt-own{font-size:11px;font-weight:700;padding:1px 7px;border-radius:99px;background:color-mix(in oklab,var(--primary) 18%,transparent);color:var(--primary)}
+  .bt-own.no{background:var(--accent);color:var(--fg-50)}
   /* "?" help icons: the explanation shows on hover / tap instead of sitting on the page */
   .qi{flex:none;display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;border:1.5px solid currentColor;
       color:var(--fg-50);font-style:normal;font-size:10px;line-height:1;font-weight:700;cursor:help;user-select:none;transition:color .12s}
@@ -2202,6 +2236,10 @@ $ReportTemplate = @'
   .tm-chip.tier.tS{color:var(--three);background:color-mix(in oklab,var(--three) 14%,transparent)}
   .tm-chip.lim{color:var(--primary);background:color-mix(in oklab,var(--primary) 14%,transparent)}
   .tm-chip.ok{color:var(--good-t);background:color-mix(in oklab,var(--good) 16%,transparent)}
+  .tm-tools{display:flex;align-items:center;gap:10px;margin-left:auto;flex-wrap:wrap}
+  .tm-who{min-width:220px}
+  .tm-who .li-l img{width:24px;height:24px;border-radius:50%;object-fit:cover;background:var(--accent)}
+  .tm-count{margin:-6px 0 14px}
   .tc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:12px}
   .tc{padding:14px 16px;border-radius:12px;background:var(--input);border:1px solid var(--accent)}
   .tc-head{display:flex;align-items:center;gap:8px;margin-bottom:12px}
@@ -2289,6 +2327,8 @@ $ReportTemplate = @'
   .nx-sum b{display:inline}
   .nx-list{columns:560px 2;column-gap:24px}
   .nx-list > .nx-row{break-inside:avoid;margin-bottom:6px}
+  .nx-kind{grid-column:span 2;justify-self:end;font-size:12.5px;font-weight:600;color:var(--fg-75);padding:3px 10px;border-radius:999px;background:var(--accent);white-space:nowrap}
+  .nx-kind.team{color:var(--good-t);background:color-mix(in oklab,var(--good) 16%,transparent)}
   .nx-row{display:grid;grid-template-columns:22px 28px minmax(140px,1.3fr) minmax(50px,1fr) 62px 66px;align-items:center;gap:12px;padding:8px 12px;border-radius:10px;background:var(--input);border:1px solid transparent;min-width:0;transition:border-color .25s,background-color .25s}
   :root.light .nx-row{background:var(--bg)}
   .nx-row.on{border-color:color-mix(in oklab,var(--good) 65%,var(--accent))}
@@ -2508,6 +2548,7 @@ $ReportTemplate = @'
   @container (max-width:520px){.stree{gap:6px}.st-skill .step{padding:0 1px}.st-skill .step button{width:22px}}
   .cv[data-build]{cursor:pointer;transition:transform .15s,box-shadow .15s}
   .cv[data-build]:hover{transform:translateY(-3px);box-shadow:var(--hl-lg)}
+  .cv-el{width:18px;height:18px;margin-right:5px;vertical-align:-3px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
   .cv-bd{position:absolute;top:10px;left:10px;z-index:1;font-size:11px;line-height:18px;font-weight:700;padding:1px 8px;border-radius:99px;
          background:rgba(10,10,14,.7);color:var(--primary)}
   h3{margin:0 0 12px;font-size:14px;line-height:20px;font-weight:600;color:var(--fg-75)}
@@ -3233,7 +3274,7 @@ $ReportTemplate = @'
       </a>
       <a href="#echoes" data-view="echoes">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7Z"/><path d="M12 7.5 16 10v4.5L12 17l-4-2.5V10Z"/></svg>
-        Echoes
+        Echoes<svg class="nav-car" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </a>
       <a href="#teams" data-view="teams">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9" r="2.6"/><path d="M15.8 14.6c2.4-.3 4.3 1.2 4.8 4.4"/></svg>
@@ -3264,6 +3305,7 @@ $ReportTemplate = @'
     </div>
   </div></div>
 </header>
+<div class="nav-pop" id="ecNavPop" role="menu" aria-label="Echoes"></div>
   <div class="modal" id="pfModal" hidden>
     <div class="modal-box pf-box" role="dialog" aria-modal="true" aria-label="Profiles">
       <div class="modal-head"><h2 class="hq" id="pfHead">Profiles</h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
@@ -3403,7 +3445,7 @@ $ReportTemplate = @'
       <div class="pl-have" id="plHave"></div>
       <div class="form">
         <label class="field"><span class="hq"><i class="it" data-ico="ast"></i><b>Astrites per day</b><i class="qi" tabindex="0" role="img" aria-label="Help" data-tip="About 60 from the daily activities. Don't count the Lunite Subscription here: it's in your Inventory and counted on its own.">?</i></span><input class="inp" id="plDaily" type="number" min="0" step="1"></label>
-        <label class="field"><span class="hq"><b>Days of saving</b><i class="qi" tabindex="0" role="img" aria-label="Help" data-tip="How many days you'll keep saving before you pull. 0 = pulling now.">?</i></span><input class="inp" id="plDays" type="number" min="0" step="1"><small id="plDaysH"></small></label>
+        <label class="field"><span class="hq"><b>Days of saving</b><i class="qi" tabindex="0" role="img" aria-label="Help" data-tip="How many days you'll keep saving before you pull. 0 = pulling now.&#10;&#10;Counted from tomorrow: each day is one daily reset, and you pull after that day's dailies. So update your Astrites after today's dailies and Lunite Subscription, and nothing is counted twice.">?</i></span><input class="inp" id="plDays" type="number" min="0" step="1"><small id="plDaysH"></small></label>
         <label class="field"><span class="hq"><b>Current 5&#10022; pity</b><i class="qi" tabindex="0" role="img" aria-label="Help" id="plPityQ" data-tip="">?</i></span><input class="inp" id="plPity" type="number" min="0" max="79" step="1"><small id="plPityH"></small></label>
         <div class="field" id="plGuarF"><span>Next 5&#10022;</span><div id="plGuarBox"></div></div>
         <div class="field"><span>Goal</span><div id="plGoalBox"></div></div>
@@ -3524,7 +3566,7 @@ $ReportTemplate = @'
       <dt>Your pulls</dt><dd>The game's own Convene History</dd>
       <dt>Banners &amp; 50/50</dt><dd><a href="https://wutheringwaves.kurogames.com/en/main/news/" target="_blank" rel="noopener">Official Wuthering Waves site</a>: current banners, 50/50 rules, Resonator Reviews</dd>
       <dt>Builds &amp; teams</dt><dd><a href="https://game8.co/games/Wuthering-Waves/archives/454729" target="_blank" rel="noopener">game8.co</a>: tier list, teams, substat priority, main stats, Sonata sets, main echoes, weapon ranking, Energy Regen and stat goals, damage types, scaling stat, skill priority, Lv 90 base stats, redemption codes, upcoming characters</dd>
-      <dt>Damage numbers</dt><dd><a href="https://www.prydwen.gg/wuthering-waves/characters" target="_blank" rel="noopener">prydwen.gg</a>: simulated damage at each Resonance Chain level, and Mornye's substat priority and stat goals (version 3.8, copied once: they don't update by themselves)</dd>
+      <dt>Damage numbers</dt><dd><a href="https://www.prydwen.gg/wuthering-waves/characters" target="_blank" rel="noopener">prydwen.gg</a>: simulated damage at each Resonance Chain level, and Mornye's main stats, substat priority and stat goals (version 3.8, copied once: they don't update by themselves)</dd>
       <dt>Game data</dt><dd><a href="https://wutheringwaves.fandom.com/wiki/Wuthering_Waves_Wiki" target="_blank" rel="noopener">Wuthering Waves fandom wiki</a>: substat roll odds (as published by Kuro), echoes, Sonata effects and icons, weapon stats, effects and types</dd>
       <dt>Newest additions</dt><dd><a href="https://encore.moe/" target="_blank" rel="noopener">encore.moe</a>: weapons the wiki has no stats for yet, base stats a build guide doesn't list, skill tree stat nodes and how stats grow with level</dd>
       <dt>Portraits</dt><dd><a href="https://wuwatracker.com/" target="_blank" rel="noopener">wuwatracker.com</a></dd>
@@ -4010,17 +4052,20 @@ document.addEventListener("keydown", e => {
   const hide = () => { tip.classList.remove("on"); cur = null; };
   const show = el => {
     cur = el;
-    if (!el || !el.dataset.tip || el.closest(".dd.open")) { tip.classList.remove("on"); return; }
-    tip.textContent = el.dataset.tip;
+    if (!el || !(el.dataset.tip || el.dataset.tiph) || el.closest(".dd.open")) { tip.classList.remove("on"); return; }
+    if (el.dataset.tiph) tip.innerHTML = el.dataset.tiph; else tip.textContent = el.dataset.tip;
+    tip.classList.toggle("rich", !!el.dataset.tiph);
     const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect();
     let y = r.top - t.height - 8;
     if (y < 4) y = r.bottom + 8;
-    const x = Math.max(4, Math.min(innerWidth - t.width - 4, r.left + r.width / 2 - t.width / 2));
+    let x = Math.max(4, Math.min(innerWidth - t.width - 4, r.left + r.width / 2 - t.width / 2));
+    // a rich card goes beside what you point at when there's room, so it never covers it or slides under the top bar
+    if (el.dataset.tiph && r.right + t.width + 14 < innerWidth) { x = r.right + 10; y = Math.max(70, Math.min(innerHeight - t.height - 8, r.top + r.height / 2 - t.height / 2)); }
     tip.style.left = x + "px"; tip.style.top = y + "px";
     tip.classList.add("on");
   };
   document.addEventListener("mouseover", e => {
-    const el = e.target.closest && e.target.closest("[title],[data-tip]");
+    const el = e.target.closest && e.target.closest("[title],[data-tip],[data-tiph]");
     if (el && el.hasAttribute("title")) { el.dataset.tip = el.getAttribute("title"); el.removeAttribute("title"); }
     if (el !== cur) show(el);
   });
@@ -4070,6 +4115,18 @@ function updateMore() {
 }
 $("banners").addEventListener("scroll", updateMore);
 window.addEventListener("resize", updateMore);
+// the banner card's hover card: who's featured, with their faces, element and whether you have them yet
+function bannerTip(name, feat, left, isWpn) {
+  let H = null; try { H = isWpn ? null : resHaveAll(); } catch (e) { }
+  const rows = feat.map(n => {
+    const pic = ICONS[n] || resPic(n), el = isWpn ? "" : elOf(n), ei = el && typeIcon(el);
+    const h = H ? H(n) : -2;
+    const own = h >= 0 ? `<span class="bt-own">S${h}</span>` : h === -1 ? `<span class="bt-own no">Not owned</span>` : "";
+    return `<div class="bt-row"><span class="bt-pic">${pic ? `<img src="${esc(pic)}" alt="">` : ""}</span>
+      <span class="bt-nm"><b>${esc(n)}</b>${el ? `<small>${ei ? `<img src="${esc(ei)}" alt="">` : ""}${esc(el)}</small>` : ""}</span>${own}</div>`;
+  }).join("");
+  return `<div class="bt-h"><b>${esc(name)}</b>${left ? `<span>${esc(left)}</span>` : ""}</div>${rows ? `<div class="bt-list">${rows}</div>` : ""}`;
+}
 function renderBanners() {
   const scroll = $("banners").scrollTop, mB = snapMotion($("banners"));
   $("banners").innerHTML = pools.map(p => {
@@ -4087,8 +4144,8 @@ function renderBanners() {
     const left = end ? timeLeft(end, live.length > 0) : "";
     const cap = PITY_CAP[p.type] || 80;
     const art = arts.map((src, i) => `<img class="art ${/\/weapon-/.test(src) ? "wp" : ""} ${arts.length > 1 ? "m" + arts.length + " i" + i : ""}" src="${esc(src)}" alt="" loading="lazy">`).reverse().join("");
-    const tip = [p.name, feat.join(" & "), left].filter(Boolean).join(" \u00b7 ");
-    return `<button class="bcard ${p.type === state.pool ? "on" : ""}" data-t="${p.type}" title="${esc(tip)}">
+    const tip = bannerTip(p.name, feat, left, isWpn);
+    return `<button class="bcard ${p.type === state.pool ? "on" : ""}" data-t="${p.type}" data-tiph="${esc(tip)}" aria-label="${esc([p.name, feat.join(", "), left].filter(Boolean).join(", "))}">
       <div class="pity">
         <div class="g"><div class="big">${p.p5}/${cap}</div><div class="lbl">5${STAR} Pity</div></div>
         <div class="p"><div class="big">${p.p4}/10</div><div class="lbl">4${STAR} Pity</div></div>
@@ -4313,7 +4370,7 @@ function resHaveAll() {
   collItems().forEach(x => { if (!x.weapon) cnt[nameKey(x.name)] = x.count; });
   return n => { const k = nameKey(n); return own.has(k) ? Math.min(6, Math.max(1, cnt[k] || 0) - 1) : -1; };
 }
-const cmpNames = (H = resHaveAll()) => Object.keys(KITS).filter(n => simDps(n) && !/^Rover/.test(n) && !STANDARD_5.includes(n) && !FOUR_STAR_RES.includes(n) && H(n) >= 0 && H(n) < 6).sort();
+const cmpNames = (H = resHaveAll()) => Object.keys(KITS).filter(n => (simDps(n) || /support|heal/i.test(g8Role(n))) && !/^Rover/.test(n) && !STANDARD_5.includes(n) && !FOUR_STAR_RES.includes(n) && H(n) >= 0 && H(n) < 6).sort();
 // where to get them: on a banner now, back on an announced one, or waiting for a rerun
 function cmpWhere(n) {
   const k = nameKey(n), now = liveBanners(FEATURED_RES).find(b => arr(b.five).some(x => nameKey(x) === k));
@@ -4338,20 +4395,26 @@ function renderCompare() {
   if (key === _rkKey && box.dataset.on) return;   // nothing it shows has changed
   _rkKey = key;
   const rows = cmpNames(H).map(n => { const h = H(n), role = g8Role(n);
-    return { n, h, role, sup: /support|heal/i.test(role), g: simGain(n, h, h + 1), nd: chainNode(n, h), r: chainRate(n, h), where: cmpWhere(n) }; }).filter(x => x.g != null);
-  const dd = rows.filter(x => !x.sup).sort((a, b) => b.g - a.g), sp = rows.filter(x => x.sup).sort((a, b) => b.g - a.g);
-  const gMax = Math.max(.01, ...rows.map(x => x.g)), pl = cmpPulls(1);
+    const sup = /support|heal/i.test(role), nd = chainNode(n, h);
+    return { n, h, role, sup, g: sup ? null : simGain(n, h, h + 1), nd, kind: nd ? chainKind(nd[1]) : null, r: chainRate(n, h), where: cmpWhere(n) }; }).filter(x => x.sup || x.g != null);
+  // a support's copy: what it does for the team, best rated first (team buffs before the rest when the rating is the same)
+  const KIND_O = { "team-el": 0, team: 0, energy: 1, heal: 2, self: 3, other: 3 };
+  const dd = rows.filter(x => !x.sup).sort((a, b) => b.g - a.g);
+  const sp = rows.filter(x => x.sup).sort((a, b) => ((b.r && b.r[0]) || 0) - ((a.r && a.r[0]) || 0) || (KIND_O[(a.kind || ["other"])[0]] - KIND_O[(b.kind || ["other"])[0]]));
+  const gMax = Math.max(.01, ...dd.map(x => x.g)), pl = cmpPulls(1);
+  const kindTxt = k => !k ? "Not known yet" : k[0] === "team-el" ? `Team ${k[1]} DMG${k[2] ? " +" + k[2] : ""}` : k[0] === "team" ? "Buffs the team" : k[0] === "heal" ? "More healing" : k[0] === "energy" ? "More energy" : k[0] === "self" ? "Their own damage" : "Utility";
   const help = "Every limited 5" + STAR + " resonator you own, ranked by how much more damage their next copy does. The numbers come from a simulation of each one's rotation on one target (hover a % for the details), so they compare well between resonators as a %, not as raw damage."
     + "\n\nEvery copy costs the same: on average ~" + fmt(Math.round(pl.avg)) + " pulls from your featured pity, counting 50/50s. You can only pull for the ones on a banner now; the rest wait for a rerun."
-    + "\n\nSupports are listed apart: their numbers leave out the buffs they give the team, so they look smaller than they are."
+    + "\n\nSupports are listed apart and judged by what their next copy does for the team (a team buff, more healing or energy, or only their own damage) and how the build guide rates it, not by their own damage."
     + "\n\nThese are version " + DPS_SIM_V + " numbers, copied once: they don't update by themselves.";
   const pic = n => { const p = ICONS[n] || resPic(n); return p ? `<img src="${esc(p)}" alt="">` : ""; };
   const stars = r => "&#9733;".repeat(r[0]) + "&#9734;".repeat(5 - r[0]);
   const row = (x, i) => `<div class="nx-row${x.where.on ? " on" : ""}${x.sup ? " sup" : ""}">
       <span class="nx-n">${x.sup ? "" : i + 1}</span><span class="pn-pic xs">${pic(x.n)}</span>
       <span class="nx-nm"><b>${esc(x.n)}</b><small>${x.nd ? `<span class="pn-node" data-tip="${esc("S" + (x.h + 1) + " " + x.nd[0] + ": " + x.nd[1])}">S${x.h} to S${x.h + 1}</span>` : "S" + x.h + " to S" + (x.h + 1)}${DOT}<span class="${x.where.on ? "t-good" : ""}">${esc(x.where.t)}</span></small></span>
-      <span class="nx-bar"><span class="track"><i style="width:${Math.max(2, x.g / gMax * 100)}%"></i></span></span>
-      <b class="nx-g pn-node" data-tip="${esc(simTip(x.n, x.h, x.h + 1))}">${gainTxt(x.g)}</b>
+      ${x.sup ? `<span class="nx-kind${x.kind && /^team/.test(x.kind[0]) ? " team" : ""}">${esc(kindTxt(x.kind))}</span>`
+        : `<span class="nx-bar"><span class="track"><i style="width:${Math.max(2, x.g / gMax * 100)}%"></i></span></span>
+      <b class="nx-g pn-node" data-tip="${esc(simTip(x.n, x.h, x.h + 1))}">${gainTxt(x.g)}</b>`}
       <span class="nx-rt">${x.r ? `<span class="pn-node cm-st" data-tip="${esc(x.r[1] + (x.r[2] ? ": " + x.r[2] : ""))}">${stars(x.r)}</span>` : ""}</span></div>`;
   const top = dd[0], nowB = dd.find(x => x.where.on);
   let sum = "";
@@ -4360,7 +4423,7 @@ function renderCompare() {
   else if (top) sum = `<b>${esc(top.n)} S${top.h + 1}</b> does the most (${gainTxt(top.g)}), and they're on a banner now.`;
   const html = `<div class="panel-head"><h2 class="hq">Your next copies, ranked${qi(help)}</h2><span class="nx-each" data-tip="${esc(`From your featured pity, counting 50/50s. With the ${pl.have} pulls you have now: ${planPct(pl.chance)} chance of one.`)}">~${fmt(Math.round(pl.avg))} pulls a copy on average</span></div>
     ${rows.length ? `${sum ? `<p class="cm-sum nx-sum">${sum}</p>` : ""}<div class="nx-list">${dd.map(row).join("")}</div>
-      ${sp.length ? `<h3 class="pn-h nx-h">Supports<small>their own damage only</small></h3><div class="nx-list">${sp.map(row).join("")}</div>` : ""}`
+      ${sp.length ? `<h3 class="pn-h nx-h">Supports<small>what the copy does for the team</small></h3><div class="nx-list">${sp.map(row).join("")}</div>` : ""}`
       : `<p class="note" style="margin:0">None of your limited 5${STAR} resonators has damage numbers yet, or they're all at S6.</p>`}`;
   if (box.innerHTML === html) return;
   const fresh = !box.dataset.on, m = snapMotion(box);
@@ -4526,6 +4589,11 @@ $("view-planner").addEventListener("change", e => {
 const FOUR_STAR_RES = ["Aalto", "Baizhi", "Buling", "Chixia", "Danjin", "Lumi", "Mortefi", "Sanhua", "Taoqi", "Yangyang", "Yuanwu", "Youhu"];
 const NOT_UNITS = /stay tuned|powershell/i;
 const coll = { kind: "res", unowned: false, edit: false, q: "", adj: JSON.parse(store.get("wuwa.collection") || "{}"), wr: JSON.parse(store.get("wuwa.wrank") || "{}") };
+// Rover used to have one count for every element: each element gets it once, then they're set apart
+if (coll.adj.rover != null) {
+  ["spectro", "havoc", "aero", "electro"].forEach(e => { if (coll.adj["rover" + e] == null) coll.adj["rover" + e] = coll.adj.rover; });
+  delete coll.adj.rover; store.set("wuwa.collection", JSON.stringify(coll.adj));
+}
 // Weapons: every pull is its own copy (each R1) until you refine one with the others, as in the game.
 // coll.wr[key] = the rank you refined your main copy to; the copies it took are used up, the rest stay spare.
 const wRank = x => Math.max(1, Math.min(5, x.count, +coll.wr[x.k] || 1));
@@ -4666,8 +4734,9 @@ function collItems() {
     if (v.weapon || m[k] || NOT_UNITS.test(v.name) || /rover/i.test(v.name)) return;
     m[k] = { k, name: v.name, q: FOUR_STAR_RES.includes(v.name) ? 4 : 5, weapon: false, pulled: 0 };
   });
-  // everyone has Rover (one card for both looks; their resonance chain comes from the story, so it can be set in Edit)
-  m.rover = { k: "rover", name: "Rover", q: 5, weapon: false, pulled: 1, free: true };
+  // everyone has Rover, one card per element (both looks on it): each element has its own Resonance Chain, from the story
+  // and events, so it's set in Edit
+  roverEls().forEach(e => m[roverKey(e)] = { k: roverKey(e), name: "Rover (" + e + ")", el: e, q: 5, weapon: false, pulled: 1, free: true });
   // every 4- and 5-star weapon too, so ones from the story, events or the shop can be added by hand
   Object.entries(weaponTable()).forEach(([k, v]) => {
     if (m[k] || v.q < 4) return;
@@ -4686,7 +4755,7 @@ function renderCollection() {
   $("coEdit").querySelector("path").setAttribute("d", coll.edit ? "M4.5 12.5 9.5 17.5 19.5 6.5" : "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z");   // tick while editing, pencil otherwise
   $("coReset").style.display = coll.edit ? "" : "none";
   const res = items.filter(x => !x.weapon), wps = items.filter(x => x.weapon);
-  const own = l => l.filter(x => x.count > 0);
+  const own = l => l.filter(x => x.count > 0 && !(x.free && x.k !== roverKey(roverEls()[0])));   // Rover counts once
   const mC = snapMotion($("coChips"));
   $("coChips").innerHTML = [
     [own(res.filter(x => x.q === 5)).length, "5" + STAR + " Resonators", "g"],
@@ -4731,10 +4800,11 @@ function renderCollection() {
       : `<span class="ini">${esc(x.name.slice(0, 1))}</span>`;
     const tip = W && !x.count ? `${x.name} - not owned` : W ? `${x.name} - ${x.count === 1 ? "1 copy" : x.count + " copies"}: ${rank}${spare ? " and " + spare + " more at R1" : ""}. Set the rank you refined it to in Edit.`
       : `${x.name}${rank ? " - " + rank : " - not owned"}${x.count ? " (" + x.count + (x.count === 1 ? " copy" : " copies") + ")" : ""}`;
-    const bdAttr = W ? "" : ` data-build="${esc(x.k)}"`, bdTag = !W && (x.free ? roverEls().some(e => BUILDS[roverKey(e)]) : BUILDS[x.k]) ? `<span class="cv-bd">Build</span>` : "";
+    const bdAttr = W ? "" : ` data-build="${esc(x.k)}"`, bdTag = !W && BUILDS[x.k] ? `<span class="cv-bd">Build</span>` : "";
+    const elI = x.el && typeIcon(x.el) ? `<img class="cv-el" src="${esc(typeIcon(x.el))}" alt="${esc(x.el)}">` : "";
     return `<div class="cv q${x.q} ${x.count ? "" : "off"}" title="${esc(W ? tip : tip + DOT + "click to edit their build")}"${bdAttr}>${pic}${bdTag}
       ${rank ? `<span class="cv-rank ${(W ? wRank(x) >= 5 : x.count >= max) ? "max" : ""}">${rank}</span>` : ""}
-      <div class="cv-foot"><div class="cv-name">${esc(x.name)}</div>
+      <div class="cv-foot"><div class="cv-name">${elI}${esc(x.name)}</div>
         <div class="pips">${Array.from({ length: W ? 5 : 6 }, (_, i) => `<i class="${i < lit ? "on" : ""}"></i>`).join("")}</div>
         ${extra ? `<div class="cv-x">+${extra} extra ${extra === 1 ? "copy" : "copies"}</div>` : ""}${spare ? `<div class="cv-x">+${spare} more ${spare === 1 ? "copy" : "copies"} at R1</div>` : ""}</div>
     </div>`;
@@ -4744,7 +4814,7 @@ function renderCollection() {
     const at = x => coll.edit && coll.ord && x.k in coll.ord ? coll.ord[x.k] : 1e9;
     const l = list.filter(x => x.q === q5).sort((a, b) => at(a) - at(b) || collOrder(a, b));
     if (!l.length) return "";
-    const got = l.filter(x => x.count > 0).length;
+    const got = own(l).length;
     return `<div class="coll-sec"><h3>${q5}${STAR} ${W ? "Weapons" : "Resonators"} &middot; ${got}${coll.unowned ? " / " + l.length : ""}</h3>
       <div class="coll ${coll.edit ? "" : "big"}">${l.map(coll.edit ? card : big).join("")}</div></div>`;
   };
@@ -5497,7 +5567,7 @@ function sfSearch() {
     const A = B[ea.key], Z = B[eb.key];
     if (A.rover && Z.rover) return;
     const est = (M[ea.key][nb] - A.GR[ea.i][2] + M[eb.key][na] - Z.GR[eb.i][2]) / 5;
-    if (est <= 0.002 || !mainFits(A, eb.q) || !mainFits(Z, ea.q)) return;
+    if (est <= 0.002 || !mainFits(A, eb.q, ea.q) || !mainFits(Z, ea.q, eb.q)) return;
     const nA = A.b.echoes.slice(), nZ = Z.b.echoes.slice(); nA[ea.i] = eb.q; nZ[eb.i] = ea.q;
     if (!sfKeeps(A.b.echoes, nA) || !sfKeeps(Z.b.echoes, nZ) || !sfNoDup(A.b.echoes, nA) || !sfNoDup(Z.b.echoes, nZ)) return;
     cand.push({ ea, eb, est, nA, nZ });
@@ -5771,6 +5841,49 @@ const bag = { sel: 0 };
 // the game's echo bag icon: a backpack with side pockets, a strap and three sparkles
 const BAG_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M4 8.9V3.1Q4 1.7 5.4 1.7H9.6V8.9ZM20 8.9V3.1Q20 1.7 18.6 1.7H14.4V8.9ZM10.2 8.9V1.5Q10.2 .6 11.1 .6H12.9Q13.8 .6 13.8 1.5V8.9ZM12 2.6Q12.42 6.6 12 8.3Q11.58 6.6 12 2.6ZM4 9.6H20V21.2Q20 22.6 18.6 22.6H5.4Q4 22.6 4 21.2ZM12 10.2Q12.45 12.75 13.9 13.2Q12.45 13.65 12 21.8Q11.55 13.65 10.1 13.2Q11.55 12.75 12 10.2ZM8 10.3Q8.36 12.84 9.85 13.2Q8.36 13.56 8 17.3Q7.64 13.56 6.15 13.2Q7.64 12.84 8 10.3ZM16 10.3Q16.36 12.84 17.85 13.2Q16.36 13.56 16 17.3Q15.64 13.56 14.15 13.2Q15.64 12.84 16 10.3ZM3.4 4.6L1.7 5.6Q1 6 1 6.8V17.5Q1 18.3 1.7 18.7L3.4 19.8ZM20.6 4.6L22.3 5.6Q23 6 23 6.8V17.5Q23 18.3 22.3 18.7L20.6 19.8Z"/></svg>';
 $("ecBagBtn").querySelector(".ec-bag-i").innerHTML = BAG_SVG;
+// ---------- the Echoes link in the top bar: hovering it (or focusing it) opens a menu of the Echoes page's tabs. The menu
+// lives outside the nav, which scrolls sideways on narrow windows, and is placed under the link when it opens.
+(() => {
+  const a = document.querySelector('.nav a[data-view="echoes"]'), pop = $("ecNavPop");
+  if (!a || !pop) return;
+  pop.innerHTML = [...$("ecTabs").querySelectorAll(".pill")].map(b => `<button type="button" class="np-it" role="menuitem" data-et="${b.dataset.t}">${esc(b.textContent)}</button>`).join("")
+    + `<div class="np-sep"></div><button type="button" class="np-it np-bag" role="menuitem" data-et="bag"><span class="np-bi">${BAG_SVG}</span>Bag<b class="np-n"></b></button>`;
+  let t = 0;
+  const isOpen = () => pop.classList.contains("open");
+  const open = () => {
+    clearTimeout(t);
+    const T = state.view === "echoes" ? ecTab.t : "";
+    pop.querySelectorAll(".np-it").forEach(b => b.classList.toggle("on", b.dataset.et === T));
+    pop.querySelector(".np-n").textContent = BAG.length || "";
+    const r = a.getBoundingClientRect();
+    pop.style.top = Math.round(r.bottom + 4) + "px";
+    pop.style.left = Math.round(Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, r.left))) + "px";
+    pop.classList.add("open"); a.classList.add("dd-open"); a.setAttribute("aria-expanded", "true");
+  };
+  const close = (d = 140) => { clearTimeout(t); t = setTimeout(() => { pop.classList.remove("open"); a.classList.remove("dd-open"); a.setAttribute("aria-expanded", "false"); }, d); };
+  a.setAttribute("aria-haspopup", "menu"); a.setAttribute("aria-expanded", "false");
+  a.addEventListener("mouseenter", open); a.addEventListener("mouseleave", () => close());
+  pop.addEventListener("mouseenter", () => clearTimeout(t)); pop.addEventListener("mouseleave", () => close());
+  a.addEventListener("click", () => close(0));
+  a.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown") { e.preventDefault(); open(); pop.querySelector(".np-it").focus(); }
+    else if (e.key === "Escape") close(0);
+  });
+  pop.addEventListener("keydown", e => {
+    const L = [...pop.querySelectorAll(".np-it")], i = L.indexOf(document.activeElement);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); L[(i + (e.key === "ArrowDown" ? 1 : L.length - 1)) % L.length].focus(); }
+    else if (e.key === "Escape" || e.key === "Tab") { close(0); a.focus(); if (e.key === "Tab") e.preventDefault(); }
+  });
+  pop.addEventListener("focusout", e => { if (!pop.contains(e.relatedTarget)) close(0); });
+  pop.addEventListener("click", e => {
+    const b = e.target.closest("[data-et]"); if (!b) return;
+    close(0);
+    if (state.view === "echoes") { ecGo(b.dataset.et); scrollTo({ top: 0, behavior: REDUCED ? "auto" : "smooth" }); }
+    else location.hash = "#echoes/" + b.dataset.et;
+  });
+  addEventListener("scroll", () => { if (isOpen()) close(0); }, { passive: true });
+  addEventListener("resize", () => { if (isOpen()) close(0); });
+})();
 const bagBlank = q => !q || (!q.echo && !(q.subs || []).some(s => s.k));
 const gradeOf = s => { const g = ECHO_GRADES.find(t => s >= t[0] - 1e-9); return [g[1], g[2], s]; };
 const gradeCut = n => ECHO_GRADES.find(t => t[1] === n)[0];
@@ -5828,7 +5941,7 @@ function buildCtx() {
 // the builds with at least one graded echo: the Swap Finder's moves (and Home's) leave empty build cards alone
 function gradedCtx() { const B0 = buildCtx(), B = {}; Object.keys(B0).forEach(k => { if (B0[k].GR.some(g => g)) B[k] = B0[k]; }); return B; }
 // is an echo's main stat one recommended for them at its cost (no guide: any)
-const mainFits = (x, q) => { const r = recMains(x.I.name, x.I.el, +q.cost); return !r.length || r.includes(q.main); };
+const mainFits = (x, q, out) => { const r = okMains(x.I.name, x.I.el, +q.cost, x.P, num(x.kit && x.kit.er, 0), out); return !r.length || r.includes(q.main); };
 // a change keeps every Sonata bonus the build had (the same echo twice counts once)
 const sfKeeps = (before, after) => { const S1 = setSummary(after); return setSummary(before).every(s => S1.some(t => t.n === s.n && t.on >= s.on)); };
 // and doesn't put a second copy of an echo on it
@@ -5863,7 +5976,7 @@ function bagMoves(B) {
       if (!f.main || !f.set) return;
       const x = f.x;
       x.b.echoes.forEach((o, i) => {
-        if (i === 0 || +o.cost !== +q.cost) return;
+        if (i === 0 || +o.cost !== +q.cost || !mainFits(x, q, o)) return;
         const g0 = x.GR[i]; if (!g0 && !bagBlank(o)) return;
         const est = (f.s - (g0 ? g0[2] : 0)) / 5; if (est <= 0.002) return;
         const nE = x.b.echoes.slice(); nE[i] = q;
@@ -5895,14 +6008,14 @@ function bagDiscards(B, moves, rer) {
     const best = F[n].find(f => f.ok) || null;
     if (best && best.s >= cut) return;
     if (F[n].some(f => f.main && f.x.b.echoes[0] && f.x.b.echoes[0].echo === q.echo && (!f.x.GR[0] || f.s > f.x.GR[0][2]))) return;
-    // rare rolls worth keeping: locked and rerolled with a Transducer, a fair chance (15%+) it beats the weakest echo of its
-    // cost on the build it fits best, and 5+ times likelier than farming a fresh one that good
+    // rare rolls worth keeping: locked and rerolled with a Transducer, it likely (50%+) beats the weakest echo of its cost on
+    // the build it fits best, or a fair chance (15%+) of it that's 5+ times likelier than farming a fresh one that good
     if (best && rer) try {
       const plans = tdPlans(q, TT[best.x.key] || (TT[best.x.key] = tdTable(best.x))).filter(p => p.eG > 1e-6);
       const p = plans.sort((a, c) => tdScore(c) - tdScore(a))[0];
       const w = best.x.b.echoes.map((o, i) => ({ o, i, g: best.x.GR[i] })).filter(z => { if (!(z.i > 0 && +z.o.cost === +q.cost && z.g)) return false; const nE = best.x.b.echoes.slice(); nE[z.i] = q; return sfKeeps(best.x.b.echoes, nE) && sfNoDup(best.x.b.echoes, nE); }).sort((a, c) => a.g[2] - c.g[2])[0];
       const pB = p && w ? tdAt(p.P, p.Ls, w.g[2] + 0.005) : 0;
-      if (p && w && pB >= .15 && p.edge >= 5) { rer.set(n, { best, p, w, pB }); return; }
+      if (p && w && pB >= .15 && (p.edge >= 5 || pB >= .5)) { rer.set(n, { best, p, w, pB }); return; }
     } catch (e) { }
     out.set(n, { best });
   });
@@ -6485,8 +6598,8 @@ function roverEls() {
 }
 const roverKey = e => "rover" + e.toLowerCase();
 const roverName = key => { const e = roverEls().find(x => roverKey(x) === key); return e ? "Rover (" + e + ")" : ""; };
-// the Collection item a build belongs to (every Rover element is the one Rover)
-const bldItem = items => items.find(x => x.k === bld.key) || (roverName(bld.key) ? items.find(x => x.free) : null);
+// the Collection item a build belongs to (each Rover element has its own)
+const bldItem = items => items.find(x => x.k === bld.key);
 function buildInfo() {
   const b = bld.b, items = collItems(), it = bldItem(items);
   const name = roverName(bld.key) || (it && it.name) || b.name || bld.key;
@@ -6514,10 +6627,12 @@ const G8 = () => (DATA && DATA.g8) || null;
 // hand-checked builds that replace the guide's (copied by hand from prydwen.gg, version 3.8). Mornye stacks Energy Regen to
 // 260% because her passive turns every 1% over 100% into Crit Rate and Crit DMG for her Liberation, so Liberation DMG and
 // crit substats count for her. subs: priority as stars (in-between values keep the order), goals: total stats on the
-// Attributes screen (er too), cap: a substat that stops counting at that total, crit: show the crit goals even for a healer,
+// Attributes screen (er too), mains: main stats per cost (4, 3, 1), best first, cap: a substat that stops counting at that
+// total, crit: show the crit goals even for a healer,
 // erWhy: why that Energy Regen goal
 const G8_FIX = {
   mornye: { subs: [["Energy Regen", 5], ["Resonance Liberation DMG", 4], ["CRIT DMG", 3.5], ["DEF%", 3], ["CRIT Rate", 2.5], ["ATK%", 2], ["Flat DEF", 1.5], ["Flat ATK", 1]],
+    mains: [["defP", "heal"], ["er"], ["defP"]],
     er: 240, goals: { hp: 15000, atk: 1000, def: 3000, cr: 20, cd: 220 }, cap: { cr: 20 }, crit: true,
     erWhy: "240% on the Attributes screen: her echo and passive add about 20% in combat, for the 260% her passive needs. Every 1% over 100% gives her Liberation 0.5% Crit Rate and 1% Crit DMG, so Energy Regen is her best substat up to there." }
 };
@@ -6596,6 +6711,16 @@ function recMains(name, el, cost) {
   const G = g8Build(name), M = (G && G.mains && G.mains[{ 4: 0, 3: 1, 1: 2 }[+cost]]) || [];
   return M.map(k => k === "el" ? "el:" + el : k).filter(k => (MAINS[+cost] || []).some(m => m[0] === k));
 }
+// the main stats a slot can take: the guide's, plus element DMG and their scaling stat once the rest of the build reaches
+// the Energy Regen goal without an Energy Regen main stat in that slot (out: the echo that leaves it). The guide asks for
+// Energy Regen there only to reach the goal.
+function okMains(name, el, cost, P, erGoal, out) {
+  const r = recMains(name, el, cost);
+  if (!r.includes("er") || !(erGoal > 0) || !P) return r;
+  if (P.er - (out && out.main === "er" ? num(out.mainV) : 0) < erGoal - .05) return r;
+  const G = g8Build(name), sc = G && G.scale ? G.scale + "P" : "";
+  return [...new Set([...r, "el:" + el, sc].filter(k => k && (MAINS[+cost] || []).some(m => m[0] === k)))];
+}
 const recMainMap = (name, el, cost) => Object.fromEntries(recMains(name, el, cost).map(k => [k, "Recommended"]));
 const setMain = (e, k) => { e.main = k; e.mainV = mainAt(e, k); };
 // a fresh echo for the build being edited: its main stat starts on the recommended one for that cost
@@ -6645,7 +6770,7 @@ function recWeapons(n, opts) {
 const recEchoes = n => { const c = g8Char(n), out = []; ((c && c.sets) || []).forEach(x => { if (x.e && !out.includes(x.e)) out.push(x.e); }); return out; };
 
 // ================================================================== Teams page
-const tm = { all: false, allTeams: false, pOpen: new Set() };
+const tm = { all: false, allTeams: false, pOpen: new Set(), who: store.get("wuwa.tmWho") || "" };
 // the next steps on a resonator's build, most useful first: [what, detail]
 function focusSteps(f, B, TD) {
   const k = f.x.k, x = B[k], S = [];
@@ -6832,9 +6957,18 @@ function renderTeams() {
   Object.keys(pull).forEach(c => { pull[c] = uniqTeams(pull[c].sort((a, b) => a.subs - b.subs), readyK); if (!pull[c].length) delete pull[c]; });
   const pulls = Object.entries(pull).map(([c, ts]) => ({ c, ts, tier: g8Tier(c), lim: !STANDARD_5.includes(c) && !/^Rover/.test(c) }))
     .sort((a, b) => (b.ts.length * (TIER_V[b.tier] || .4)) - (a.ts.length * (TIER_V[a.tier] || .4))).slice(0, 6);
-  const tShow = tm.allTeams ? ready : ready.slice(0, 9);
+  // the filter: everyone who's in at least one of your teams
+  const inTeam = t => t.mem.some(m => m.has && nameKey(m.c) === tm.who);
+  const whoL = uniqNames(ready.flatMap(t => t.mem.filter(m => m.has).map(m => m.c))).sort((a, b) => a.localeCompare(b));
+  if (tm.who && !whoL.some(n => nameKey(n) === tm.who)) tm.who = "";
+  const whoN = tm.who ? whoL.find(n => nameKey(n) === tm.who) : "";
+  const list = tm.who ? ready.filter(inTeam) : ready;
+  const tShow = tm.allTeams || tm.who ? list : list.slice(0, 9);
+  const whoDd = whoL.length > 1 ? csel('id="tmWho" aria-label="Show the teams of"', [["", "All resonators"], ...whoL.map(n => [nameKey(n), n])], tm.who,
+    { cls: "tm-who", search: true, icon: v => v ? resPic(whoL.find(n => nameKey(n) === v) || "") : "" }) : "";
   box2.innerHTML = `<div class="panel-head"><h2 class="hq">Your teams${qi("Recommended teams you can make with the resonators you own, best first. When you're missing someone, a recommended stand-in for that role is used if you have one.\n\nThe numbers next to the set icons are pieces. Click a member to open their build.")}</h2>
-      ${ready.length > 9 ? `<button class="btn-sm" data-tmteams>${tm.allTeams ? "Show fewer" : "Show all " + ready.length}</button>` : ""}</div>
+      <div class="tm-tools">${whoDd}${!tm.who && ready.length > 9 ? `<button class="btn-sm" data-tmteams>${tm.allTeams ? "Show fewer" : "Show all " + ready.length}</button>` : ""}</div></div>
+    ${tm.who ? `<p class="note tm-count">${list.length} team${list.length === 1 ? "" : "s"} with <b>${esc(whoN)}</b></p>` : ""}
     ${ready.length ? `<div class="tc-grid">${tShow.map(teamHtml).join("")}</div>` : `<p class="note" style="margin:0">None of the recommended teams can be made from your resonators yet.</p>`}
     ${pulls.length ? `<h3 class="hq" style="margin-top:28px">One pull away${qi("Characters you don't have who would complete the most recommended teams you're one member short of. Click one to see those teams (the greyed-out face is them).")}</h3>
       <div class="tm-pulls">${pulls.map(p => { const on = tm.pOpen.has(p.c);
@@ -6842,7 +6976,7 @@ function renderTeams() {
         <div class="tp-body"><div class="fc-top"><b>${esc(p.c)}</b>${tierChip(p.tier)}</div><span class="note">Completes ${p.ts.length} team${p.ts.length === 1 ? "" : "s"}: ${p.ts.slice(0, 3).map(t => esc(teamLabel(t))).join(", ")}${p.ts.length > 3 ? "&hellip;" : ""}</span></div>
         <svg class="sf-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
         <div class="sf-det${on ? " on" : ""}"><div><div class="tp-list">${p.ts.map(t => `<div class="tp-t"><b>${esc(teamLabel(t))}</b><span class="tp-m">${t.mem.map(m => `<span class="tm-pic${m.has ? "" : " miss"}" data-tip="${esc(m.c + (m.has ? (m.instead ? " (instead of " + m.instead + ")" : "") : DOT + "you'd pull them"))}">${resPic(m.c) ? `<img src="${esc(resPic(m.c))}" alt="">` : ""}</span>`).join("")}</span></div>`).join("")}</div></div></div></div>`; }).join("")}</div>` : ""}`;
-  const sig = tm.all + "|" + tm.allTeams;
+  const sig = tm.all + "|" + tm.allTeams + "|" + tm.who;
   if (box1.dataset.sig !== sig) { box1.dataset.sig = sig; popIn(document.querySelectorAll("#view-teams .fc, #view-teams .tc, #view-teams .tm-pull")); }
   else { playMotion(box1, mE1); playMotion(box2, mE2); }
 }
@@ -6852,6 +6986,10 @@ function tpToggle(c) {
   c.classList.toggle("on", on); c.setAttribute("aria-expanded", on);
   const d = c.querySelector(".sf-det"); if (d) d.classList.toggle("on", on);
 }
+$("view-teams").addEventListener("change", e => {
+  if (e.target.id !== "tmWho") return;
+  tm.who = e.target.value || ""; store.set("wuwa.tmWho", tm.who); renderTeams();
+});
 $("view-teams").addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-tpo]")) { e.preventDefault(); tpToggle(e.target); } });
 $("view-teams").addEventListener("click", e => {
   const tp = e.target.closest("[data-tpo]"); if (tp) { tpToggle(tp); return; }
@@ -7041,7 +7179,7 @@ function adviseEchoesG8(name, b, kit, P, G) {
     }
     // main stat: is it one game8 lists for this cost?
     let main = null;
-    const opts = (G.mains ? G.mains[e.cost === 4 ? 0 : e.cost === 3 ? 1 : 2] : []).map(k => k === "el" ? "el:" + kit.el : k)
+    const opts = (G.mains ? okMains(name, kit.el, e.cost, P, erGoal, e) : []).map(k => k === "el" ? "el:" + kit.el : k)
       .filter(k => MAINS[e.cost].some(m => m[0] === k));
     const erMain = e.main === "er" && erGoal && P.er - num(e.mainV) < erGoal;
     if (opts.length && !opts.includes(e.main) && !erMain) main = { k: opts[0], opts, g8: true };
@@ -7397,7 +7535,7 @@ function renderAdvice() {
       .sort((a, c) => c.st - a.st || SKILLS.findIndex(x => x[0] === a.k) - SKILLS.findIndex(x => x[0] === c.k));
     const up = rows.filter(r => r.st >= 4 && r.lv < 10), next = rows.filter(r => r.st === 3 && r.lv < 10);
     const list = l => l.map(r => `<b>${r.l}</b>`).join(l.length > 2 ? ", " : " and ").replace(/, (?=[^,]*$)/, " and ");
-    const sLead = up.length ? `<p class="adv-lead"><b class="t-bad">Level up</b> ${list(up)} first: ${up.length === 1 ? "it's" : "they're"} where most of ${name}'s ${kit.role === "heal" ? "healing" : "damage"} comes from.</p>`
+    const sLead = up.length ? `<p class="adv-lead"><b class="t-bad">Level up</b> ${list(up)} first: ${up.length === 1 ? "it's" : "they're"} top priority in ${name}'s build guide.</p>`
       : next.length ? `<p class="adv-lead"><b class="t-good">The key skills are maxed.</b> Next up: ${list(next)}.</p>`
       : `<p class="adv-lead"><b class="t-good">Every skill that matters is maxed.</b></p>`;
     const pips = n => `<span class="sk-stars">${STAR_G.repeat(n)}<i>${STAR_G.repeat(5 - n)}</i></span>`;
@@ -7498,11 +7636,13 @@ function renderBuild() {
     // how rare a substat's roll is (0 the most common .. 3 rare), as in the Tuning Simulator
     const tierOf = (k, v) => { const R = ROLLS[k]; if (!R || !(v > 0)) return 0; let bi = 0; R.forEach((x, j) => { if (Math.abs(x - v) < Math.abs(R[bi] - v)) bi = j; }); return simTier({ k, i: bi, L: R.length }); };
     const fv = (k, v) => /F$/.test(k) ? fmt(Math.round(num(v))) : (+num(v).toFixed(1)) + "%";
-    const mainsFor = c => GE && GE.mains ? GE.mains[{ 4: 0, 3: 1, 1: 2 }[c]] : null;
+    let kitE = null, PE = null;
+    try { kitE = Object.assign({}, EC.kits[nameKey(I.name)] || defaultKit(I.name), { el: I.el }); PE = bParts(I.name, b, kitE, I.wr); } catch (er) { }
+    const mainsFor = q => GE && GE.mains ? okMains(I.name, I.el, +q.cost, PE, num(kitE && kitE.er, 0), q) : null;
     cards = b.echoes.map((q, i) => {
       const xi = echoByName(q.echo), si = setIconSrc(q.set);
       if (!q.echo && !q.subs.some(x => x.k)) return `<div class="ev-card empty" role="button" tabindex="0" data-eedit="${i}"><span class="plus">+</span><span>Add a ${q.cost}-cost echo</span></div>`;
-      const M = mainsFor(+q.cost), mk = String(q.main || "").startsWith("el:") ? "el" : q.main;
+      const M = mainsFor(q), mk = q.main;
       const mCls = M && M.length ? (M.includes(mk) ? " want" : " off") : "";
       const subs = q.subs.map((x, j) => {
         if (j >= subCap(q)) return `<li class="ev-sub none lock"><span class="k">${LOCK_SVG}Unlocks at +${(j + 1) * 5}</span></li>`;
