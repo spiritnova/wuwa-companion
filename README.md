@@ -3,12 +3,14 @@
 A free companion app for **Wuthering Waves** that runs on your own PC. It reads your Convene history straight from the game and gives you:
 
 - **Home**: the banners on now, your pity and chance, your Astrites, Lunite and how many pulls they make, what to pull next (or what to save for) judged for your account, what's coming next, a to-do list (unused codes, Coral purchases, who to build next) and your account at a glance
-- **Pull Tracker**: every pull on every banner, pity, 50/50 record and luck stats
+- **Pull Tracker**: every pull on every banner, pity (with a bar showing how close soft pity is), 50/50 record and luck stats, including how many players you were luckier than
 - **Pull Planner**: your chance to get the featured 5-star with what you've saved (including Tides bought with Coral), your resonators ranked by how much more damage their next copy does, plus redemption codes
 - **Collection**: the resonators and weapons you own, with resonance chains and ranks, and an Inventory for your Astrites, Lunite, Tides and Coral
-- **Build editor**: echoes, weapon and skill tree for each character, with tips and a shareable build card picture
-- **Echoes**: a Swap Checker that compares two echoes and equips the better one, a Swap Finder for echoes worth trading between resonators, a Bag for echoes nobody is wearing, the Transducer's best reroll and its odds, leaderboards of your rarest echoes and best-built characters, echo grades and rarity, and a tuning simulator
+- **Build editor**: echoes, weapon and skill tree for each character, with tips and a shareable build card picture. Compare two builds side by side, or a build now against a setup you saved before changing its echoes
+- **Echoes**: a Swap Checker that compares two echoes and equips the better one, a Swap Finder for echoes worth trading between resonators, a Bag for echoes nobody is wearing, echoes read from screenshots (paste, drop or pick them, check, then save), the Transducer's best reroll and its odds, leaderboards of your rarest echoes and best-built characters, echo grades and rarity, and a tuning simulator
 - **Teams**: the teams you can make right now and who to focus on next
+- **Extras**: WuWa Wrapped (your year in pulls, as a picture to share), a Convene simulator and achievements
+- **Everywhere**: point at a resonator, weapon or echo for its card, right-click a picture for shortcuts, and press Ctrl+K to search the whole app
 - **Reset timers**: daily, weekly, Tower of Adversity, Whimpering Wastes and Endstate Matrix
 
 Nothing is uploaded anywhere. Your pulls and settings stay on your PC.
@@ -59,6 +61,6 @@ The game folder is found automatically and remembered. If it isn't found, open `
 
 ## Credits
 
-Data comes from the game's own Convene History, the [official Wuthering Waves site](https://wutheringwaves.kurogames.com/en/main/news/), [game8.co](https://game8.co/games/Wuthering-Waves), the [Wuthering Waves fandom wiki](https://wutheringwaves.fandom.com/), [encore.moe](https://encore.moe/), [prydwen.gg](https://www.prydwen.gg/wuthering-waves/characters) (simulated damage at each Resonance Chain level, version 3.8) and [wuwatracker.com](https://wuwatracker.com/) (portraits). The page footer lists exactly what comes from where.
+Data comes from the game's own Convene History, the [official Wuthering Waves site](https://wutheringwaves.kurogames.com/en/main/news/), [game8.co](https://game8.co/games/Wuthering-Waves), the [Wuthering Waves fandom wiki](https://wutheringwaves.fandom.com/), [encore.moe](https://encore.moe/), [prydwen.gg](https://www.prydwen.gg/wuthering-waves/characters) (simulated damage at each Resonance Chain level, version 3.8) and [wuwatracker.com](https://wuwatracker.com/) (portraits). Echo screenshots are read on your PC with [Tesseract.js](https://github.com/naptha/tesseract.js). The page footer lists exactly what comes from where.
 
 WuWa Companion is a fan project and isn't affiliated with Kuro Games.

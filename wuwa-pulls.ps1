@@ -28,7 +28,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.3.0"
+$AppVersion = "1.4.0"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -1632,6 +1632,7 @@ $ReportTemplate = @'
   @media (min-width:768px){.bar,.wrap{max-width:calc(100vw - 32px);padding-left:16px;padding-right:16px}}
   @media (min-width:1280px){.bar,.wrap{max-width:calc(100vw - 414px);padding-left:8px;padding-right:8px}}
   @media (min-width:1536px){.bar,.wrap{max-width:min(100vw - 710px,1536px)}}
+  body{overflow-x:clip}
   .bar{display:flex;align-items:center;gap:24px}
   .subbar{box-shadow:inset 0 1px 0 var(--fg-10),0 2px 4px rgba(0,0,0,.15)}
   .bar.main{height:56px}
@@ -1644,6 +1645,387 @@ $ReportTemplate = @'
   .nav{position:relative}
   .nav a .nav-car{width:10px;height:10px;margin-left:-3px;opacity:.6;transition:transform .2s var(--ease),opacity .2s}
   .nav a.dd-open .nav-car{transform:rotate(180deg);opacity:1}
+  /* ---------- Extras: WuWa Wrapped, Convene Simulator, Achievements */
+  #exTabs{gap:10px}
+  #exTabs .pill{height:40px;padding:0 18px;font-size:15px;border-radius:calc(var(--r) + 2px)}
+  @media (max-width:520px){.ex-long{display:none}}
+  .pill.dot::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--primary);display:inline-block;margin-left:7px;animation:rise .4s var(--ease) backwards}
+  @media (max-width:860px){.head-right:has(> #exTabs){flex:1 1 100%}#exTabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;gap:8px}#exTabs .pill{justify-content:center;height:38px;padding:0 8px;font-size:14px}}
+  .wr-top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+  .wr-top .btn-pri{display:inline-flex;align-items:center;gap:7px;height:36px}
+  .wr-top .btn-pri svg{width:16px;height:16px}
+  .wr-png-note:empty{display:none}
+  .wr-cover{position:relative;overflow:hidden;border-radius:calc(var(--r) * 2);padding:40px 44px;background:linear-gradient(135deg,#0c1020,#151230 55%,#1d1426);color:#fff;
+    display:grid;grid-template-columns:minmax(0,1fr) auto;gap:32px;align-items:end;box-shadow:var(--hl)}
+  .wr-glow{position:absolute;inset:-10%;pointer-events:none;background:radial-gradient(40% 50% at 85% 5%,rgba(255,200,60,.26),transparent 70%),radial-gradient(40% 55% at 5% 100%,rgba(170,110,255,.24),transparent 70%);animation:wrGlow 9s ease-in-out infinite alternate}
+  @keyframes wrGlow{to{transform:translate3d(-4%,3%,0) scale(1.08)}}
+  .wr-cover-t{position:relative;min-width:0}
+  .wr-kick{font-size:13px;font-weight:800;letter-spacing:.2em;text-transform:uppercase;color:#ffd25a}
+  .wr-cover h2{font-size:clamp(64px,9vw,128px);line-height:1;font-weight:900;margin:8px 0 12px;letter-spacing:-.02em;color:#fff}
+  .wr-cover p{margin:0;color:rgba(255,255,255,.75);font-size:16px}
+  .wr-cover p b{color:#ffd25a}
+  .wr-stats{position:relative;display:grid;grid-template-columns:repeat(2,minmax(150px,1fr));gap:12px}
+  .wr-stats > div{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:14px 18px;display:flex;flex-direction:column;gap:2px;backdrop-filter:blur(4px)}
+  .wr-stats b{font-size:30px;line-height:36px;font-weight:800;font-variant-numeric:tabular-nums}
+  .wr-stats b.g{color:#ffd25a}
+  .wr-stats b.p{color:#d8a6f7}
+  .wr-stats span{font-size:12.5px;color:rgba(255,255,255,.65);display:flex;align-items:center;gap:5px}
+  .wr-cover .qi{background:rgba(255,255,255,.12);color:rgba(255,255,255,.8);border-color:transparent}
+  @media (max-width:860px){.wr-cover{grid-template-columns:1fr;padding:28px 24px;gap:22px}}
+  .wr-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:16px;margin-top:16px}
+  .wr-card{background:var(--card);border-radius:var(--r);box-shadow:var(--hl);padding:20px 22px;display:flex;flex-direction:column;gap:14px;min-width:0;transition:transform .22s var(--ease),box-shadow .22s}
+  .wr-card:hover{transform:translateY(-2px)}
+  .wr-card.wide{grid-column:span 2}
+  @media (max-width:700px){.wr-card.wide{grid-column:auto}}
+  .wr-h{font-size:12.5px;font-weight:700;color:var(--fg-50);text-transform:uppercase;letter-spacing:.08em;display:flex;align-items:center;justify-content:space-between;gap:10px}
+  .wr-n{font-size:22px;line-height:24px;color:var(--five);letter-spacing:0}
+  .wr-avs{display:flex;flex-wrap:wrap;gap:12px}
+  .wr-avs .av{--s:56px}
+  .wr-foot{margin:auto 0 0;font-size:13px;color:var(--fg-75);display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+  .wr-foot b{color:var(--fg)}
+  .wr-hero{display:flex;align-items:center;gap:16px;min-width:0}
+  .wr-hero img{width:84px;height:104px;border-radius:14px;object-fit:cover;object-position:top;background:#141a2e;flex:none;box-shadow:0 6px 18px rgba(0,0,0,.25)}
+  .wr-hero-t{display:flex;flex-direction:column;gap:3px;min-width:0}
+  .wr-hero-t > b{font-size:20px;line-height:24px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .wr-hero-t span{font-size:14px;color:var(--fg-75)}
+  .wr-hero-t span b{color:var(--fg);font-size:18px}
+  .wr-hero-t small{font-size:12.5px;color:var(--fg-50)}
+  .luck .wr-hero img{box-shadow:0 0 0 2px var(--five),0 6px 18px rgba(0,0,0,.25)}
+  .wr-big{display:flex;align-items:baseline;gap:8px}
+  .wr-big span{font-size:44px;line-height:48px;font-weight:800;font-variant-numeric:tabular-nums}
+  .wr-big i{font-style:normal;color:var(--fg-50);margin-right:14px}
+  .wr-coins{display:flex;flex-wrap:wrap;gap:6px}
+  .wr-coins i{width:18px;height:18px;border-radius:50%;background:var(--good);box-shadow:inset 0 -2px 0 rgba(0,0,0,.18);animation:coinIn .45s var(--ease) backwards;animation-delay:calc(var(--i) * 45ms)}
+  .wr-coins i.lost{background:var(--bad)}
+  @keyframes coinIn{from{opacity:0;transform:scale(.2) rotateY(180deg)}}
+  .wr-bars{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:6px;height:130px}
+  .wr-bar{display:flex;flex-direction:column;justify-content:flex-end;align-items:stretch;gap:5px;min-width:0}
+  .wr-bar i{display:block;height:calc(var(--h) * .82);min-height:3px;border-radius:6px 6px 2px 2px;background:color-mix(in oklab,var(--primary) 34%,transparent);transform-origin:bottom;animation:barUp .7s var(--ease) backwards;animation-delay:calc(var(--i) * 40ms)}
+  .wr-bar.top i{background:var(--primary)}
+  .wr-bar span{font-size:11px;line-height:14px;color:var(--fg-50);text-align:center}
+  @keyframes barUp{from{transform:scaleY(0)}}
+  .wr-pct{display:flex;align-items:center;gap:14px}
+  .wr-pct b{font-size:48px;line-height:52px;font-weight:800;color:var(--five);font-variant-numeric:tabular-nums}
+  .wr-pct span{font-size:13px;color:var(--fg-75)}
+  .wr-badges{display:flex;flex-wrap:wrap;gap:8px}
+  .sim-opts{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .sim-dd{min-width:230px}
+  .sim-stage{position:relative;border-radius:calc(var(--r) * 1.5);background:radial-gradient(ellipse at 50% 0%,color-mix(in oklab,var(--primary) 9%,var(--bg)),var(--bg) 70%);box-shadow:var(--hl);
+    padding:24px;min-height:320px;display:flex;flex-direction:column;justify-content:center;overflow:hidden}
+  .sim-stage.gold::before,.sim-stage.purple::before{content:"";position:absolute;inset:-20%;pointer-events:none;background:radial-gradient(circle at 50% 50%,rgba(255,208,0,.5),transparent 60%);animation:simFlash 1.3s ease-out forwards}
+  .sim-stage.purple::before{background:radial-gradient(circle at 50% 50%,rgba(200,131,236,.42),transparent 60%)}
+  @keyframes simFlash{0%{opacity:0;transform:scale(.5)}25%{opacity:1}100%{opacity:0;transform:scale(1.3)}}
+  .sim-cards{position:relative;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px;max-width:900px;margin:0 auto;width:100%;cursor:pointer}
+  .sim-cards.few{grid-template-columns:repeat(var(--n),minmax(0,180px));justify-content:center}
+  @media (min-width:1800px){.sim-cards{max-width:1120px}}
+  @media (max-width:700px){.sim-cards:not(.few){grid-template-columns:repeat(3,minmax(0,1fr))}.sim-cards{gap:10px}.sim-stage{padding:16px}}
+  .sim-card{perspective:900px;aspect-ratio:3 / 4;min-width:0}
+  .sim-in{position:relative;width:100%;height:100%;transform-style:preserve-3d}
+  .sim-cards.flip:not(.shown) .sim-in{animation:simFlip .7s var(--ease) backwards;animation-delay:calc(260ms + var(--i) * 110ms)}
+  .sim-cards.flip:not(.shown) .sim-card{animation:rise .35s var(--ease) backwards;animation-delay:calc(var(--i) * 30ms)}
+  @keyframes simFlip{from{transform:rotateY(180deg)}}
+  .sim-back,.sim-front{position:absolute;inset:0;border-radius:14px;backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden}
+  .sim-back{transform:rotateY(180deg);background:linear-gradient(145deg,#1b2140,#2a2050);display:grid;place-items:center;border:1px solid rgba(255,255,255,.14)}
+  .sim-back span{font-size:34px;color:rgba(255,255,255,.35)}
+  .sim-front{background:#141a2e;border:2px solid rgba(127,167,238,.55)}
+  .sim-card.q4 .sim-front{border-color:#c883ec;box-shadow:0 0 18px rgba(200,131,236,.35)}
+  .sim-card.q5 .sim-front{border-color:#ffd000;box-shadow:0 0 0 1px rgba(255,208,0,.4),0 0 28px rgba(255,208,0,.45)}
+  .sim-card.q5 .sim-front::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(115deg,transparent 35%,rgba(255,255,255,.32) 50%,transparent 65%);background-size:260% 100%;animation:simShine 2.6s ease-in-out infinite}
+  @keyframes simShine{from{background-position:160% 0}to{background-position:-100% 0}}
+  .sim-card.off .sim-front{border-color:rgba(255,208,0,.55);box-shadow:none}
+  .sim-front img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:top}
+  .sim-front img.wp{object-fit:contain;padding:12% 10% 34%}
+  .sim-ph{position:absolute;inset:0;display:grid;place-items:center;font-size:40px;color:rgba(255,255,255,.22)}
+  .sim-cap{position:absolute;left:0;right:0;bottom:0;padding:24px 10px 9px;background:linear-gradient(transparent,rgba(8,10,20,.94) 48%);color:#fff;display:flex;flex-direction:column;gap:1px}
+  .sim-st{font-size:10px;letter-spacing:1px;color:#9dbcf2}
+  .sim-card.q4 .sim-st{color:#d8a6f7}
+  .sim-card.q5 .sim-st{color:#ffd000}
+  .sim-cap b{font-size:13px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sim-cap small{font-size:11px;color:rgba(255,255,255,.72)}
+  .sim-empty{text-align:center;color:var(--fg-50);max-width:420px;margin:0 auto}
+  .sim-empty span{font-size:46px;color:var(--five);opacity:.55;display:block;animation:simPulse 2.4s ease-in-out infinite}
+  @keyframes simPulse{50%{transform:scale(1.15) rotate(15deg);opacity:.85}}
+  .sim-empty p{margin:8px 0 0}
+  .sim-sum{position:relative;margin:0 0 16px;text-align:center;color:var(--fg-75)}
+  .sim-btns{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0;align-items:center}
+  .sim-btns .btn-sm,.sim-btns .btn-pri{height:38px;padding:0 18px;font-size:14px}
+  .sim-gap{flex:1}
+  .sim-dbl{position:absolute;left:50%;top:10px;z-index:3;display:flex;align-items:center;gap:8px;padding:6px 16px;border-radius:99px;font-weight:800;font-size:15px;letter-spacing:.02em;white-space:nowrap;
+    color:#1b1405;background:linear-gradient(90deg,#ffd76a,#ffb627,#ffd76a);background-size:200% 100%;box-shadow:0 6px 24px rgba(255,190,40,.45);
+    transform:translateX(-50%);animation:simDbl .55s var(--ease) var(--d,1.5s) backwards,simDblShine 2.4s linear calc(var(--d,1.5s) + .5s) infinite}
+  .sim-dbl span{font-size:12px;letter-spacing:1px}
+  .sim-more{font-size:12px;font-weight:500;color:var(--fg-50);margin-left:8px}
+  .sim-dbl small{font-size:11.5px;font-weight:700;padding-left:8px;margin-left:2px;border-left:1.5px solid rgba(27,20,5,.3)}
+  @keyframes simDbl{from{opacity:0;transform:translateX(-50%) translateY(-10px) scale(.7)}}
+  @keyframes simDblShine{to{background-position:-200% 0}}
+  .sim-tiles{display:grid;grid-template-columns:repeat(var(--c,4),minmax(0,1fr));gap:10px}
+  @media (max-width:700px){.sim-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .tile .v.g{color:var(--five)}
+  .tile .v.p{color:var(--four)}
+  .sim-tiles .tile{min-width:0}
+  .sim-tiles .v.txt{font-size:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sim-tiles .tile .s{display:block;margin-top:2px;font-size:12px;color:var(--fg-50);font-variant-numeric:tabular-nums}
+  .sim-hist{display:flex;flex-wrap:wrap;gap:8px}
+  .sim-h{display:inline-flex;align-items:center;gap:8px;padding:5px 14px 5px 5px;border-radius:999px;background:var(--bg);box-shadow:var(--hl);animation:rise .4s var(--ease) backwards}
+  .sim-h img{width:30px;height:30px;border-radius:50%;object-fit:cover;background:var(--accent)}
+  .sim-h b{font-size:13px}
+  .sim-h small{font-size:11.5px;color:var(--fg-50)}
+  .sim-h.off{opacity:.6}
+  .sim-panel .pn-h{margin:20px 0 10px}
+  .ach-sum{display:grid;grid-template-columns:auto auto minmax(120px,1fr);align-items:center;gap:10px;margin-bottom:18px}
+  .ach-sum b{font-size:28px;line-height:32px;font-weight:800}
+  .ach-sum span{color:var(--fg-75)}
+  .ach-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+  .ach-card{position:relative;display:flex;gap:14px;align-items:center;padding:14px 16px;border-radius:var(--r);background:var(--bg);box-shadow:var(--hl);min-width:0;transition:transform .22s var(--ease),box-shadow .22s}
+  .ach-card:hover{transform:translateY(-2px)}
+  .ach-card.new{box-shadow:var(--hl),0 0 0 1px color-mix(in oklab,var(--primary) 55%,transparent)}
+  .ach-card.off .ach-t b{color:var(--fg-75)}
+  .ach-b{flex:none;width:54px;height:54px;border-radius:50%;display:grid;place-items:center;box-shadow:inset 0 -3px 0 rgba(0,0,0,.18),0 3px 10px rgba(0,0,0,.22)}
+  .ach-b svg{width:26px;height:26px}
+  .ach-b.bronze{background:linear-gradient(145deg,#eab48a,#9a5a33);color:#fff4ea}
+  .ach-b.silver{background:linear-gradient(145deg,#f3f6fa,#97a3b3);color:#36404d}
+  .ach-b.gold{background:linear-gradient(145deg,#ffe58a,#c98a12);color:#5a3a00}
+  .ach-b.prism{background:conic-gradient(from 30deg,#ff9ad5,#ffd36e,#8ef0c2,#8ab8ff,#c79bff,#ff9ad5);color:#2a1b3d;animation:achPrism 6s linear infinite}
+  @keyframes achPrism{to{filter:hue-rotate(360deg)}}
+  .ach-b.off{background:var(--accent);color:var(--fg-50);box-shadow:none;animation:none}
+  .ach-b.sm{width:36px;height:36px}
+  .ach-b.sm svg{width:18px;height:18px}
+  .ach-t{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+  .ach-t b{font-size:14.5px;line-height:19px}
+  .ach-t span{font-size:12.5px;line-height:17px;color:var(--fg-75)}
+  .ach-t small{font-size:11.5px;color:var(--fg-50)}
+  .ach-prog{display:flex;align-items:center;gap:8px;margin-top:4px}
+  .ach-prog .track{flex:1}
+  .ach-new{position:absolute;top:10px;right:12px;font-size:10.5px;font-weight:800;line-height:16px;padding:0 7px;border-radius:99px;background:var(--primary);color:var(--on-primary);animation:rise .4s var(--ease) backwards}
+  @media (max-width:560px){.ach-grid,.wr-grid{grid-template-columns:1fr}.sim-dd{min-width:0;flex:1 1 100%}}
+  /* ---------- quick search and What's new */
+  .qs-btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 8px 0 10px;border-radius:8px;border:1px solid var(--accent);background:var(--bg);color:var(--fg-50);font:inherit;font-size:13px;cursor:pointer;flex:none;transition:color .15s,border-color .15s,background .15s}
+  .qs-btn:hover{color:var(--fg);border-color:var(--input)}
+  .qs-btn svg{width:15px;height:15px}
+  .qs-btn kbd,.qs-hint kbd{font:inherit;font-size:11px;font-weight:600;line-height:18px;padding:0 6px;border-radius:5px;background:var(--accent);color:var(--fg-75)}
+  @media (max-width:1100px){.qs-btn .qs-l,.qs-btn kbd{display:none}.qs-btn{padding:0;width:32px;justify-content:center}}
+  .qs.modal{align-items:flex-start;padding-top:min(14vh,120px)}
+  .qs-box{width:min(640px,100%);background:var(--card);border:1px solid var(--accent);border-radius:14px;box-shadow:0 24px 64px rgba(0,0,0,.55);overflow:hidden;display:flex;flex-direction:column;max-height:min(70vh,620px)}
+  .qs-in{display:flex;align-items:center;gap:12px;padding:0 18px;border-bottom:1px solid var(--accent)}
+  .qs-in > svg{width:20px;height:20px;color:var(--fg-50);flex:none}
+  .qs-in input{flex:1;min-width:0;height:58px;border:0;background:transparent;color:var(--fg);font:inherit;font-size:17px;outline:none}
+  .qs-in input::placeholder{color:var(--fg-50)}
+  .qs-list{overflow:auto;padding:8px}
+  .qs-head{font-size:11.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-50);padding:6px 10px 4px}
+  .qs-it{display:grid;grid-template-columns:36px minmax(0,1fr) auto;align-items:center;gap:12px;width:100%;padding:7px 10px;border:0;border-radius:10px;background:transparent;color:var(--fg);font:inherit;text-align:left;cursor:pointer;transition:background .12s}
+  .qs-it.on{background:var(--fg-10)}
+  .qs-ic{width:36px;height:36px;border-radius:9px;display:grid;place-items:center;background:var(--accent);color:var(--fg-75);overflow:hidden}
+  .qs-ic svg{width:17px;height:17px}
+  .qs-ic.pic{border-radius:50%}
+  .qs-ic img{width:100%;height:100%;object-fit:cover}
+  .qs-it.on .qs-ic:not(.pic){background:color-mix(in oklab,var(--primary) 20%,var(--accent));color:var(--primary)}
+  .qs-t{display:flex;flex-direction:column;min-width:0}
+  .qs-t b{font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .qs-t b mark{background:none;color:var(--primary)}
+  .qs-t small{font-size:12px;color:var(--fg-50);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .qs-k{font-size:11px;font-weight:600;color:var(--fg-50);padding:2px 8px;border-radius:99px;background:var(--accent)}
+  .qs-none{padding:28px 12px;text-align:center;color:var(--fg-50)}
+  .qs-hint{display:flex;gap:16px;padding:9px 16px;border-top:1px solid var(--accent);font-size:12px;color:var(--fg-50)}
+  .qs-hint span{display:inline-flex;align-items:center;gap:5px}
+  @media (max-width:560px){.qs.modal{padding:12px}.qs-hint{display:none}.qs-k{display:none}.qs-it{grid-template-columns:36px minmax(0,1fr)}}
+  .qs.modal:not([hidden]) .qs-box{animation:qsIn .22s var(--ease)}
+  .qs.modal.closing .qs-box{animation:boxOut .16s ease forwards}
+  @keyframes qsIn{from{opacity:0;transform:translateY(-10px) scale(.98)}}
+  .wn-box{width:min(620px,100%)}
+  .wn-v{font-size:12px;font-weight:700;padding:2px 9px;border-radius:99px;background:color-mix(in oklab,var(--primary) 18%,transparent);color:var(--primary);vertical-align:3px;margin-left:6px}
+  .wn-list{display:flex;flex-direction:column;gap:6px;padding-top:12px}
+  .wn-it{display:grid;grid-template-columns:28px minmax(0,1fr) 16px;gap:12px;align-items:center;padding:10px 12px;border-radius:10px;color:var(--fg);text-decoration:none;background:var(--bg);box-shadow:var(--hl);animation:rise .4s var(--ease) backwards;animation-delay:calc(120ms + var(--i) * 45ms);transition:transform .18s var(--ease),background .15s}
+  a.wn-it:hover{transform:translateX(3px);background:var(--fg-10)}
+  .wn-n{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:12.5px;font-weight:800;background:color-mix(in oklab,var(--primary) 18%,transparent);color:var(--primary)}
+  .wn-it b{display:block;font-size:14px}
+  .wn-it small{display:block;font-size:12.5px;line-height:17px;color:var(--fg-75)}
+  .wn-go{width:16px;height:16px;color:var(--fg-50)}
+  .wn-foot{display:flex;justify-content:flex-end;padding-top:16px}
+  .wn-foot .btn-pri{height:36px;padding:0 20px}
+  /* ---------- hover cards (resonators, weapons, echoes) */
+  #tip.hc{min-width:250px;max-width:300px}
+  .hc-top{display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center;gap:10px}
+  .hc-pic{width:44px;height:44px;border-radius:50%;overflow:hidden;background:var(--accent);box-shadow:0 0 0 1.5px var(--fg-10)}
+  .hc-pic.q5{box-shadow:0 0 0 1.5px color-mix(in oklab,var(--five) 70%,transparent)}
+  .hc-pic.q4{box-shadow:0 0 0 1.5px color-mix(in oklab,var(--four) 70%,transparent)}
+  .hc-pic.wp,.hc-pic.ec{border-radius:10px}
+  .hc-pic img{width:100%;height:100%;object-fit:cover}
+  .hc-pic.wp img,.hc-pic.ec img{object-fit:contain;padding:3px}
+  .hc-id{display:grid;min-width:0}
+  .hc-id b{font-size:14px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hc-id small{display:flex;align-items:center;flex-wrap:wrap;gap:4px;font-size:11.5px;line-height:16px;color:var(--fg-75)}
+  .hc-id small img{width:13px;height:13px;margin-left:4px}
+  .hc-st{font-size:10px;letter-spacing:.5px}
+  .hc-st.q5{color:var(--five)} .hc-st.q4{color:var(--four)}
+  .hc-seq{font-size:11px;font-weight:800;padding:2px 8px;border-radius:99px;background:color-mix(in oklab,var(--primary) 18%,transparent);color:var(--primary);white-space:nowrap}
+  .hc-seq.no{font-weight:600;background:var(--accent);color:var(--fg-50)}
+  .hc-rows{display:grid;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--accent)}
+  .hc-row{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;gap:8px;font-size:12px}
+  .hc-row > span{color:var(--fg-50)}
+  .hc-row > b{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-weight:600;min-width:0}
+  .hc-row > b small{font-weight:500;color:var(--fg-75)}
+  .hc-row > b.dim{color:var(--fg-50);font-weight:500}
+  .hc-w img{width:20px;height:20px;object-fit:contain}
+  .hc-els{gap:8px !important}
+  .hc-els i{display:inline-flex;align-items:center;gap:3px;font-style:normal}
+  .hc-els img{width:14px;height:14px}
+  .hc-users img{width:22px;height:22px;border-radius:50%;object-fit:cover;background:var(--accent);margin-right:-4px;box-shadow:0 0 0 2px var(--card)}
+  .hc-ecs{display:flex;gap:6px;padding-top:2px}
+  .hc-ecs img,.hc-ecs i{width:30px;height:30px;border-radius:8px;background:var(--accent);object-fit:contain;padding:2px}
+  .hc-fx{margin:0;font-size:11.5px;line-height:16px;color:var(--fg-75)}
+  .hc-fx small{display:block;font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--fg-50);margin-bottom:2px}
+  .hc-tag{margin-top:10px;font-size:11px;font-weight:700;text-align:center;padding:4px;border-radius:6px;color:var(--five);background:color-mix(in oklab,var(--five) 14%,transparent)}
+  .hc-mains{display:grid;gap:3px;margin-top:10px;padding-top:9px;border-top:1px solid var(--accent)}
+  .hc-main{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;font-weight:700}
+  .hc-main.sec{font-weight:500;color:var(--fg-75);font-size:12px}
+  .hc-subs{display:grid;gap:4px;margin-top:8px;padding-top:8px;border-top:1px solid var(--accent)}
+  .hc-sub{display:grid;grid-template-columns:minmax(0,1fr) 40px 48px;align-items:center;gap:8px;font-size:12px}
+  .hc-sub span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--fg-75)}
+  .hc-sub b{text-align:right;font-variant-numeric:tabular-nums}
+  .hc-roll{display:block;height:4px;border-radius:2px;background:var(--accent);overflow:hidden}
+  .hc-roll i{display:block;height:100%;border-radius:2px;background:var(--fg-50)}
+  .hc-roll.hi i{background:var(--four)}
+  .hc-roll.top i{background:var(--five)}
+  .hc-cv{margin-top:8px;font-size:11.5px;color:var(--fg-75);text-align:right}
+  .hc-cv b{color:var(--fg)}
+  /* ---------- echoes from screenshots */
+  .ei-box{width:min(940px,100%)}
+  .ei-drop{display:flex;align-items:center;justify-content:center;gap:14px;min-height:220px;margin-top:14px;padding:24px;border-radius:12px;border:2px dashed var(--input);color:var(--fg-75);text-align:left;cursor:pointer;transition:border-color .15s,background .15s,color .15s}
+  .ei-drop:hover,body.ei-drag .ei-drop{border-color:var(--primary);color:var(--fg);background:color-mix(in oklab,var(--primary) 6%,transparent)}
+  .ei-drop > svg{width:34px;height:34px;flex:none;color:var(--primary)}
+  .ei-drop b{display:block;font-size:16px}
+  .ei-drop small{display:block;font-size:13px;color:var(--fg-50);margin-top:2px}
+  .ei-drop.sm{min-height:0;padding:10px 14px;margin-top:16px;justify-content:flex-start}
+  .ei-drop.sm > svg{width:20px;height:20px}
+  .ei-drop.sm b{font-size:13.5px;font-weight:600}
+  .ei-nav{display:flex;gap:8px;overflow-x:auto;padding:12px 0 4px}
+  .ei-th{flex:none;width:58px;height:44px;padding:0;border-radius:8px;border:2px solid transparent;background:var(--bg);overflow:hidden;cursor:pointer;opacity:.6;transition:opacity .15s,border-color .15s}
+  .ei-th img{width:100%;height:100%;object-fit:cover}
+  .ei-th.on{opacity:1;border-color:var(--primary)}
+  .ei-th.err,.ei-th.none{border-color:var(--bad, #c0392f)}
+  .ei-main{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:20px;margin-top:12px;align-items:start}
+  .ei-pic{position:sticky;top:0;border-radius:10px;overflow:hidden;background:var(--bg);box-shadow:var(--hl);cursor:zoom-in;max-height:62vh}
+  .ei-pic img{display:block;width:100%;height:auto;max-height:62vh;object-fit:contain}
+  .ei-pic.big{cursor:zoom-out;max-height:none;grid-column:1 / -1}
+  .ei-pic.big img{max-height:none}
+  .ei-main:has(.ei-pic.big){grid-template-columns:minmax(0,1fr)}
+  .ei-busy{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-height:220px;text-align:center;color:var(--fg-75)}
+  .ei-busy .track{width:min(260px,80%);height:6px;border-radius:3px;background:var(--accent);overflow:hidden}
+  .ei-busy .track i{display:block;height:100%;background:var(--primary);transition:width .25s}
+  .ei-form{display:grid;gap:12px}
+  .ei-row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px}
+  .ei-f{display:grid;gap:5px;min-width:0}
+  .ei-f > span{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--fg-50)}
+  .ei-chk{display:inline-grid;place-items:center;width:15px;height:15px;border-radius:50%;font-style:normal;font-size:10px;font-weight:800;color:#1b1405;background:var(--five);flex:none}
+  .ei-f.warn .dd-btn,.ei-sub.warn .dd-btn{box-shadow:0 0 0 1.5px color-mix(in oklab,var(--five) 70%,transparent)}
+  .ei-dd{min-width:0;width:100%}
+  .ei-subs{display:grid;gap:6px}
+  .ei-sub{display:grid;grid-template-columns:minmax(0,1fr) 104px 15px;gap:6px;align-items:center}
+  .ei-sub:not(.warn){grid-template-columns:minmax(0,1fr) 104px}
+  .ei-dest{display:grid;gap:8px}
+  .ei-dest .pills{justify-self:start}
+  .ei-dest .dd + .dd{margin-top:0}
+  .ei-btns{display:flex;justify-content:flex-end;gap:10px;padding-top:4px}
+  .ei-btns .btn-pri{height:36px;padding:0 18px}
+  .ei-btns .btn-pri:disabled{opacity:.45;cursor:default}
+  .ei-open{display:inline-flex;align-items:center;gap:6px}
+  .ei-open svg{width:15px;height:15px}
+  @media (max-width:700px){.ei-main{grid-template-columns:minmax(0,1fr)}.ei-pic{position:static;max-height:40vh}.ei-pic img{max-height:40vh}}
+  /* ---------- pity bar on the banner cards */
+  .pbar{position:relative;width:min(170px,62%);height:6px;margin:6px 0 2px;border-radius:99px;background:color-mix(in oklab,var(--fg) 14%,transparent);overflow:visible}
+  .pbar .pb-soft{position:absolute;inset:0 0 0 var(--s);border-radius:0 99px 99px 0;
+    background:repeating-linear-gradient(-45deg,color-mix(in oklab,var(--five) 60%,transparent) 0 3px,color-mix(in oklab,var(--five) 22%,transparent) 3px 6px)}
+  .pbar .pb-med{position:absolute;left:var(--m);top:-3px;bottom:-3px;width:2px;margin-left:-1px;border-radius:2px;background:color-mix(in oklab,var(--fg) 45%,transparent)}
+  .pbar .pb-fill{position:absolute;left:0;top:0;bottom:0;width:var(--p);border-radius:99px;background:linear-gradient(90deg,color-mix(in oklab,var(--five) 55%,transparent),var(--five));
+    transition:width .7s var(--ease)}
+  .pbar .pb-fill::after{content:"";position:absolute;right:-4px;top:50%;width:9px;height:9px;margin-top:-4.5px;border-radius:50%;background:var(--five);
+    box-shadow:0 0 0 2px color-mix(in oklab,var(--five) 30%,transparent)}
+  .pbar.hot .pb-fill::after{animation:pbHot 1.6s ease-in-out infinite}
+  @keyframes pbHot{50%{box-shadow:0 0 0 5px color-mix(in oklab,var(--five) 0%,transparent),0 0 12px var(--five)}}
+  .bt-pity{display:grid;gap:4px;margin-top:10px;padding-top:10px;border-top:1px solid var(--accent);font-size:12.5px}
+  .bt-pity > div{display:flex;justify-content:space-between;gap:12px} .bt-pity span{color:var(--fg-75)} .bt-pity b{color:var(--five)}
+  .bt-pity small{color:var(--fg-50);font-size:11.5px;line-height:1.4}
+  :root.light .bt-pity b{color:color-mix(in oklab,var(--five) 60%,var(--fg))}
+
+  /* ---------- jump chips */
+  .jump{position:fixed;left:50%;z-index:35;display:flex;gap:4px;max-width:calc(100% - 24px);padding:4px;border-radius:99px;overflow-x:auto;scrollbar-width:none;
+    background:color-mix(in oklab,var(--card) 82%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border:1px solid var(--accent);box-shadow:var(--hl-lg);
+    transform:translate(-50%,-12px);opacity:0;pointer-events:none;transition:transform .3s var(--ease),opacity .2s}
+  .jump::-webkit-scrollbar{display:none}
+  .jump.on{transform:translate(-50%,0);opacity:1;pointer-events:auto}
+  .jump button{flex:none;height:28px;padding:0 12px;border:0;border-radius:99px;background:transparent;color:var(--fg-75);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;
+    white-space:nowrap;transition:background-color .2s,color .3s,transform .15s}
+  .jump button:hover{background:var(--input);color:var(--fg)}
+  .jump-ink{position:absolute;left:4px;top:4px;height:28px;width:0;border-radius:99px;background:var(--primary);pointer-events:none;
+    box-shadow:0 2px 10px color-mix(in oklab,var(--primary) 40%,transparent);transition:transform .4s cubic-bezier(.3,1.25,.5,1),width .4s cubic-bezier(.3,1.25,.5,1)}
+  .jump-ink.na{transition:none}
+  .jump-ink.mv{animation:jumpSquash .4s ease}
+  @keyframes jumpSquash{40%{scale:1.08 .82}}
+  .jump button{position:relative;z-index:1}
+  .jump button.act{color:var(--on-primary)}
+  .jump button.act:hover{background:transparent}
+  .jump button:active{transform:scale(.94)}
+  .jump.on button{animation:jumpIn .4s var(--ease) both;animation-delay:calc(var(--i,0) * 35ms)}
+  @keyframes jumpIn{from{opacity:0;transform:translateY(-8px)}}
+  @media (max-width:520px){.jump-ink{height:26px}}
+  @media (prefers-reduced-motion:reduce){.jump-ink{transition:none}.jump-ink.mv,.jump.on button{animation:none}}
+  .jump button:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+  @media (max-width:520px){.jump button{height:26px;padding:0 10px;font-size:12px}}
+
+  /* ---------- pictures shimmer until loaded */
+  img[loading="lazy"]:not(.ld){background:linear-gradient(100deg,transparent 30%,color-mix(in oklab,var(--fg) 9%,transparent) 50%,transparent 70%) 0 0/300% 100%,
+    color-mix(in oklab,var(--fg) 5%,transparent);animation:shim 1.3s linear infinite}
+  @keyframes shim{from{background-position:120% 0,0 0}to{background-position:-180% 0,0 0}}
+  @media (prefers-reduced-motion:reduce){img[loading="lazy"]:not(.ld){animation:none}}
+
+  /* ---------- right-click menu */
+  .ctx{position:fixed;z-index:1100;min-width:190px;padding:5px;border-radius:12px;background:var(--card);border:1px solid var(--accent);box-shadow:var(--hl-lg),0 12px 32px rgba(0,0,0,.28);
+    animation:ctxIn .16s var(--ease)}
+  .ctx.out{animation:ctxOut .13s ease forwards}
+  @keyframes ctxIn{from{opacity:0;transform:scale(.94)}}
+  @keyframes ctxOut{to{opacity:0;transform:scale(.96)}}
+  .ctx-h{display:flex;align-items:center;gap:9px;padding:6px 8px 8px;margin-bottom:4px;border-bottom:1px solid var(--accent);font-size:13px}
+  .ctx-h img{width:26px;height:26px;border-radius:50%;object-fit:cover;object-position:top;background:var(--input)}
+  .ctx button{display:flex;align-items:center;gap:10px;width:100%;height:32px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--fg);
+    font:inherit;font-size:13px;font-weight:500;text-align:left;cursor:pointer;transition:background-color .15s}
+  .ctx button svg{width:16px;height:16px;flex:none;color:var(--fg-50);transition:color .15s}
+  .ctx button:hover,.ctx button:focus-visible{background:var(--input);outline:none}
+  .ctx button:hover svg,.ctx button:focus-visible svg{color:var(--primary)}
+
+  /* ---------- compare builds */
+  .vs-box{width:min(860px,100%)}
+  .vs-head{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:16px;align-items:start}
+  .vs-pick{display:flex;flex-direction:column;gap:10px;min-width:0;padding:14px;border-radius:12px;background:var(--bg);box-shadow:var(--hl)}
+  .vs-pick .vs-dd{width:100%} .vs-pick .vs-dd .dd-btn{width:100%}
+  .vs-sub{display:flex;gap:8px;align-items:center} .vs-sub .vs-dd{flex:1;min-width:0} .vs-sub .btn-sm{flex:none}
+  .vs-w{display:flex;align-items:center;gap:8px;min-width:0;font-size:13px;font-weight:600}
+  .vs-w img{width:26px;height:26px;border-radius:6px;background:var(--input);flex:none}
+  .vs-w span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .vs-w small{color:var(--fg-50);font-weight:700}
+  .vs-w.none{color:var(--fg-50);font-weight:500}
+  .vs-sets{display:flex;gap:6px;flex-wrap:wrap;min-height:22px}
+  .vs-set{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px 0 3px;border-radius:99px;background:var(--input);font-size:11.5px;font-weight:700;color:var(--fg-75)}
+  .vs-set img{width:16px;height:16px}
+  .vs-ecs{flex-wrap:wrap}
+  .vs-x{align-self:center;width:44px;height:44px;border-radius:50%;border:1px solid var(--accent);background:var(--card);color:var(--primary);font:inherit;font-weight:800;font-size:13px;
+    letter-spacing:.04em;cursor:pointer;box-shadow:var(--hl);transition:transform .35s var(--ease),background-color .2s}
+  .vs-x:hover{transform:rotate(360deg);background:var(--input)}
+  .vs-rows{display:grid;gap:4px;margin-top:18px}
+  .vs-row{display:grid;grid-template-columns:minmax(0,1fr) 130px minmax(0,1fr);align-items:center;gap:10px;min-height:36px}
+  .vs-l{text-align:center;font-size:12.5px;font-weight:600;color:var(--fg-50)}
+  .vs-l[data-tip]{text-decoration:underline dotted color-mix(in oklab,var(--fg) 30%,transparent);text-underline-offset:3px;cursor:help}
+  .vs-v{position:relative;display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:8px;font-weight:700;font-size:14px;font-variant-numeric:tabular-nums;isolation:isolate}
+  .vs-v::before{content:"";position:absolute;top:0;bottom:0;z-index:-1;width:var(--w,0%);border-radius:8px;background:color-mix(in oklab,var(--fg) 7%,transparent);transition:width .5s var(--ease),background-color .25s}
+  .vs-v.a{justify-content:flex-end} .vs-v.a::before{right:0}
+  .vs-v.b::before{left:0}
+  .vs-v.win{color:var(--good)} .vs-v.win::before{background:color-mix(in oklab,var(--good) 16%,transparent)}
+  .vs-v em{font-style:normal;color:var(--fg-25,var(--fg-50));font-weight:500}
+  .vs-dmg .vs-v{font-size:16px}
+  .vs-dmg{padding-bottom:6px;margin-bottom:4px;border-bottom:1px solid var(--accent)}
+  @media (max-width:640px){
+    .vs-head{grid-template-columns:1fr} .vs-x{justify-self:center}
+    .vs-row{grid-template-columns:minmax(0,1fr) 84px minmax(0,1fr);gap:6px} .vs-v{padding:0 6px;font-size:13px}
+    .vs-v .sim-grade{display:none}
+  }
   .nav-pop{position:fixed;top:0;left:0;z-index:70;min-width:210px;padding:6px;border-radius:12px;background:var(--card);border:1px solid var(--accent);
     box-shadow:var(--hl),0 12px 32px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:2px;
     opacity:0;transform:translateY(-6px);pointer-events:none;visibility:hidden;transition:opacity .18s,transform .22s var(--ease),visibility 0s .22s}
@@ -1735,6 +2117,7 @@ $ReportTemplate = @'
   .chip b{font-weight:700;font-variant-numeric:tabular-nums}
   .chip small{color:var(--fg-50);font-size:13px;font-weight:500}
   .chip.g b{color:var(--five)}
+  .chip-star{width:17px;height:17px;flex:none;fill:var(--five);filter:drop-shadow(0 0 4px color-mix(in oklab,var(--five) 45%,transparent))}
 
   /* banner column = 3/12 of the container (4/12 on mid-size screens), like wuwatracker */
   .layout{display:grid;grid-template-columns:25% minmax(0,1fr);gap:24px;align-items:start}
@@ -2058,7 +2441,7 @@ $ReportTemplate = @'
   /* "?" help icons: the explanation shows on hover / tap instead of sitting on the page */
   .qi{flex:none;display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;border:1.5px solid currentColor;
       color:var(--fg-50);font-style:normal;font-size:10px;line-height:1;font-weight:700;cursor:help;user-select:none;transition:color .12s}
-  .qi{position:relative}
+  .qi{position:relative;margin-left:6px}   /* never touching the words before it */
   .qi::before{content:"";position:absolute;inset:-9px}   /* bigger tap target than the 15px icon */
   .qi:hover,.qi:focus-visible{color:var(--primary);outline:none}
   .hq{display:flex;align-items:center;gap:8px}
@@ -2217,7 +2600,7 @@ $ReportTemplate = @'
   .sc span{font-size:12px;line-height:17px;color:var(--fg-75)}
   .bd-echoes{margin-top:24px}
   /* ---------- Teams page */
-  .fc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px}
+  .fc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr));gap:12px}
   .fc{position:relative;display:grid;grid-template-columns:56px minmax(0,1fr);gap:14px;padding:14px 16px 14px 14px;border-radius:12px;background:var(--input);border:1px solid var(--accent);
     color:inherit;text-decoration:none;transition:border-color .2s var(--ease),transform .2s var(--ease)}
   .fc:hover{border-color:color-mix(in oklab,var(--primary) 55%,var(--accent));transform:translateY(-2px)}
@@ -2240,7 +2623,7 @@ $ReportTemplate = @'
   .tm-who{min-width:220px}
   .tm-who .li-l img{width:24px;height:24px;border-radius:50%;object-fit:cover;background:var(--accent)}
   .tm-count{margin:-6px 0 14px}
-  .tc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:12px}
+  .tc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr));gap:12px}
   .tc{padding:14px 16px;border-radius:12px;background:var(--input);border:1px solid var(--accent)}
   .tc-head{display:flex;align-items:center;gap:8px;margin-bottom:12px}
   .tc-head b{font-size:14px;font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -2258,7 +2641,7 @@ $ReportTemplate = @'
   .tm-sets{display:flex;gap:6px;justify-content:center;margin-top:3px}
   .tm-sets span{display:inline-flex;align-items:center;gap:2px;font-size:11px;font-weight:700;color:var(--fg-50)}
   .tm-sets img{width:18px;height:18px}
-  .tm-pulls{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;margin-top:14px}
+  .tm-pulls{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:10px;margin-top:14px}
   .tm-pull{display:flex;gap:12px;align-items:center;padding:10px 12px;border-radius:12px;background:var(--input);border:1px solid var(--accent)}
   .tm-pull .tm-pic{width:44px;height:44px}
   .tm-pull .note{display:block;margin-top:3px}
@@ -2515,6 +2898,11 @@ $ReportTemplate = @'
   .step{display:flex;align-items:center;justify-content:space-between;height:36px;padding:0 4px;border-radius:var(--r);border:1px solid var(--input);
         background:color-mix(in oklab,var(--input) 30%,transparent)}
   .step b{font-size:15px;font-variant-numeric:tabular-nums}
+  .step-n{width:3ch;min-width:0;height:26px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--fg);font:inherit;font-size:15px;font-weight:700;
+    text-align:center;font-variant-numeric:tabular-nums;cursor:text;transition:background-color .15s,box-shadow .15s}
+  .step-n:hover{background:color-mix(in oklab,var(--accent) 60%,transparent)}
+  .step-n:focus{outline:none;background:var(--input);box-shadow:0 0 0 2px var(--primary)}
+  .step-n.bump{animation:bump .3s var(--ease)}
   .step button{width:28px;height:28px;border-radius:6px;border:0;background:none;color:var(--fg-75);font-size:17px;line-height:1;cursor:pointer}
   .step button:hover:not(:disabled){background:var(--accent);color:var(--fg)}
   .step button:disabled{opacity:.3;cursor:default}
@@ -2525,6 +2913,12 @@ $ReportTemplate = @'
   .skills{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:16px}
   .stree{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;align-items:end;padding-top:6px}
   .st-col{display:flex;flex-direction:column;align-items:center;min-width:0}
+  @media (max-width:520px){
+    .stree{gap:6px}
+    .st-skill .step{flex-direction:column-reverse;height:auto;padding:2px 0;gap:0}
+    .st-skill .step button{width:100%;height:24px}
+    .wl-name,.ss-set{white-space:normal}
+  }
   .st-lk{width:2px;height:var(--lk);min-height:6px;margin:5px 0;border-radius:1px;background:var(--fg-10)}
   .st-node{display:flex;flex-direction:column;align-items:center;max-width:100%;padding:0;border:0;background:none;color:var(--fg-50);font:inherit;cursor:pointer;transition:color .2s}
   .st-node i{display:grid;place-items:center;width:40px;height:40px;margin-bottom:6px;border-radius:50%;border:2px dashed color-mix(in oklab,var(--fg) 28%,transparent);
@@ -2798,7 +3192,7 @@ $ReportTemplate = @'
   .rk-sum{display:flex;flex-wrap:wrap;align-items:stretch;gap:8px;margin:-4px 0 28px}
   .rk-fl{margin-left:auto;align-self:center}
   /* bag */
-  #ecBag .bd-slots{justify-content:flex-start;gap:18px 20px}
+  #ecBag .bd-slots{justify-content:flex-start;gap:18px 20px;flex-wrap:wrap}
   .bg-on{display:flex;align-items:center;gap:5px}
   .bg-on .av{--s:18px}
   .bd-slot.bg-add{border-style:dashed;background:transparent}
@@ -3038,7 +3432,7 @@ $ReportTemplate = @'
   .diff td.muted{color:var(--fg-50)}
 
   @media (max-width:1279px){ .layout{grid-template-columns:33.3333% minmax(0,1fr)} }
-  @media (max-width:1023px){ .row2{grid-template-columns:1fr} }
+  @media (max-width:1023px){ .row2{grid-template-columns:minmax(0,1fr)} }
   @media (max-width:767px){
     .layout{grid-template-columns:minmax(0,1fr)}
     .rail{position:relative;top:0}
@@ -3280,8 +3674,13 @@ $ReportTemplate = @'
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9" r="2.6"/><path d="M15.8 14.6c2.4-.3 4.3 1.2 4.8 4.4"/></svg>
         Teams
       </a>
+      <a href="#extras" data-view="extras">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5c.6 3.6 2.9 5.9 6.5 6.5-3.6.6-5.9 2.9-6.5 6.5-.6-3.6-2.9-5.9-6.5-6.5 3.6-.6 5.9-2.9 6.5-6.5Z"/><path d="M19 15.5c.25 1.5 1 2.25 2.5 2.5-1.5.25-2.25 1-2.5 2.5-.25-1.5-1-2.25-2.5-2.5 1.5-.25 2.25-1 2.5-2.5Z"/></svg>
+        Extras<i class="nav-dot"></i><svg class="nav-car" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </a>
     </nav>
     <div class="spacer"></div>
+    <button class="qs-btn" id="qsBtn" type="button" aria-label="Search (Ctrl+K)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><span class="qs-l">Search</span><kbd>Ctrl K</kbd></button>
     <div class="status hidden" id="status"><span class="spin"></span><span id="statusMsg"></span></div>
     <div id="profBox"></div>
   </div>
@@ -3306,6 +3705,7 @@ $ReportTemplate = @'
   </div></div>
 </header>
 <div class="nav-pop" id="ecNavPop" role="menu" aria-label="Echoes"></div>
+<div class="nav-pop" id="exNavPop" role="menu" aria-label="Extras"></div>
   <div class="modal" id="pfModal" hidden>
     <div class="modal-box pf-box" role="dialog" aria-modal="true" aria-label="Profiles">
       <div class="modal-head"><h2 class="hq" id="pfHead">Profiles</h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
@@ -3322,6 +3722,31 @@ $ReportTemplate = @'
     <div class="modal-box inv-box" role="dialog" aria-modal="true" aria-labelledby="invHead">
       <div class="modal-head"><h2 class="hq" id="invHead">Inventory</h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
       <div class="modal-body" id="invBody"></div>
+    </div>
+  </div>
+  <div class="modal qs" id="qsModal" hidden>
+    <div class="qs-box" role="dialog" aria-modal="true" aria-label="Search">
+      <div class="qs-in"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input id="qsInp" type="text" placeholder="Search pages, resonators, weapons..." autocomplete="off" spellcheck="false" role="combobox" aria-controls="qsList"></div>
+      <div class="qs-list" id="qsList" role="listbox"></div>
+      <div class="qs-hint"><span><kbd>&uarr;</kbd><kbd>&darr;</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+    </div>
+  </div>
+  <div class="modal" id="wnModal" hidden>
+    <div class="modal-box wn-box" role="dialog" aria-modal="true" aria-labelledby="wnHead">
+      <div class="modal-head"><h2 class="hq" id="wnHead"></h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
+      <div class="modal-body" id="wnBody"></div>
+    </div>
+  </div>
+  <div class="modal" id="vsModal" hidden>
+    <div class="modal-box vs-box" role="dialog" aria-modal="true" aria-labelledby="vsHead">
+      <div class="modal-head"><h2 class="hq" id="vsHead"></h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
+      <div class="modal-body" id="vsBody"></div>
+    </div>
+  </div>
+  <div class="modal" id="eiModal" hidden>
+    <div class="modal-box ei-box" role="dialog" aria-modal="true" aria-labelledby="eiHead">
+      <div class="modal-head"><h2 class="hq" id="eiHead"></h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
+      <div class="modal-body" id="eiBody"></div>
     </div>
   </div>
   <div class="modal" id="cfModal" hidden>
@@ -3532,6 +3957,16 @@ $ReportTemplate = @'
     <div class="panel" id="tmTeams"></div>
   </div>
 </section>
+<section class="view" id="view-extras">
+  <div class="page-head">
+    <div>
+      <h1>Extras</h1>
+      <div class="sub">Your year in WuWa, a Convene Simulator to try your luck, and achievements.</div>
+    </div>
+    <div class="head-right"><div class="pills" id="exTabs"><button class="pill" data-t="wrap"><span class="ex-long">WuWa</span>Wrapped</button><button class="pill" data-t="sim"><span class="ex-long">Convene</span>Simulator</button><button class="pill" data-t="ach">Achievements</button></div></div>
+  </div>
+  <div id="exBody"></div>
+</section>
 <section class="view" id="view-build">
   <div class="page-head">
     <div>
@@ -3541,6 +3976,7 @@ $ReportTemplate = @'
       <div class="sub">Fill in their weapon, skills and echoes, then save the card as a picture to share.</div>
     </div>
     <div class="head-right">
+      <button class="btn-sm" id="bdVs" data-tip="Put this build next to another one, or next to a setup you saved earlier"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px;margin-right:6px;vertical-align:-3px"><path d="M7 4v16M17 4v16M3 8h8M13 16h8"/></svg>Compare</button>
       <button class="btn-sm" id="bdReset">Clear build</button>
       <button class="btn-pri" id="bdPng"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>Download PNG</button>
     </div>
@@ -3569,9 +4005,10 @@ $ReportTemplate = @'
       <dt>Damage numbers</dt><dd><a href="https://www.prydwen.gg/wuthering-waves/characters" target="_blank" rel="noopener">prydwen.gg</a>: simulated damage at each Resonance Chain level, and Mornye's main stats, substat priority and stat goals (version 3.8, copied once: they don't update by themselves)</dd>
       <dt>Game data</dt><dd><a href="https://wutheringwaves.fandom.com/wiki/Wuthering_Waves_Wiki" target="_blank" rel="noopener">Wuthering Waves fandom wiki</a>: substat roll odds (as published by Kuro), echoes, Sonata effects and icons, weapon stats, effects and types</dd>
       <dt>Newest additions</dt><dd><a href="https://encore.moe/" target="_blank" rel="noopener">encore.moe</a>: weapons the wiki has no stats for yet, base stats a build guide doesn't list, skill tree stat nodes and how stats grow with level</dd>
+      <dt>Screenshots</dt><dd><a href="https://github.com/naptha/tesseract.js" target="_blank" rel="noopener">Tesseract.js</a>: reads echo screenshots on your PC (nothing is uploaded)</dd>
       <dt>Portraits</dt><dd><a href="https://wuwatracker.com/" target="_blank" rel="noopener">wuwatracker.com</a></dd>
     </dl>
-    <div class="src-n"><span>Astrite = pulls &times; 160 &middot; Odds from the in-game Convene rules<span id="appVer"></span></span><span class="dbg"><button class="lnk" data-dbg>Copy debug info</button><i class="qi" tabindex="0" role="img" aria-label="Help" data-tip="Something not working? Click this, then paste it into your report on GitHub, along with the newest file from the wuwa-data\logs folder. It holds the app version, your browser and recent errors on this page. Nothing private: no UID, no login links.">?</i></span></div>
+    <div class="src-n"><span>Astrite = pulls &times; 160 &middot; Odds from the in-game Convene rules<span id="appVer"></span></span><span class="dbg"><button class="lnk" data-wn>What's new</button> &middot; <button class="lnk" data-dbg>Copy debug info</button><i class="qi" tabindex="0" role="img" aria-label="Help" data-tip="Something not working? Click this, then paste it into your report on GitHub, along with the newest file from the wuwa-data\logs folder. It holds the app version, your browser and recent errors on this page. Nothing private: no UID, no login links.">?</i></span></div>
   </footer>
 </div>
 
@@ -3709,6 +4146,105 @@ const ICON = {
   down: chev('<path d="m6 9 6 6 6-6"/>'),
 };
 
+// ================================================================== hover cards: resonators, weapons and echoes, wherever they show up
+// what the cards read is worked out at most every few seconds, so moving along a row of faces stays smooth
+const hcData = () => {
+  const now = Date.now();
+  if (!hcData.c || now - hcData.c.at > 4000) {
+    let ctx = {}; try { ctx = buildCtx(); } catch (e) { }
+    hcData.c = { at: now, items: collItems(), ctx };
+  }
+  return hcData.c;
+};
+const hcPct = k => /%$/.test(STAT_LABEL[k] || "");
+const hcVal = (k, v) => { const x = num(v, NaN); return isFinite(x) ? (hcPct(k) ? x.toFixed(1) + "%" : fmt(Math.round(x))) : "-"; };
+const hcLabel = k => ({ atkP: "ATK%", hpP: "HP%", defP: "DEF%" })[k] || String(STAT_LABEL[k] || k).replace(/ %$/, "");
+const hcStars = q => `<span class="hc-st q${q}">${STAR.repeat(q)}</span>`;
+function hcRes(name) {
+  const D = hcData(), nk = nameKey(name);
+  const rover = /^Rover$/i.test(name);
+  const it = D.items.find(x => !x.weapon && nameKey(x.name) === nk) || (rover ? null : D.items.find(x => !x.weapon && x.name.startsWith(name + " (")));
+  const el = (it && it.el) || elOf(name), ei = el && typeIcon(el), wt = resWeaponType(name), wti = wt && typeIcon(wt);
+  const q = it ? it.q : FOUR_STAR_RES.includes(name) ? 4 : 5, pic = ICONS[name] || resPic(name);
+  let role = ""; try { role = g8Role(name); } catch (e) { }
+  const live = liveBanners(FEATURED_RES).some(b => arr(b.five).some(x => nameKey(x) === nk));
+  const seq = it && it.count > 0 ? `<span class="hc-seq">S${Math.min(6, it.count - 1)}</span>` : rover ? "" : `<span class="hc-seq no">Not owned</span>`;
+  const rows = [];
+  if (rover) {
+    const R = D.items.filter(x => x.free);
+    rows.push(`<div class="hc-row"><span>Chains</span><b class="hc-els">${R.map(x => { const i = typeIcon(x.el); return `<i>${i ? `<img src="${esc(i)}" alt="">` : ""}S${Math.max(0, Math.min(6, x.count - 1))}</i>`; }).join("")}</b></div>`);
+  }
+  if (role) rows.push(`<div class="hc-row"><span>Role</span><b>${esc(role)}</b></div>`);
+  const B = it && D.ctx[it.k];
+  if (B) {
+    const b = B.b, wi = b.wpn && (ICONS[b.wpn] || "");
+    if (b.wpn) rows.push(`<div class="hc-row"><span>Weapon</span><b class="hc-w">${wi ? `<img src="${esc(wi)}" alt="">` : ""}${esc(b.wpn)}<small>R${B.I.wr}</small></b></div>`);
+    if (B.GR.some(g => g)) { const g = gradeOf(B.use); rows.push(`<div class="hc-row"><span>Echoes</span><b><span style="color:${g[1]}">${g[0]}</span><small>${gPct(B.use)}% of ideal</small></b></div>`); }
+    const ics = b.echoes.map(e => { const x = echoByName(e.echo); return x && x.i ? `<img src="${esc(x.i)}" alt="">` : `<i></i>`; }).join("");
+    if (b.echoes.some(e => e.echo)) rows.push(`<div class="hc-ecs">${ics}</div>`);
+  } else if (it && it.count > 0) rows.push(`<div class="hc-row"><span>Build</span><b class="dim">Not filled in yet</b></div>`);
+  return `<div class="hc-top"><span class="hc-pic q${q}">${pic ? `<img src="${esc(pic)}" alt="">` : ""}</span>
+    <span class="hc-id"><b>${esc(rover ? "Rover" : name)}</b><small>${hcStars(q)}${el && !rover ? `${ei ? `<img src="${esc(ei)}" alt="">` : ""}${esc(el)}` : ""}${wt ? `${wti ? `<img src="${esc(wti)}" alt="">` : DOT}${esc(wt)}` : ""}</small></span>${seq}</div>
+    ${rows.length ? `<div class="hc-rows">${rows.join("")}</div>` : ""}${live ? `<div class="hc-tag">On the banner now</div>` : ""}`;
+}
+function hcWpn(name) {
+  const D = hcData(), nk = nameKey(name), w = wStats(name), T = weaponTable()[nk] || {};
+  const it = D.items.find(x => x.weapon && x.k === nk), own = it && it.count > 0, r = own ? wRank(it) : 1;
+  const q = (w && w.q) || T.q || (it && it.q) || 4, pic = ICONS[name], ti = T.t && typeIcon(T.t);
+  const rows = [];
+  if (w && w.atk) rows.push(`<div class="hc-row"><span>Lv 90</span><b>ATK ${fmt(+w.atk)}${w.st ? `<small>${esc(String(w.st).replace(/Crit\. /, "Crit "))} ${esc(String(w.sv))}${/flat/i.test(w.st) ? "" : "%"}</small>` : ""}</b></div>`);
+  if (w && w.fx) {
+    let txt = w.fx.replace(/\(var(\d)\)/g, (_, i) => { const x = ((w.v || [])[i - 1] || [])[r - 1]; return x != null ? String(x).replace(/%$/, "") : "?"; });
+    if (txt.length > 260) txt = txt.slice(0, 250).replace(/\s+\S*$/, "") + "...";
+    rows.push(`<p class="hc-fx"><small>At R${r}</small>${esc(txt)}</p>`);
+  }
+  const users = Object.values(D.ctx).filter(B => nameKey(B.b.wpn) === nk).map(B => B.I.name);
+  if (users.length) rows.push(`<div class="hc-row"><span>Used by</span><b class="hc-users">${users.slice(0, 6).map(n => { const p = ICONS[n] || resPic(n); return p ? `<img src="${esc(p)}" alt="" title="">` : ""; }).join("")}${users.length > 6 ? `<small>+${users.length - 6}</small>` : ""}</b></div>`);
+  return `<div class="hc-top"><span class="hc-pic wp q${q}">${pic ? `<img src="${esc(pic)}" alt="">` : ""}</span>
+    <span class="hc-id"><b>${esc(name)}</b><small>${hcStars(q)}${T.t ? `${ti ? `<img src="${esc(ti)}" alt="">` : ""}${esc(T.t)}` : ""}</small></span>
+    <span class="hc-seq${own ? "" : " no"}">${own ? "R" + r : "Not owned"}</span></div>${rows.length ? `<div class="hc-rows">${rows.join("")}</div>` : ""}`;
+}
+// an echo's card: what it is, its main stat and its substats with how high each one rolled
+function echoTipHtml(q) {
+  if (!q) return "";
+  const x = echoByName(q.echo), si = setIconSrc(q.set), subs = (q.subs || []).filter(s => s.k && num(s.v, 0) > 0);
+  if (!x && !subs.length) return "";
+  const lv = q.lv != null && q.lv !== "" ? +q.lv : 25;
+  const main = q.main ? `<div class="hc-main"><span>${esc(hcLabel(q.main))}</span><b>${hcVal(q.main, q.mainV)}</b></div>` : "";
+  const sec = SECOND[q.cost] ? `<div class="hc-main sec"><span>${esc(hcLabel(SECOND[q.cost][0]))}</span><b>${hcVal(SECOND[q.cost][0], q.secV != null ? q.secV : SECOND[q.cost][1])}</b></div>` : "";
+  const subRows = subs.map(s => {
+    const R = ROLLS[s.k] || [], i = R.indexOf(num(s.v, NaN)), f = i < 0 ? 0 : (i + 1) / R.length;
+    return `<div class="hc-sub"><span>${esc(hcLabel(s.k))}</span><i class="hc-roll${f >= 1 ? " top" : f >= .75 ? " hi" : ""}"><i style="width:${Math.round(f * 100)}%"></i></i><b>${hcVal(s.k, s.v)}</b></div>`;
+  }).join("");
+  const cv = echoCV({ subs: q.subs || [] });
+  return `<div class="hc-top"><span class="hc-pic ec">${x && x.i ? `<img src="${esc(x.i)}" alt="">` : ""}</span>
+    <span class="hc-id"><b>${esc(x ? x.n : "Echo")}</b><small>Cost ${q.cost}${DOT}+${lv}${q.set ? `${DOT}${si ? `<img src="${esc(si)}" alt="">` : ""}${esc(q.set)}` : ""}</small></span></div>
+    ${main || sec ? `<div class="hc-mains">${main}${sec}</div>` : ""}${subRows ? `<div class="hc-subs">${subRows}</div>` : ""}${cv > 0 ? `<div class="hc-cv">Crit Value <b>${cv.toFixed(1)}</b></div>` : ""}`;
+}
+const echoTip = q => { try { const h = echoTipHtml(q); return h ? ` data-tiph="${esc(h)}"` : ""; } catch (e) { return ""; } };
+// any resonator or weapon picture on the page, by its file: which one it is ("r:Name" / "w:Name")
+function hcFromSrc(src) {
+  if (!src || !DATA) return "";
+  const n0 = Object.keys(DATA.icons || {}).length;
+  if (!hcFromSrc.m || hcFromSrc.n0 !== n0) {
+    const names = {}, m = {};
+    Object.keys(KITS).forEach(n => names[nameKey(n)] = n);
+    Object.values((DATA && DATA.roster) || {}).forEach(v => { if (v && v.name) names[nameKey(v.name)] = v.name; });
+    const WT = weaponTable(); Object.entries(WT).forEach(([k, v]) => names[k] = v.n);
+    const put = (map, thumbs) => Object.entries(map || {}).forEach(([k, p]) => {
+      const nm = /^(male|female)rover$/.test(k) ? "Rover" : names[k]; if (!nm || !p) return;
+      const kind = /weapon-/.test(p) || (WT[k] && !KITS[nm]) ? "w" : "r";
+      m[p] = kind + ":" + nm; if (thumbs && thumbs[p]) m[thumbs[p]] = kind + ":" + nm;
+    });
+    put(DATA.icons); put(DATA.art, DATA.thumbs);
+    hcFromSrc.m = m; hcFromSrc.n0 = n0;
+  }
+  return hcFromSrc.m[src] || "";
+}
+function hcHtml(v) {
+  const m = /^([rw]):(.+)$/.exec(v || ""); if (!m) return "";
+  try { return m[1] === "w" ? hcWpn(m[2]) : hcRes(m[2]); } catch (e) { return ""; }
+}
 function avatar(name, q, opts = {}) {
   const src = ICONS[name];
   const wp = src ? /\/weapon-/.test(src) : false;
@@ -3718,7 +4254,8 @@ function avatar(name, q, opts = {}) {
     : src ? `<i style="background-image:url(&quot;${esc(src)}&quot;)"></i>` : `<span class="ini">${ini}</span>`;
   const badge = opts.pity != null ? `<b class="badge bg-${tier(opts.pity, q)}">${opts.pity}</b>` : "";
   const spark = opts.spark ? `<svg class="spark" viewBox="0 0 24 24" fill="#ffd21f"><path d="M14 3.5c.5 4 3 6.5 7 7-4 .5-6.5 3-7 7-.5-4-3-6.5-7-7 4-.5 6.5-3 7-7Z"/><path d="M6 2c.25 1.9 1.4 3.05 3.3 3.3C7.4 5.55 6.25 6.7 6 8.6 5.75 6.7 4.6 5.55 2.7 5.3 4.6 5.05 5.75 3.9 6 2Z"/></svg>` : "";
-  return `<div class="av q${q} ${wp ? "wp" : "ch"} ${opts.cls || ""}" title="${esc(opts.title || name)}"><div class="img">${img}</div>${badge}${spark}</div>`;
+  const hc = opts.title || opts.nohc || !name ? "" : ` data-hc="${wp ? "w" : "r"}:${esc(name)}"`;
+  return `<div class="av q${q} ${wp ? "wp" : "ch"} ${opts.cls || ""}" title="${esc(opts.title || name)}"${hc}><div class="img">${img}</div>${badge}${spark}</div>`;
 }
 
 // ---------- compute stats per banner
@@ -3768,7 +4305,7 @@ function popIn(els, clip) {   // fresh cards fade and rise in, one after another
 }
 function replayClass(el, cls) { if (!el || REDUCED) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
 // numbers count from their old value to the new one (from 0 when a page opens); bars grow the same way
-const NUM_SEL = ".tile .v, .kv b, .meter .top b, .verdict .num, .chip b, .bcard .big, .diff.types td.num";
+const NUM_SEL = ".wr-num, .tile .v, .kv b, .meter .top b, .verdict .num, .chip b, .bcard .big, .diff.types td.num";
 const NUM_RE = /\d[\d,]*(?:\.\d+)?/g;
 const tweens = new WeakMap();
 function tweenText(el, from) {
@@ -3810,7 +4347,7 @@ function enterView() {
   const v = $("view-" + state.view);
   if (!v || REDUCED) return;
   playMotion(v, null);
-  popIn(v.querySelectorAll(".bcard, #recent .cell, .coll .cv, .coll .ci, .tile, .bd-slotw, .wb-row, .hn-ban, .hn-up, .hn-chance, .td, .hm-step, .hm-l"));
+  popIn(v.querySelectorAll(".bcard, #recent .cell, .coll .cv, .coll .ci, .tile, .bd-slotw, .wb-row, .hn-ban, .hn-up, .hn-chance, .td, .hm-step, .hm-l, .wr-cover, .wr-card, .ach-card, .sim-panel"));
 }
 // the gold underline glides between the page tabs
 const navInk = (() => { const n = document.querySelector(".nav"); if (!n) return null; const i = document.createElement("i"); i.className = "nav-ink"; n.appendChild(i); return i; })();
@@ -3836,10 +4373,11 @@ const mChips = snapMotion($("chips"));
 const me = profCur(), acc = acctOf(me.uid);
 $("sub").textContent = DATA ? [profLabel(me), me.name && me.uid ? "UID " + me.uid : "", acc ? "updated " + acc.updated : ""].filter(Boolean).join("  \u00b7  ") : "Waiting for data...";
 $("chips").innerHTML = !DATA ? "" : [
-  [fmt(allPulls), "Pulls", ""],
-  [fmt(allPulls * 160), "Astrites", ""],
-  [pools.reduce((a, p) => a + p.fives.length, 0), "5" + STAR, "g"],
-].map(([b, s, c]) => `<div class="chip ${c}"><b>${b}</b><small>${s}</small></div>`).join("");
+  [fmt(allPulls), "Pulls", "", '<i class="it" data-ico="rt"></i>'],
+  [fmt(allPulls * 160), "Astrites", "", '<i class="it" data-ico="ast"></i>'],
+  [pools.reduce((a, p) => a + p.fives.length, 0), "5" + STAR, "g", '<svg class="chip-star" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c.7 5.3 4.2 8.8 9.5 9.5-5.3.7-8.8 4.2-9.5 9.5-.7-5.3-4.2-8.8-9.5-9.5 5.3-.7 8.8-4.2 9.5-9.5Z"/></svg>'],
+].map(([b, s, c, ic]) => `<div class="chip ${c}">${ic}<b>${b}</b><small>${s}</small></div>`).join("");
+itemIcons($("chips"));
 playMotion($("chips"), mChips);
 }
 
@@ -4052,20 +4590,28 @@ document.addEventListener("keydown", e => {
   const hide = () => { tip.classList.remove("on"); cur = null; };
   const show = el => {
     cur = el;
-    if (!el || !(el.dataset.tip || el.dataset.tiph) || el.closest(".dd.open")) { tip.classList.remove("on"); return; }
-    if (el.dataset.tiph) tip.innerHTML = el.dataset.tiph; else tip.textContent = el.dataset.tip;
-    tip.classList.toggle("rich", !!el.dataset.tiph);
+    if (!el || !(el.dataset.tip || el.dataset.tiph || el.dataset.hc) || el.closest(".dd.open")) { tip.classList.remove("on"); return; }
+    const rich = (el.dataset.hc && hcHtml(el.dataset.hc)) || el.dataset.tiph || "";
+    if (rich) tip.innerHTML = rich; else if (el.dataset.tip) tip.textContent = el.dataset.tip; else { tip.classList.remove("on"); return; }
+    tip.classList.toggle("rich", !!rich);
+    tip.classList.toggle("hc", /^<div class="hc-top/.test(rich));
     const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect();
     let y = r.top - t.height - 8;
     if (y < 4) y = r.bottom + 8;
     let x = Math.max(4, Math.min(innerWidth - t.width - 4, r.left + r.width / 2 - t.width / 2));
     // a rich card goes beside what you point at when there's room, so it never covers it or slides under the top bar
-    if (el.dataset.tiph && r.right + t.width + 14 < innerWidth) { x = r.right + 10; y = Math.max(70, Math.min(innerHeight - t.height - 8, r.top + r.height / 2 - t.height / 2)); }
+    if (rich && r.right + t.width + 14 < innerWidth) { x = r.right + 10; y = Math.max(70, Math.min(innerHeight - t.height - 8, r.top + r.height / 2 - t.height / 2)); }
     tip.style.left = x + "px"; tip.style.top = y + "px";
     tip.classList.add("on");
   };
   document.addEventListener("mouseover", e => {
-    const el = e.target.closest && e.target.closest("[title],[data-tip],[data-tiph]");
+    let el = e.target.closest && e.target.closest("[title],[data-tip],[data-tiph],[data-hc]");
+    // a resonator or weapon picture anywhere gets its hover card (not big art, menus, echo slots or cards that have their own)
+    // (the picture itself, or a small frame around one picture)
+    const t0 = e.target, t = t0 && (t0.tagName === "IMG" ? t0 : t0.querySelector && t0.children.length <= 3 && t0.offsetWidth <= 120 ? t0.querySelector(":scope > img") : null);
+    if (t && !t.dataset.hc && t.width <= 120 && !t.closest("#tip, .dd, [data-tiph], [data-nohc], .bd-slot, .modal")) {
+      const h = hcFromSrc(t.getAttribute("src")); if (h) { t.dataset.hc = h; el = t; }
+    } else if (t && t.dataset.hc) el = t;
     if (el && el.hasAttribute("title")) { el.dataset.tip = el.getAttribute("title"); el.removeAttribute("title"); }
     if (el !== cur) show(el);
   });
@@ -4144,10 +4690,10 @@ function renderBanners() {
     const left = end ? timeLeft(end, live.length > 0) : "";
     const cap = PITY_CAP[p.type] || 80;
     const art = arts.map((src, i) => `<img class="art ${/\/weapon-/.test(src) ? "wp" : ""} ${arts.length > 1 ? "m" + arts.length + " i" + i : ""}" src="${esc(src)}" alt="" loading="lazy">`).reverse().join("");
-    const tip = bannerTip(p.name, feat, left, isWpn);
+    const tip = bannerTip(p.name, feat, left, isWpn) + pityTip(p.p5, cap);
     return `<button class="bcard ${p.type === state.pool ? "on" : ""}" data-t="${p.type}" data-tiph="${esc(tip)}" aria-label="${esc([p.name, feat.join(", "), left].filter(Boolean).join(", "))}">
       <div class="pity">
-        <div class="g"><div class="big">${p.p5}/${cap}</div><div class="lbl">5${STAR} Pity</div></div>
+        <div class="g"><div class="big">${p.p5}/${cap}</div><div class="lbl">5${STAR} Pity</div>${pityBar(p.p5, cap)}</div>
         <div class="p"><div class="big">${p.p4}/10</div><div class="lbl">4${STAR} Pity</div></div>
       </div>
       <div class="bfoot"><div class="bname">${esc(p.name)}</div>${left ? `<div class="bleft">${left}</div>` : ""}</div>
@@ -4205,6 +4751,14 @@ function renderPanels() {
     } else {
       html += meter("5" + STAR + " Pulled", String(p.fives.length), Math.min(100, p.fives.length * 10),
         `${80 - p.p5} pulls until hard pity`, true);
+    }
+    const lp = poolLuck(p);
+    if (lp != null) {
+      const c = wantedFives(p), what = p.type === FEATURED_RES ? "featured 5" + STAR : "5" + STAR;
+      html += meter(`Luckier than${qi(`Out of every player who made the same ${fmt(p.total)} pulls on this banner, the share who got fewer ${what}s than your ${c} (a tie counts as half).
+
+Worked out exactly from the official odds: 0.8% a pull, 1.8% on average with soft pity, a 5${STAR} by pull 80${p.type === FEATURED_RES ? ", and a 50/50 with the guarantee after a loss" : ""}.`)}`,
+        Math.round(lp * 100) + "%", lp * 100, `of players ${DOT} <b>${luckWord(lp)}</b>`);
     }
   } else {
     const pities = p.fours.map(f => f.pity);
@@ -4308,6 +4862,31 @@ function planCurve(pity, guar, weapon, target, maxN) {
   }
   return out;
 }
+// ---------- luck against other players: out of everyone who made the same n pulls (from the same pity), the share who got
+// fewer than your c wanted 5-stars (the featured one on the Featured Resonator banner, any 5-star elsewhere); ties count half.
+// Exact, from the same official odds as the Planner. null for banners with other rules (beginner and selector ones).
+const _luck = {};
+// pulls between 5-stars: their average and spread (from the official odds), for long runs where the exact sum gets slow
+const luckMoments = () => luckMoments.v || (luckMoments.v = (() => { let sv = 1, mu = 0, m2 = 0; for (let p = 1; p <= HARD5; p++) { const r = rate5(p), pr = sv * r; mu += p * pr; m2 += p * p * pr; sv *= 1 - r; } return [mu, m2 - mu * mu]; })());
+const normCdf = z => { const t = 1 / (1 + .3275911 * Math.abs(z) / Math.SQRT2), y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - .284496736) * t + .254829592) * t * Math.exp(-z * z / 2); return z >= 0 ? (1 + y) / 2 : (1 - y) / 2; };
+function luckPct(n, c, weapon, pity0 = 0, guar0 = false, fast = false) {
+  if (!(n > 0)) return null;
+  if (fast && n > 1000) {   // past 500 pulls the count of 5-stars is as good as a bell curve: same answer, instantly
+    const [mu, v5] = luckMoments(), m = weapon ? mu : 1.5 * mu, v = weapon ? v5 : 1.5 * v5 + .25 * mu * mu;
+    const N = n + pity0 + (guar0 && !weapon ? .5 * mu : 0), E = N / m + (v - m * m) / (2 * m * m), sd = Math.sqrt(N * v / (m * m * m));
+    return Math.max(0, Math.min(1, normCdf((c - E) / sd)));
+  }
+  const key = [n, c, weapon ? 1 : 0, pity0, guar0 ? 1 : 0].join(":");
+  if (_luck[key] == null) {
+    const A = c > 0 ? planCurve(pity0, guar0, weapon, c, n)[n] : 1, B = planCurve(pity0, guar0, weapon, c + 1, n)[n];
+    _luck[key] = Math.max(0, Math.min(1, (1 - A) + .5 * (A - B)));
+  }
+  return _luck[key];
+}
+const LUCK_POOLS = [1, 2, 3, 4];
+const wantedFives = p => p.type === FEATURED_RES ? p.fives.filter(f => f.status !== "lost").length : p.fives.length;
+const poolLuck = p => p && LUCK_POOLS.includes(p.type) ? luckPct(p.total, wantedFives(p), p.type !== FEATURED_RES) : null;
+const luckWord = v => v >= .9 ? "Blessed" : v >= .7 ? "Lucky" : v >= .4 ? "Average" : v >= .15 ? "Unlucky" : "Cursed";
 const plan = Object.assign({ b: 1, ast: "", lun: "", tides: "", tidesW: "", daily: "", days: "", goal: 1, oscB: {}, subEnd: 0, renew: true, agUse: true }, JSON.parse(store.get("wuwa.plan") || "{}"));
 plan.pity = 0; plan.guar = false; plan.mine = true;   // pity follows your history until you edit it
 function planFromHistory() {
@@ -5250,7 +5829,7 @@ function renderEchoCard(which) {
   const fromRow = bb ? `<h3 class="hq">From ${esc(EC.cur)}'s build${qi("Click one of the echoes on their build card to fill this one in. You can still change anything after.\n\nIf the New Echo comes out better, press Equip on it: it goes on their build in place of this one, and the two cards trade places. Stats typed on the build move by the difference.")}</h3>
     <div class="bd-slots ec-from">${bb.echoes.map((q, i) => {
       const xi = echoByName(q.echo), si = setIconSrc(q.set);
-      return `<div class="bd-slotw ${e.from === i ? "on" : ""}"><button type="button" class="bd-slot ${xi ? "has" : ""} ${e.from === i ? "on" : ""}" data-from="${i}" title="${esc((xi ? xi.n : "Echo " + (i + 1)) + (q.set ? DOT + q.set : ""))}">
+      return `<div class="bd-slotw ${e.from === i ? "on" : ""}"><button type="button" class="bd-slot ${xi ? "has" : ""} ${e.from === i ? "on" : ""}" data-from="${i}"${echoTip(q)} title="${esc((xi ? xi.n : "Echo " + (i + 1)) + (q.set ? DOT + q.set : ""))}">
         ${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">${q.cost}</span>`}<span class="cost">${q.cost}</span>
         ${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</button><span>CV ${echoCV(q).toFixed(1)}</span></div>`;
     }).join("")}</div>` : "";
@@ -5598,7 +6177,7 @@ function renderFind() {
   const pc = v => gPct(v) + "%";
   const dl = d => { const v = d * 100; return Math.abs(v) < 0.05 ? ["eq", "&plusmn;0"] : [v > 0 ? "up" : "dn", (v > 0 ? "+" : "&minus;") + (Math.abs(v) < 1 ? Math.abs(v).toFixed(1) : Math.round(Math.abs(v)))]; };
   const ic = q => { const xi = echoByName(q.echo), si = setIconSrc(q.set);
-    return `<span class="bd-slot has">${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">?</span>`}<span class="cost">${q.cost}</span>${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</span>`; };
+    return `<span class="bd-slot has"${echoTip(q)}>${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">?</span>`}<span class="cost">${q.cost}</span>${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</span>`; };
   const en = q => { const xi = echoByName(q.echo); return bagBlank(q) ? "Empty slot" : esc(xi ? xi.n : "Cost " + q.cost + " echo"); };
   const gr = g => g ? `<span class="sf-g">${gradePill(g)}<small>${pc(g[2])}</small></span>` : `<span class="sf-g"><small>-</small></span>`;
   // an echo row opens to its full stats (dimmed: substats the resonator on that side doesn't use); open rows stay open
@@ -5789,7 +6368,7 @@ function renderTd() {
   const fv = (k, v) => /F$/.test(k) ? fmt(Math.round(num(v))) : (+num(v).toFixed(1)) + "%";
   const chip = (s, lk) => `<span class="td-sub ${lk ? "lk" : "rr"}">${lk ? LOCK_SVG : ""}${esc(subLabel(s.k))} <b>${fv(s.k, s.v)}</b></span>`;
   const slot = q => { const xi = echoByName(q.echo), si = setIconSrc(q.set);
-    return `<span class="bd-slot has">${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">?</span>`}<span class="cost">${q.cost}</span>${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</span>`; };
+    return `<span class="bd-slot has"${echoTip(q)}>${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">?</span>`}<span class="cost">${q.cost}</span>${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</span>`; };
   const en = q => { const xi = echoByName(q.echo); return esc(xi ? xi.n : "Cost " + q.cost + " echo"); };
   const planTip = x => x.plans.map(p => `Lock ${p.k}${p.k === x.best.k ? " (this one)" : ""}: ${p.cost} Transducer${p.cost > 1 ? "s" : ""}, ${p1(p.pUp)} chance it improves, +${(p.eG * 100).toFixed(1)}% on average`).join("\n");
   // vs farming: how many times likelier the reroll is to reach its typical result than a freshly farmed echo
@@ -6058,7 +6637,7 @@ function renderBag() {
   const box = $("ecBag");
   const help = "Echoes you own but aren't wearing. Add them the same way as on a build, and the app checks them too: the Swap Finder shows when one would do better on a resonator than an echo they wear, and the Transducer counts them for whoever they'd suit best.\n\nThe grade under each echo is for the resonator it suits best (their picture), among the ones who use its Sonata set and its main stat. Equipping one from the Swap Finder puts the echo it replaces in here.\n\nWith a reroll badge: worth a Transducer. It isn't an upgrade yet, but it has rolls you'd rarely farm again (5+ times likelier than a fresh echo to get that good after a reroll) and a fair chance (15%+) of beating an echo on the build it suits best once you lock them and reroll the rest, so keep it.\n\nGreyed out, with a bin: nowhere to go. It's +25 with all five substats in, it isn't an upgrade for any of your builds, and it's below Good for everyone whose Sonata set and main stat it fits, and its rolls are easy to get again. In the game you can feed it to an echo you're levelling as EXP material, then remove it here (Remove those does them all at once, and Undo brings them back). Only resonators with a build card are checked.";
   const DIS = BAG.length ? bagInfo().dis : new Map(), RER = BAG.length ? bagInfo().rer : new Map();
-  const head = `<div class="panel-head"><h2 class="hq">Bag${qi(help)}</h2><div class="ev-right"><span class="note">${BAG.length ? BAG.length + (BAG.length === 1 ? " echo" : " echoes") : ""}${RER.size ? `${DOT}<span class="bg-rern">${RER.size} worth a Transducer</span>` : ""}${DIS.size ? `${DOT}<span class="bg-disn">${DIS.size} with nowhere to go</span>` : ""}</span>${DIS.size ? `<button class="btn-sm" data-gdis data-tip="Once you've used ${DIS.size === 1 ? "it" : "them"} as EXP material in the game, take ${DIS.size === 1 ? "it" : "them"} out of here too. Undo brings ${DIS.size === 1 ? "it" : "them"} back.">Remove ${DIS.size === 1 ? "it" : "those " + DIS.size}</button>` : ""}<button class="btn-sm go" data-gadd>Add echo</button></div></div>`;
+  const head = `<div class="panel-head"><h2 class="hq">Bag${qi(help)}</h2><div class="ev-right"><span class="note">${BAG.length ? BAG.length + (BAG.length === 1 ? " echo" : " echoes") : ""}${RER.size ? `${DOT}<span class="bg-rern">${RER.size} worth a Transducer</span>` : ""}${DIS.size ? `${DOT}<span class="bg-disn">${DIS.size} with nowhere to go</span>` : ""}</span>${DIS.size ? `<button class="btn-sm" data-gdis data-tip="Once you've used ${DIS.size === 1 ? "it" : "them"} as EXP material in the game, take ${DIS.size === 1 ? "it" : "them"} out of here too. Undo brings ${DIS.size === 1 ? "it" : "them"} back.">Remove ${DIS.size === 1 ? "it" : "those " + DIS.size}</button>` : ""}<button class="btn-sm ei-open" data-eiopen="bag" data-tip="Paste, drop or pick screenshots of echoes from the game">${EI_CAM}From screenshot</button><button class="btn-sm go" data-gadd>Add echo</button></div></div>`;
   if (!BAG.length) { box.innerHTML = head + `<div class="empty" style="text-align:center">Echoes you own but aren't wearing go here. Add one, and the Swap Finder and Transducer check it too.</div>`; return; }
   bag.sel = Math.max(0, Math.min(BAG.length - 1, bag.sel | 0));
   const F = bagFits(buildCtx()), on = y => DOT + "best on " + esc(y.x.I.name);
@@ -6066,7 +6645,7 @@ function renderBag() {
     const xi = echoByName(q.echo), si = setIconSrc(q.set), f = F[n][0], sel = n === bag.sel;
     const done = q.echo && q.set && q.subs.slice(0, subCap(q)).every(s => s.k && s.v !== "" && s.v != null);
     const dis = DIS.has(n), rr = RER.has(n), dup = bagDups(n).length;
-    return `<div class="bd-slotw ${sel ? "on" : ""}${dis ? " dis" : ""}"><button type="button" class="bd-slot ${xi ? "has" : ""} ${sel ? "on" : ""}" data-gslot="${n}" title="${esc((xi ? xi.n : "Echo " + (n + 1)) + (q.set ? DOT + q.set : "") + (dis ? DOT + "nowhere to go" : ""))}">
+    return `<div class="bd-slotw ${sel ? "on" : ""}${dis ? " dis" : ""}"><button type="button" class="bd-slot ${xi ? "has" : ""} ${sel ? "on" : ""}" data-gslot="${n}"${echoTip(q)} title="${esc((xi ? xi.n : "Echo " + (n + 1)) + (q.set ? DOT + q.set : "") + (dis ? DOT + "nowhere to go" : ""))}">
       ${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">+</span>`}<span class="cost">${q.cost}</span>
       ${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}${done ? "" : `<i class="todo"></i>`}${dup ? `<i class="dupw" aria-label="Possible duplicate">!</i>` : dis ? `<i class="disw" aria-label="Nowhere to go">${DIS_SVG}</i>` : rr ? `<i class="rerw" aria-label="Worth a Transducer">${RER_SVG}</i>` : ""}</button>
       <span class="bg-on">${f ? avatar(avName(f.x.I), f.x.I.q, { title: "Suits " + f.x.I.name + " best" }) : ""}CV ${echoCV(q).toFixed(1)}</span>${f ? gradePill(gradeOf(f.s), on(f)) : `<span class="sim-grade sm none">-</span>`}</div>`;
@@ -6348,7 +6927,7 @@ function renderRare() {
   const subs = x => `<span class="rk-subs">${x.q.subs.filter(s => s.k && parseFloat(s.v) > 0)
     .map(s => `<span class="rk-sub t${tierOf(s.k, num(s.v))}${FT && !x.want[s.k] ? " off" : ""}">${esc(subLabel(s.k))} <b>${fvS(s.k, s.v)}</b></span>`).join("")}</span>`;
   const slot = x => { const xi = echoByName(x.q.echo), si = setIconSrc(x.q.set);
-    return `<span class="bd-slot ${xi ? "has" : ""}">${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">?</span>`}<span class="cost">${x.q.cost}</span>${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</span>`; };
+    return `<span class="bd-slot ${xi ? "has" : ""}"${echoTip(x.q)}>${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">?</span>`}<span class="cost">${x.q.cost}</span>${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</span>`; };
   const ename = x => { const xi = echoByName(x.q.echo); return esc(xi ? xi.n : "Cost " + x.q.cost + " echo"); };
   const who = x => `<span class="rk-who">${avatar(pic(x.I), x.I.q)}<span>${esc(x.I.name)}</span></span>`;
   const odds = x => `<span class="rk-odds"><small>1 in</small> ${fmtOdds(R(x).n)}</span>`;
@@ -6555,7 +7134,7 @@ const bagSave = () => store.set("wuwa.bag", JSON.stringify(BAG));
 Object.values(BUILDS).forEach(b => ((b && b.echoes) || []).forEach(fixVals));
 const buildSave = () => store.set("wuwa.builds", JSON.stringify(BUILDS));
 if (Object.values(BUILDS).map(b => ((b && b.echoes) || []).map(dedupeSubs).some(Boolean)).some(Boolean)) buildSave();
-const bld = { key: "", b: null, safe: true, flash: null };
+const bld = { key: "", b: null, safe: true, flash: null, edit: false };
 function newBuild(name) {
   return { name, wpn: defaultKit(name).wpn, wr: "", el: "", skills: { na: 10, skill: 10, forte: 10, lib: 10, intro: 10 }, stats: {},
            echoes: BUILD_COSTS.map(c => Object.assign(newEcho(c), { set: "" })) };
@@ -7436,7 +8015,7 @@ function renderAdvice() {
     const lines = (x === worst || x.score < .3) ? fix(x) : [];
     const xi = echoByName(x.e.echo), si = setIconSrc(x.e.set);
     return `<div class="adv-echo ${x === worst ? "worst" : ""}">
-      <button type="button" class="bd-slot ${xi ? "has" : ""}" data-aslot="${x.i}" title="Open this echo">${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">${x.e.cost}</span>`}<span class="cost">${x.e.cost}</span>${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</button>
+      <button type="button" class="bd-slot ${xi ? "has" : ""}" data-aslot="${x.i}"${echoTip(x.e)} title="Open this echo">${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">${x.e.cost}</span>`}<span class="cost">${x.e.cost}</span>${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</button>
       <div class="adv-main"><div class="adv-top"><b>${slotName(x)}</b>${x.score < .3 ? `<span class="adv-tag bad">Change this</span>` : x === worst ? `<span class="adv-tag">Weakest</span>` : ""}
         ${x.g8 ? "" : `<span class="adv-num note">substats worth ${pctS(x.worth)}</span>`}</div>
         <div class="adv-bar ${tier(x.score)}" title="${gPct(x.score)}% of the best substats this echo could have for ${esc(name)} (${x.ideal.map(subLabel).join(", ")})"><i style="width:${(x.score * 100).toFixed(1)}%"></i></div>
@@ -7599,7 +8178,7 @@ function renderBuild() {
     <h3 class="hq">Skill levels${qi("Laid out like the game's skill tree. Set each skill's level with - and +. The nodes above a skill are unlocked only once: they count as unlocked, so click any you haven't got yet to turn them off, and the stats and tips leave them out. The upper node needs the one below it.")}</h3>
     <div class="st-wrap"><div class="stree">${SKILLS.map(([k, l, sh]) => { const lv = b.skills[k] || 10; return `<div class="st-col" style="--lk:${LINK[k]}px">${tNode(k, 1, l)}${tNode(k, 0, l)}
       <div class="st-skill"><span class="st-name" title="${esc(l)}"><span class="lg">${l}</span><span class="sm">${sh}</span></span><div class="step">
-      <button type="button" data-step="${k}" data-d="-1" aria-label="Lower ${esc(l)}"${lv <= 1 ? " disabled" : ""}>&minus;</button><b>${lv}</b>
+      <button type="button" data-step="${k}" data-d="-1" aria-label="Lower ${esc(l)}"${lv <= 1 ? " disabled" : ""}>&minus;</button><input class="step-n" type="text" inputmode="numeric" maxlength="2" autocomplete="off" value="${lv}" data-skn="${k}" aria-label="${esc(l)} level (1 to 10)">
       <button type="button" data-step="${k}" data-d="1" aria-label="Raise ${esc(l)}"${lv >= 10 ? " disabled" : ""}>+</button></div></div></div>`; }).join("")}</div></div>`;
   // stats panel (optional, from the Attributes screen)
   const S = b.stats || (b.stats = {});
@@ -7621,13 +8200,13 @@ function renderBuild() {
   const sets = setSummary(b.echoes), cvAll = b.echoes.reduce((a, q) => a + echoCV(q), 0), GR = echoGrades(I, b);
   const slots = b.echoes.map((q, i) => {
     const xi = echoByName(q.echo), si = setIconSrc(q.set), done = q.echo && q.set && q.subs.slice(0, subCap(q)).every(s => s.k && s.v !== "" && s.v != null);
-    return `<div class="bd-slotw ${i === sel ? "on" : ""}"><button type="button" class="bd-slot ${xi ? "has" : ""} ${i === sel ? "on" : ""}" data-slot="${i}" title="${esc((xi ? xi.n : "Echo " + (i + 1)) + (q.set ? DOT + q.set : ""))}">
+    return `<div class="bd-slotw ${i === sel ? "on" : ""}"><button type="button" class="bd-slot ${xi ? "has" : ""} ${i === sel ? "on" : ""}" data-slot="${i}"${echoTip(q)} title="${esc((xi ? xi.n : "Echo " + (i + 1)) + (q.set ? DOT + q.set : ""))}">
       ${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">+</span>`}<span class="cost">${q.cost}</span>
       ${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}${done ? "" : `<i class="todo"></i>`}</button><span>CV ${echoCV(q).toFixed(1)}</span>${gradePill(GR[i]) || `<span class="sim-grade sm none">-</span>`}</div>`;
   }).join("");
   const summary = sets.map(s => s.on + "pc " + s.n).join(DOT);
   // View or Edit (the last one picked; View to start with)
-  const view = store.get("wuwa.echoView") !== "edit";
+  const view = !bld.edit;
   const modeHtml = `<div class="pills ev-mode">${[["view", "View"], ["edit", "Edit"]].map(([v, l]) => `<button type="button" class="pill${(v === "view") === view ? " on" : ""}" data-emode="${v}">${l}</button>`).join("")}</div>`;
   let cards = "";
   if (view) {
@@ -7664,7 +8243,7 @@ function renderBuild() {
   }
   $("bdEchoes").innerHTML = `<div class="panel">
     <div class="panel-head"><h2 class="hq">Echoes${qi((view ? "Click an echo to edit it. Highlighted substats are the ones " + I.name + " wants (their stars are its place in the substat priority), and a value's colour shows how rare that roll is: gold for 1 in 10 or rarer, purple for 1 in 3 or rarer (from the game's published odds). A red main stat isn't the recommended one for that cost.\n\n" : "Click a slot to edit that echo. A dot on a slot means it still misses its echo, Sonata set or a substat. ") + "Set each echo's level in Edit: a substat unlocks every 5 levels, and the main stat values follow the level.\n\nThe grade badge is how close an echo's substats come to the best five for this character: each substat counts its stars in their priority times how rare its roll is (the lowest value counts half, the top one fully, from the game's published odds), against five top rolls of their five best stats. Divine is 80% or more (about 1 echo in 5,000 for a typical DPS), Godly 65% (about 1 in 100), Great 55% (1 in 20), Good 42% (1 in 5), Usable 30%, below that Fodder. Crit has the most stars for almost every DPS so it counts most, but a stat they don't use counts for nothing: double crit with three dead stats is Good at best. Hover a badge for its Crit Value and how many of its substats they want.\n\nThe gems are how lucky the echo is for " + I.name + ": about how many echoes it takes to get the substats they want, rolled this well (only those count). Hover it for the overall odds, the same whoever wears it. Rare is 1 in 100 or rarer, then each tier is 10 times rarer: Very rare 1 in 1,000, Epic 10,000, Legendary 100,000, Mythic 1 million, Unreal 10 million. Its 1 to 3 gems split a tier in thirds, so a 1 in 3M Mythic has 2 gems and a 1 in 1M one has 1. Hover it for the exact odds. A rare echo isn't always a better one: three of their stats at top rolls can be rarer than five average ones, while the grade is how close it comes to their best five.")}</h2>
-      <div class="ev-right"><span class="note">${esc(summary || "No set bonus yet")}${DOT}Crit Value ${cvAll.toFixed(1)}${DOT}<span class="cost-tot ${costSum(b.echoes) > COST_MAX ? "over" : ""}">Cost ${costSum(b.echoes)}/${COST_MAX}</span></span>${modeHtml}</div></div>
+      <div class="ev-right"><span class="note">${esc(summary || "No set bonus yet")}${DOT}Crit Value ${cvAll.toFixed(1)}${DOT}<span class="cost-tot ${costSum(b.echoes) > COST_MAX ? "over" : ""}">Cost ${costSum(b.echoes)}/${COST_MAX}</span></span>${view ? "" : `<button class="btn-sm ei-open" data-eiopen="build" data-tip="Fill the selected slot from a screenshot of the echo in the game">${EI_CAM}From screenshot</button>`}${modeHtml}</div></div>
     ${view ? "" : `<div class="bd-slots">${slots}</div>`}
     ${costSum(b.echoes) > COST_MAX ? `<p class="note warn" style="margin:0 0 12px">These echoes cost ${costSum(b.echoes)}, over the ${COST_MAX} the game allows. Swap one for a cheaper echo.</p>` : ""}
     ${setWaste(setCounts(setPieces(b.echoes))).concat(dupWarn(b.echoes)).map(w => `<p class="note warn" style="margin:0 0 12px">${esc(w)}</p>`).join("")}
@@ -7851,21 +8430,21 @@ $("view-build").addEventListener("click", e => {
   }
   const em = e.target.closest("[data-emode]");
   if (em) {
-    if ((store.get("wuwa.echoView") !== "edit") === (em.dataset.emode === "view")) return;
-    store.set("wuwa.echoView", em.dataset.emode); renderBuild();
+    if (!bld.edit === (em.dataset.emode === "view")) return;
+    bld.edit = em.dataset.emode === "edit"; renderBuild();
     popIn($("bdEchoes").querySelectorAll(".ev-card, .bd-slotw, .bd-edit"), $("bdEchoes"));
     return;
   }
   const ee = e.target.closest("[data-eedit]");
   if (ee) {   // View: open that echo in Edit
-    bld.slot = +ee.dataset.eedit; store.set("wuwa.echoView", "edit"); renderBuild();
+    bld.slot = +ee.dataset.eedit; bld.edit = true; renderBuild();
     popIn($("bdEchoes").querySelectorAll(".bd-slotw, .bd-edit"), $("bdEchoes"));
     replayClass($("bdEchoes").querySelector(`.bd-slot[data-slot="${bld.slot}"]`), "ping");
     return;
   }
   const as = e.target.closest("[data-aslot]");
   if (as) {   // a recommendation's echo: open it in the editor above
-    bld.slot = +as.dataset.aslot; store.set("wuwa.echoView", "edit"); renderBuild();
+    bld.slot = +as.dataset.aslot; bld.edit = true; renderBuild();
     $("bdEchoes").scrollIntoView({ behavior: REDUCED ? "auto" : "smooth", block: "start" });
     replayClass($("bdEchoes").querySelector(`.bd-slot[data-slot="${bld.slot}"]`), "ping");
     return;
@@ -7890,10 +8469,7 @@ $("view-build").addEventListener("click", e => {
   const st = e.target.closest("[data-step]");
   if (st) {   // skill level -/+ : only the stepper and the card change
     const k = st.dataset.step, lv = Math.max(1, Math.min(10, (bld.b.skills[k] || 10) + +st.dataset.d)), box = st.parentElement;
-    bld.b.skills[k] = lv; BUILDS[bld.key] = bld.b; buildSave();
-    box.querySelector("b").textContent = lv; replayClass(box.querySelector("b"), "bump");
-    box.querySelectorAll("button").forEach(x => { x.disabled = +x.dataset.d < 0 ? lv <= 1 : lv >= 10; });
-    drawBuildSoon(); return;
+    skillSet(box.querySelector(".step-n"), lv, true); return;
   }
   const c = e.target.closest("[data-bclear]");
   if (!c) return;   // clears at once; the bar at the bottom can bring it back
@@ -7905,6 +8481,30 @@ $("view-build").addEventListener("click", e => {
     b.echoes[i] = JSON.parse(old); buildSave();
     if (bld.key === key) { bld.b = b; bld.slot = i; renderBuild(); }
   });
+});
+// skill levels can also be typed in: 1 to 10, saved as soon as it's a real level; arrow keys step it
+function skillSet(inp, lv, final) {
+  const k = inp.dataset.skn, box = inp.parentElement;
+  lv = Math.max(1, Math.min(10, Math.round(lv) || 1));
+  if ((bld.b.skills[k] || 10) !== lv) { bld.b.skills[k] = lv; BUILDS[bld.key] = bld.b; buildSave(); drawBuildSoon(); }
+  if (final) { if (inp.value !== String(lv)) inp.value = lv; replayClass(inp, "bump"); }
+  box.querySelectorAll("button").forEach(x => { x.disabled = +x.dataset.d < 0 ? lv <= 1 : lv >= 10; });
+}
+$("view-build").addEventListener("input", e => {
+  const t = e.target; if (!t.matches || !t.matches(".step-n")) return;
+  const v = t.value.replace(/D/g, "").slice(0, 2); if (v !== t.value) t.value = v;
+  const n = +v; if (v && n >= 1 && n <= 10) skillSet(t, n, false);
+});
+$("view-build").addEventListener("focusin", e => { if (e.target.matches && e.target.matches(".step-n")) setTimeout(() => e.target.select(), 0); });
+$("view-build").addEventListener("focusout", e => {
+  const t = e.target; if (!t.matches || !t.matches(".step-n")) return;
+  skillSet(t, t.value === "" ? (bld.b.skills[t.dataset.skn] || 10) : +t.value, true);
+});
+$("view-build").addEventListener("keydown", e => {
+  const t = e.target; if (!t.matches || !t.matches(".step-n")) return;
+  if (e.key === "Enter") { e.preventDefault(); t.blur(); }
+  else if (e.key === "Escape") { t.value = bld.b.skills[t.dataset.skn] || 10; t.blur(); }
+  else if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); skillSet(t, (bld.b.skills[t.dataset.skn] || 10) + (e.key === "ArrowUp" ? 1 : -1), true); t.select(); }
 });
 $("bdReset").onclick = async () => {
   const name = (buildInfo() || {}).name || "this resonator";
@@ -8811,35 +9411,1176 @@ document.addEventListener("click", e => {
 });
 
 // ================================================================== page tabs
-const VIEWS = ["home", "tracker", "planner", "collection", "echoes", "teams", "build"];
+// ================================================================== Extras: WuWa Wrapped, Convene Simulator, Achievements
+const EX_TABS = [["wrap", "WuWa Wrapped"], ["sim", "Convene Simulator"], ["ach", "Achievements"]];
+const ex = { t: EX_TABS.some(x => x[0] === store.get("wuwa.exTab")) ? store.get("wuwa.exTab") : "wrap", y: "", sig: "" };
+const pickOne = l => l[Math.floor(Math.random() * l.length)];
+const byTime = (a, b) => a.t < b.t ? -1 : a.t > b.t ? 1 : a.type - b.type || a.idx - b.idx;
+const ymd = t => { const m = /(\d{4})-(\d\d)-(\d\d)/.exec(t || ""); return m ? `${MON[+m[2] - 1]} ${+m[3]}, ${m[1]}` : ""; };
+const portrait = n => { const a = ART[n] || ICONS[n]; return a ? (DATA && DATA.thumbs && DATA.thumbs[a]) || a : ""; };
+const ex3 = n => n.length > 1 ? n.slice(0, -1).join(", ") + " and " + n[n.length - 1] : n[0] || "";
+function exGo(t) {
+  if (ex.t === t) return;
+  ex.t = t; store.set("wuwa.exTab", t); renderExtras(true);
+}
+function renderExtras(fresh) {
+  const box = $("exBody"); if (!box) return;
+  $("exTabs").querySelectorAll(".pill").forEach(b => b.classList.toggle("on", b.dataset.t === ex.t));
+  const sig = ex.t + "|" + ex.y + "|" + allRows.length;
+  fresh = fresh || ex.sig !== sig; ex.sig = sig;
+  if (ex.t !== "ach") ach.fresh = null;
+  if (ex.t === "sim") renderConv(fresh); else if (ex.t === "ach") renderAch(fresh); else renderWrap(fresh);
+  achDot();
+}
+
+// ---------------------------------------------------------------- WuWa Wrapped: one year of your pulls, builds and luck
+const wrapYears = () => [...new Set(allRows.map(r => String(r.t).slice(0, 4)).filter(y => /^\d{4}$/.test(y)))].sort().reverse();
+// the Convene title: how much you pulled, and how lucky it went
+const WRAP_SIZE = [[1500, "Tidal Wave"], [600, "Storm Chaser"], [200, "Wave Rider"], [0, "Calm Waters"]];
+function wrapStats(y) {
+  const rows = allRows.filter(r => String(r.t).startsWith(y)).sort(byTime);
+  const fives = rows.filter(r => r.q === 5), fours = rows.filter(r => r.q === 4);
+  const fifty = fives.filter(f => f.status === "won" || f.status === "lost");
+  let st = 0, best = 0; fifty.forEach(f => { if (f.status === "won") { st++; best = Math.max(best, st); } else st = 0; });
+  const byMonth = Array(12).fill(0), byDay = {};
+  rows.forEach(r => { byMonth[+String(r.t).slice(5, 7) - 1]++; const d = String(r.t).slice(0, 10); byDay[d] = (byDay[d] || 0) + 1; });
+  const bigDay = Object.entries(byDay).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0] || null;
+  const lucky = fives.slice().sort((a, b) => a.pity - b.pity || byTime(a, b))[0] || null;
+  const slow = fives.slice().sort((a, b) => b.pity - a.pity || byTime(a, b))[0] || null;
+  const c4 = {}; fours.filter(r => /resonator/i.test(r.k)).forEach(r => { c4[r.n] = (c4[r.n] || 0) + 1; });
+  const fav4 = Object.entries(c4).sort((a, b) => b[1] - a[1])[0] || null;
+  // luck on the Featured Resonator banner this year, from the pity and guarantee it had when the year started
+  let luck = null;
+  const p1 = pools.find(p => p.type === FEATURED_RES);
+  if (p1) {
+    const inY = p1.rows.filter(r => String(r.t).startsWith(y));
+    if (inY.length) {
+      let pity = 0, guar = false;
+      for (const r of p1.rows) { if (String(r.t).slice(0, 4) >= y) break; pity++; if (r.q === 5) { pity = 0; guar = r.status === "lost"; } }
+      luck = luckPct(inY.length, inY.filter(r => r.q === 5 && r.status !== "lost").length, false, Math.min(HARD5 - 1, pity), guar);
+    }
+  }
+  let top = null;
+  if (y === srvNow().slice(0, 4)) try { Object.values(gradedCtx()).forEach(x => { if (!top || x.use > top.use) top = x; }); } catch (e) { }
+  const ach = achList().filter(a => a.on && String(a.date).startsWith(y));
+  const size = WRAP_SIZE.find(s => rows.length >= s[0])[1];
+  return { y, rows, n: rows.length, fives, fours, won: fifty.filter(f => f.status === "won").length, lost: fifty.filter(f => f.status === "lost").length,
+    fifty, best, byMonth, bigDay, lucky, slow, fav4, luck, top, ach, title: (luck != null ? (luckWord(luck) === "Average" ? "Steady" : luckWord(luck)) + " " : "") + size,
+    avg: fives.length ? fives.reduce((a, f) => a + f.pity, 0) / fives.length : null };
+}
+function renderWrap(fresh) {
+  const box = $("exBody"), Y = wrapYears();
+  if (!Y.length) { box.innerHTML = `<div class="panel"><p class="note" style="margin:0">No pulls yet: your year in review appears once the tracker has your Convene history.</p></div>`; return; }
+  if (!Y.includes(ex.y)) ex.y = Y.includes(srvNow().slice(0, 4)) ? srvNow().slice(0, 4) : Y[0];
+  const S = wrapStats(ex.y), me = profCur();
+  achFlag("wrapped");
+  const days = Math.round(S.n * 160 / 60);
+  const card = (cls, head, body) => `<div class="wr-card ${cls}"><div class="wr-h">${head}</div>${body}</div>`;
+  const hero = (r, lbl, sub) => r ? `<div class="wr-hero">${portrait(r.n) ? `<img src="${esc(portrait(r.n))}" alt="">` : ""}<div class="wr-hero-t"><b>${esc(r.n)}</b><span>${lbl}</span><small>${sub}</small></div></div>` : `<p class="note">No 5${STAR} this year.</p>`;
+  const mMax = Math.max(1, ...S.byMonth), mTop = S.byMonth.indexOf(Math.max(...S.byMonth));
+  const cards = [
+    card("wide haul", `Your 5${STAR} haul<span class="wr-n wr-num">${S.fives.length}</span>`,
+      S.fives.length ? `<div class="wr-avs">${S.fives.map(f => avatar(f.n, 5, { pity: f.pity, spark: f.status === "won", title: `${f.n}\n${f.t}\nPity ${f.pity}${f.status === "lost" ? DOT + "lost 50/50" : f.status === "won" ? DOT + "won 50/50" : ""}` })).join("")}</div>
+        ${S.avg != null ? `<p class="wr-foot">A 5${STAR} every <b class="wr-num">${S.avg.toFixed(1)}</b> pulls on average</p>` : ""}` : `<p class="note">No 5${STAR} this year yet.</p>`),
+    card("luck", "Luckiest pull", hero(S.lucky, S.lucky ? `at pity <b>${S.lucky.pity}</b>` : "", S.lucky ? esc(ymd(S.lucky.t)) : "")),
+    card("slow", "Longest wait", hero(S.slow, S.slow ? `at pity <b>${S.slow.pity}</b>` : "", S.slow ? esc(ymd(S.slow.t)) : "")),
+    card("coin", "Your 50/50s", S.fifty.length ? `<div class="wr-big"><span class="t-good wr-num">${S.won}</span><i>won</i><span class="t-bad wr-num">${S.lost}</span><i>lost</i></div>
+      <div class="wr-coins">${S.fifty.map((f, i) => `<i class="${f.status}" style="--i:${i}" data-tip="${esc(f.n + DOT + (f.status === "won" ? "won" : "lost") + DOT + ymd(f.t))}"></i>`).join("")}</div>
+      <p class="wr-foot">Longest win streak: <b>${S.best}</b></p>` : `<p class="note">No 50/50s this year.</p>`),
+    card("wide month", "Busiest month", `<div class="wr-bars">${S.byMonth.map((v, i) => `<div class="wr-bar${i === mTop && v ? " top" : ""}" data-tip="${esc(MON[i] + DOT + fmt(v) + " pulls")}"><i style="--h:${(v / mMax * 100).toFixed(1)}%;--i:${i}"></i><span>${MON[i].slice(0, 1)}</span></div>`).join("")}</div>
+      <p class="wr-foot">${S.byMonth[mTop] ? `<b>${MON[mTop]}</b> with ${fmt(S.byMonth[mTop])} pulls` : ""}${S.bigDay ? `${DOT}biggest day <b>${esc(ymd(S.bigDay[0]))}</b> (${fmt(S.bigDay[1])})` : ""}</p>`),
+    card("pct", "Your luck", S.luck != null ? `<div class="wr-pct"><b class="wr-num">${Math.round(S.luck * 100)}%</b><span>luckier than other players on the Featured Resonator banner this year</span></div>
+      <div class="track"><i style="width:${(S.luck * 100).toFixed(1)}%"></i></div><p class="wr-foot"><b>${luckWord(S.luck)}</b>${qi("Out of every player who made the same Featured Resonator pulls this year, starting from the pity you had on January 1, the share who got fewer featured 5" + STAR + "s than you. From the official odds.")}</p>`
+      : `<p class="note">No Featured Resonator pulls this year.</p>`),
+    S.fav4 ? card(S.top ? "fav" : "wide fav", `Most loyal 4${STAR}`, hero({ n: S.fav4[0] }, `came home <b>${S.fav4[1]}</b> time${S.fav4[1] === 1 ? "" : "s"}`, "")) : "",
+    S.top ? card("build", "Best-built right now", hero({ n: S.top.I.name }, `echoes graded <b>${gradeOf(S.top.use)[0]}</b>`, `${gPct(S.top.use)}% of ideal`)) : "",
+    card("wide achw", `Achievements this year<span class="wr-n wr-num">${S.ach.length}</span>`, S.ach.length ? `<div class="wr-badges">${S.ach.slice(0, 8).map(a => achBadge(a, true)).join("")}</div>` : `<p class="note">None yet this year.</p>`)
+  ].join("");
+  box.innerHTML = `<div class="wr-top">${Y.length > 1 ? `<div class="pills" id="wrYears">${Y.map(y => `<button class="pill${y === ex.y ? " on" : ""}" data-wy="${y}">${y}</button>`).join("")}</div>` : "<span></span>"}
+      <button class="btn-pri" id="wrPng" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>Save as picture</button></div>
+    <div class="wr-cover">
+      <div class="wr-glow"></div>
+      <div class="wr-cover-t"><span class="wr-kick">WuWa Wrapped</span><h2><span class="wr-num">${S.y}</span></h2><p>${esc(profLabel(me))}${DOT}<b>${esc(S.title)}</b></p></div>
+      <div class="wr-stats">
+        <div><b class="wr-num">${fmt(S.n)}</b><span>Convenes</span></div>
+        <div><b class="wr-num">${fmt(S.n * 160)}</b><span>Astrites${qi("What those pulls are worth in Astrites (160 each), whatever you paid with. That's about " + fmt(days) + " days of daily activity Astrites.")}</span></div>
+        <div><b class="wr-num g">${S.fives.length}</b><span>5${STAR} pulls</span></div>
+        <div><b class="wr-num p">${S.fours.length}</b><span>4${STAR} pulls</span></div>
+      </div>
+    </div>
+    <p class="note wr-png-note" id="wrNote"></p>
+    <div class="wr-grid">${cards}</div>`;
+  if (fresh) { playMotion(box, null); popIn(box.querySelectorAll(".wr-cover, .wr-card")); }
+  box.querySelectorAll("[data-wy]").forEach(b => b.onclick = () => { ex.y = b.dataset.wy; renderExtras(true); });
+  $("wrPng").onclick = () => wrapPng(S);
+  const g = box.querySelector(".wr-grid"); wrFill(g);
+  if (!wrFill.ro) wrFill.ro = new ResizeObserver(() => { const x = $("exBody") && $("exBody").querySelector(".wr-grid"); if (x) wrFill(x); });
+  wrFill.ro.disconnect(); wrFill.ro.observe(g);
+}
+// every row of the Wrapped grid ends flush: a card that would leave a gap stretches to the end of its row
+function wrFill(g) {
+  const n = getComputedStyle(g).gridTemplateColumns.split(" ").filter(Boolean).length || 1;
+  let left = n, last = null;
+  const span = (c, k) => { c.dataset.sp = k; c.style.gridColumn = "span " + k; };
+  [...g.children].forEach(c => {
+    const w = Math.min(c.classList.contains("wide") ? 2 : 1, n);
+    if (w > left && last) { span(last, +last.dataset.sp + left); left = n; }
+    span(c, w); left -= w; last = c;
+    if (!left) left = n;
+  });
+  if (last && left < n) span(last, +last.dataset.sp + left);
+}
+// the shareable picture: 1080 x 1350, dark in every theme like the build card
+async function wrapPng(S) {
+  const W = 1080, H = 1350, cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  const ctx = cv.getContext("2d"), F = CARD_FONT, me = profCur();
+  const five = S.fives.slice(-18), got = await Promise.all(five.map(f => cardImage(ICONS[f.n] || resPic(f.n))));
+  if (got.some(r => !r.safe)) { $("wrNote").textContent = "Run the script once more so the pictures are ready for the picture (it saves a copy the page is allowed to export)."; return; }
+  const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, "#0c1020"); g.addColorStop(.55, "#151230"); g.addColorStop(1, "#1d1426");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  const glow = (x, y, r, c) => { const rg = ctx.createRadialGradient(x, y, 0, x, y, r); rg.addColorStop(0, c); rg.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H); };
+  glow(900, 120, 520, "rgba(255,200,60,.22)"); glow(120, 1200, 560, "rgba(170,110,255,.18)");
+  ctx.textBaseline = "alphabetic"; ctx.fillStyle = "#ffd25a"; ctx.font = `800 30px ${F}`;
+  ctx.fillText("WUWA WRAPPED", 72, 118);
+  ctx.fillStyle = "#fff"; ctx.font = `900 190px ${F}`; ctx.fillText(S.y, 64, 300);
+  ctx.font = `600 36px ${F}`; ctx.fillStyle = "rgba(255,255,255,.75)"; ctx.fillText(profLabel(me), 72, 362);
+  ctx.font = `800 36px ${F}`; const tw = ctx.measureText(S.title).width;
+  ctx.fillStyle = "rgba(255,210,90,.16)"; rRect(ctx, 72, 392, tw + 48, 60, 30); ctx.fill();
+  ctx.fillStyle = "#ffd25a"; ctx.fillText(S.title, 96, 434);
+  const stats = [[fmt(S.n), "Convenes"], [fmt(S.n * 160), "Astrites"], [String(S.fives.length), "5\u2726 pulls"],
+    [S.fifty.length ? S.won + " - " + S.lost : "-", "50/50 won - lost"], [S.luck != null ? Math.round(S.luck * 100) + "%" : "-", "luckier than others"], [S.lucky ? String(S.lucky.pity) : "-", "luckiest pity"]];
+  stats.forEach(([v, l], i) => {
+    const x = 72 + (i % 3) * 320, y = 520 + Math.floor(i / 3) * 190;
+    ctx.fillStyle = "rgba(255,255,255,.06)"; rRect(ctx, x, y, 296, 160, 22); ctx.fill();
+    ctx.fillStyle = i === 2 ? "#ffd25a" : "#fff"; ctx.font = `800 ${v.length > 7 ? 50 : 62}px ${F}`; ctx.fillText(v, x + 28, y + 88);
+    ctx.fillStyle = "rgba(255,255,255,.62)"; ctx.font = `600 26px ${F}`; ctx.fillText(l, x + 28, y + 130);
+  });
+  ctx.fillStyle = "rgba(255,255,255,.85)"; ctx.font = `800 30px ${F}`; ctx.fillText(!five.length ? "No 5\u2726 this year" : S.fives.length > five.length ? "Your 5\u2726 haul (latest " + five.length + " of " + S.fives.length + ")" : "Your 5\u2726 haul", 72, 958);
+  five.forEach((f, i) => {
+    const s = 96, x = 72 + (i % 9) * 106, y = 990 + Math.floor(i / 9) * 128, im = got[i] && got[i].img;
+    ctx.save(); ctx.beginPath(); ctx.arc(x + s / 2, y + s / 2, s / 2, 0, Math.PI * 2); ctx.closePath();
+    ctx.fillStyle = "#2a2440"; ctx.fill(); ctx.clip(); if (im) ctx.drawImage(im, x, y, s, s); ctx.restore();
+    ctx.lineWidth = 4; ctx.strokeStyle = f.status === "lost" ? "rgba(255,255,255,.35)" : "#ffd25a"; ctx.beginPath(); ctx.arc(x + s / 2, y + s / 2, s / 2 - 2, 0, Math.PI * 2); ctx.stroke();
+    const t = String(f.pity); ctx.font = `800 22px ${F}`; const bw = ctx.measureText(t).width + 18;
+    ctx.fillStyle = f.pity <= 40 ? "#3fae6a" : f.pity <= 65 ? "#c79a1c" : "#c8503c"; rRect(ctx, x + s - bw + 6, y + s - 26, bw, 30, 15); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.fillText(t, x + s - bw + 15, y + s - 4);
+  });
+  ctx.fillStyle = "rgba(255,255,255,.45)"; ctx.font = `600 24px ${F}`; ctx.fillText("WuWa Companion", 72, H - 56);
+  try {
+    cv.toBlob(blob => {
+      if (!blob) return;
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "WuWa Wrapped " + S.y + ".png";
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    }, "image/png");
+    $("wrNote").textContent = "";
+  } catch (err) { $("wrNote").textContent = "The browser blocked the export: run the script once more so the pictures are ready."; }
+}
+function rRect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+
+// ---------------------------------------------------------------- Convene Simulator: the official odds, play money only
+const SIM_B = [[1, "Featured Resonator"], [2, "Featured Weapon"], [3, "Standard Resonator Convene"]];
+const sim = { b: 1, feat: "", from: "mine", res: [], hist: [] };
+function simReset() {
+  const p = sim.from === "mine" ? pools.find(x => x.type === sim.b) : null;
+  Object.assign(sim, { pity: p ? Math.min(HARD5 - 1, p.p5) : 0, p4: p ? Math.min(9, p.p4) : 0, guar: !!(p && sim.b === FEATURED_RES && p.guaranteed), n: 0, f5: 0, fw: 0, f4: 0, res: [], hist: [], dbl: 0, tens: 0, multi5: 0 });
+  sim.start = { pity: sim.pity, guar: sim.guar };
+}
+function simPool() {
+  const L = liveBanners(sim.b === 3 ? 0 : sim.b), W = Object.values(weaponTable());
+  const feats = uniqNames(L.flatMap(b => arr(b.five))), up4 = uniqNames(L.flatMap(b => arr(b.four)));
+  if (!feats.includes(sim.feat)) sim.feat = feats[0] || "";
+  const histW4 = uniqNames(allRows.filter(r => r.q === 4 && !/resonator/i.test(r.k)).map(r => r.n));
+  const w4 = histW4.length ? histW4 : W.filter(w => w.q === 4).map(w => w.n), w3 = W.filter(w => w.q === 3).map(w => w.n);
+  return { feats, up4, all4: sim.b === 2 ? w4 : FOUR_STAR_RES.concat(w4), w3: w3.length ? w3 : ["3" + STAR + " weapon"] };
+}
+function simOne(P) {
+  sim.pity++; sim.p4++; sim.n++;
+  if (Math.random() < rate5(sim.pity)) {
+    let n, feat = sim.b !== 3;
+    if (sim.b === 1) { if (sim.guar || Math.random() < .5) { n = sim.feat || "Featured 5" + STAR; sim.guar = false; } else { n = pickOne(STANDARD_5); feat = false; sim.guar = true; } }
+    else if (sim.b === 2) n = sim.feat || "Featured weapon";
+    else n = pickOne(STANDARD_5);
+    const r = { n, q: 5, pity: sim.pity, feat, w: sim.b === 2, no: sim.n };
+    sim.f5++; if (feat || sim.b === 3) sim.fw++; sim.hist.push(r); sim.pity = 0; sim.p4 = 0;
+    if (r.pity <= 10) achFlag("simLucky");
+    return r;
+  }
+  if (sim.p4 >= 10 || Math.random() < .06) {
+    const n = P.up4.length && Math.random() < .5 ? pickOne(P.up4) : pickOne(P.all4);
+    sim.p4 = 0; sim.f4++;
+    return { n, q: 4, w: !FOUR_STAR_RES.includes(n), no: sim.n };
+  }
+  return { n: pickOne(P.w3), q: 3, w: true, no: sim.n };
+}
+const simTens = () => { try { return Object.assign({ t: 0, d: 0, best: 0 }, JSON.parse(store.get("wuwa.simTens") || "{}")); } catch (e) { return { t: 0, d: 0, best: 0 }; } };
+const MULTI_WORD = ["", "", "Double", "Triple", "Quadruple", "Quintuple", "Sextuple", "Septuple", "Octuple", "Nonuple", "Decuple"];
+// one ten-pull's results: counts a double (or more) and the featured-then-standard order
+function simTen(ten, T) {
+  const F5 = ten.filter(r => r.q === 5), f = F5.length;
+  const both = f >= 2 && sim.b === 1 && F5.some((r, i) => r.feat && F5.slice(i + 1).some(x => !x.feat));
+  T.t++; sim.tens = (sim.tens || 0) + 1;
+  if (f >= 2) { T.d++; sim.dbl = (sim.dbl || 0) + 1; T.best = Math.max(T.best || 0, f); achFlag("simDbl"); if (f >= 3) achFlag("simTri"); if (f >= 4) achFlag("simQuad"); }
+  if (both) achFlag("simBoth");
+  if (f >= 2 && f >= sim.multi5) { sim.multi5 = f; sim.both = sim.both || both; }
+}
+function simPull(k) {
+  const P = simPool(), out = [], T = simTens();
+  sim.multi5 = 0; sim.both = false;
+  if (k === "until") {
+    // ten at a time, like in the game, until the ten-pull that brings the one you want
+    const want = () => out.some(r => r.q === 5 && (r.feat || sim.b === 3));
+    for (let i = 0; i < 2 * HARD5 / 10 + 1 && !want(); i++) { const ten = []; for (let j = 0; j < 10; j++) ten.push(simOne(P)); out.push(...ten); simTen(ten, T); }
+    sim.res = out.filter(r => r.q >= 4).slice(-20); sim.until = out.length;
+  } else {
+    for (let i = 0; i < k; i++) out.push(simOne(P)); sim.res = out; sim.until = 0;
+    if (k === 10) simTen(out, T);
+  }
+  store.set("wuwa.simTens", JSON.stringify(T));
+  renderConv(false, true);
+}
+function renderConv(fresh, reveal) {
+  const box = $("exBody"), P = simPool();
+  const key = sim.b + "|" + sim.from + "|" + allRows.length;   // a new banner, start or pull history starts over
+  if (sim.key !== key) { sim.key = key; simReset(); }
+  const lp = sim.n ? luckPct(sim.n, sim.fw, sim.b !== FEATURED_RES, sim.start.pity, sim.start.guar, true) : null;
+  const tile = (l, v, c, sub) => `<div class="tile"><span class="l">${l}</span><b class="v${c ? " " + c : ""}${/^[d,./% -]+$/.test(v) ? "" : " txt"}">${v}</b>${sub ? `<span class="s">${sub}</span>` : ""}</div>`;
+  const fiveWord = sim.b === 3 ? "5" + STAR : "featured 5" + STAR;
+  const help = "Play money only: nothing here touches your pulls, pity or Astrites.\n\nThe same odds as the game's Convene rules: 0.8% a pull for a 5" + STAR + " (1.8% on average with soft pity, one by pull 80), 6% for a 4" + STAR + " (one every 10 pulls at most), and on the Featured Resonator banner a 50/50 for the featured one, guaranteed after a loss. Half the 4" + STAR + "s are the banner's featured ones.";
+  const card = (r, i) => `<div class="sim-card q${r.q}${r.feat === false && r.q === 5 ? " off" : ""}" style="--i:${i}">
+      <div class="sim-in"><div class="sim-back"><span>${STAR}</span></div>
+        <div class="sim-front">${portrait(r.n) ? `<img class="${r.w ? "wp" : ""}" src="${esc(portrait(r.n))}" alt="" loading="lazy">` : `<span class="sim-ph">${STAR}</span>`}
+          <div class="sim-cap"><span class="sim-st">${STAR.repeat(r.q)}</span><b>${esc(r.n)}</b>${r.q === 5 ? `<small>pity ${r.pity}${r.q === 5 && r.feat === false ? DOT + "lost 50/50" : ""}</small>` : ""}</div></div></div></div>`;
+  const best = sim.res.reduce((a, r) => Math.max(a, r.q), 0);
+  box.innerHTML = `<div class="panel sim-panel">
+    <div class="panel-head"><h2 class="hq">Convene Simulator${qi(help)}</h2>
+      <div class="sim-opts">${csel('id="simB" aria-label="Banner"', SIM_B.map(([v, l]) => [String(v), l]), String(sim.b), { cls: "sim-dd" })}
+        ${sim.b !== 3 && P.feats.length > 1 ? csel('id="simF" aria-label="Featured"', P.feats.map(n => [n, n]), sim.feat, { cls: "sim-dd", icon: v => ICONS[v] || resPic(v) }) : ""}
+        <div class="pills" id="simFrom">${[["mine", "Your pity"], ["fresh", "From 0"]].map(([v, l]) => `<button class="pill${sim.from === v ? " on" : ""}" data-sf="${v}">${l}</button>`).join("")}</div></div></div>
+    <div class="sim-stage${reveal && best === 5 ? " gold" : reveal && best === 4 ? " purple" : ""}" id="simStage">
+      ${sim.res.length ? `${sim.until ? `<p class="sim-sum">It took <b>${sim.until / 10}</b> ten-pull${sim.until === 10 ? "" : "s"} (${fmt(sim.until)} pulls, ${fmt(sim.until * 160)} Astrites). The 4${STAR} and 5${STAR} ones:</p>` : ""}
+        ${reveal && sim.multi5 ? `<div class="sim-dbl" style="--d:${(260 + sim.res.length * 110 + 300) / 1000}s"><span>${STAR.repeat(sim.multi5)}</span>${MULTI_WORD[sim.multi5]} 5${STAR}!${sim.both ? `<small>Next 5${STAR} guaranteed</small>` : ""}</div>` : ""}
+        <div class="sim-cards${sim.res.length < 5 ? " few" : ""}${reveal ? " flip" : " shown"}" style="--n:${Math.min(5, sim.res.length)}">${sim.res.map(card).join("")}</div>`
+      : `<div class="sim-empty"><span>${STAR}</span><p>Pick a banner and Convene. Your real pity is the starting point unless you pick From 0.</p></div>`}
+    </div>
+    <div class="sim-btns"><button class="btn-sm" type="button" data-sp="1">Convene &times;1</button><button class="btn-pri" type="button" data-sp="10">Convene &times;10</button>
+      <button class="btn-sm" type="button" data-sp="until">Until a ${fiveWord}</button><span class="sim-gap"></span><button class="btn-sm" type="button" data-sp="reset">Start over</button></div>
+    <div class="sim-tiles" style="--c:${sim.b === 1 ? 4 : 3}">${tile("Convenes", fmt(sim.n), "", fmt(sim.n * 160) + " Astrites")}${(() => { const T = simTens(); return tile("Double 5" + STAR + qi("Ten-pulls with two or more 5" + STAR + "s: " + sim.dbl + " of " + sim.tens + " this session.\n\nAll-time here: " + T.d + " of " + fmt(T.t) + " ten-pulls" + (T.best > 2 ? ", best " + T.best + " in one" : "") + ".\n\nOver many pulls about 1 ten-pull in 170 has two or more (0.6%). From low pity it's about 1 in 360; near soft pity about 1 in 20."), String(sim.dbl || 0), sim.dbl ? "g" : ""); })()}${tile(sim.b === 3 ? "5" + STAR : "Featured 5" + STAR, String(sim.fw), "g")}
+      ${sim.b === 1 ? tile("Lost 50/50s", String(sim.f5 - sim.fw)) : ""}${tile("4" + STAR, String(sim.f4), "p")}${tile("5" + STAR + " pity", sim.pity + "/" + HARD5)}
+      ${sim.b === 1 ? tile("Next 5" + STAR, sim.guar ? "Guaranteed" : "50/50") : ""}${tile("Luckier than" + qi("Out of every player who made these same pulls from the same pity, the share who'd get fewer " + fiveWord + "s, from the official odds."), lp == null ? "-" : Math.round(lp * 100) + "%")}</div>
+    ${sim.hist.length ? `<h3 class="pn-h">This session's 5${STAR}s${sim.hist.length > 40 ? `<small class="sim-more">latest 40 of ${fmt(sim.hist.length)}</small>` : ""}</h3><div class="sim-hist">${sim.hist.slice(-40).map(r => `<span class="sim-h${r.feat || sim.b === 3 ? "" : " off"}">${ICONS[r.n] || resPic(r.n) ? `<img src="${esc(ICONS[r.n] || resPic(r.n))}" alt="">` : ""}<b>${esc(r.n)}</b><small>pull ${r.no}${DOT}pity ${r.pity}</small></span>`).join("")}</div>` : ""}
+  </div>`;
+  if (fresh) popIn(box.querySelectorAll(".sim-panel"));
+  if (reveal) {
+    const cs = box.querySelector(".sim-cards");
+    if (cs && !REDUCED) { cs.onclick = () => cs.classList.add("shown"); setTimeout(() => cs.classList.add("shown"), 260 + sim.res.length * 110 + 700); }
+    else if (cs) cs.classList.add("shown");
+  }
+  box.querySelectorAll("[data-sp]").forEach(b => b.onclick = () => {
+    const k = b.dataset.sp, y0 = b.getBoundingClientRect().top;
+    if (k === "reset") { simReset(); renderConv(false); } else simPull(k === "until" ? k : +k);
+    const nb = $("exBody").querySelector(`[data-sp="${k}"]`);
+    if (nb) { const dy = nb.getBoundingClientRect().top - y0; if (Math.abs(dy) > .5) window.scrollTo({ top: scrollY + dy, behavior: "instant" }); nb.focus({ preventScroll: true }); }
+  });
+  box.querySelectorAll("[data-sf]").forEach(b => b.onclick = () => { if (sim.from === b.dataset.sf) return; sim.from = b.dataset.sf; renderConv(false); });
+}
+$("exBody").addEventListener("change", e => {
+  if (e.target.id === "simB") { sim.b = +e.target.value; renderConv(false); }
+  else if (e.target.id === "simF") { sim.feat = e.target.value; simReset(); renderConv(false); }
+});
+
+// ---------------------------------------------------------------- Achievements: worked out from your pulls, collection, builds and teams
+const ACH_ICON = {
+  pull: '<path d="M12 2.5c.8 4.4 4.1 7.7 8.5 8.5-4.4.8-7.7 4.1-8.5 8.5-.8-4.4-4.1-7.7-8.5-8.5 4.4-.8 7.7-4.1 8.5-8.5Z"/>',
+  luck: '<path d="M12 12c-2.6-1-4.6-3.2-4.6-5.4A2.6 2.6 0 0 1 12 5a2.6 2.6 0 0 1 4.6 1.6c0 2.2-2 4.4-4.6 5.4Zm0 0c1 2.6 3.2 4.6 5.4 4.6A2.6 2.6 0 0 0 19 12a2.6 2.6 0 0 0-1.6-4.6M12 12c-1 2.6-3.2 4.6-5.4 4.6A2.6 2.6 0 0 1 5 12a2.6 2.6 0 0 1 1.6-4.6M12 12v9.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>',
+  sad: '<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="10" r="1.3"/><circle cx="15" cy="10" r="1.3"/><path d="M8.5 16.2c2-1.8 5-1.8 7 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  crown: '<path d="M3.5 8 8 11.5 12 5l4 6.5L20.5 8 19 18H5Z"/>',
+  echo: '<path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.5 16 10v4.5L12 17l-4-2.5V10Z"/>',
+  team: '<circle cx="8.5" cy="8" r="3"/><circle cx="16" cy="9" r="2.5"/><path d="M3 19c.5-3.3 2.8-5 5.5-5s5 1.7 5.5 5Zm11.5 0c-.2-1.6-.8-2.9-1.7-3.8.8-.6 1.6-.8 2.4-.8 2.3 0 4 1.5 4.3 4.6Z"/>',
+  spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'
+};
+const ACH_TIERS = ["bronze", "silver", "gold", "prism"];
+const achSeen = () => { try { return JSON.parse(store.get("wuwa.achSeen") || "[]"); } catch (e) { return []; } };
+const achDates = () => { try { return JSON.parse(store.get("wuwa.achDates") || "{}"); } catch (e) { return {}; } };
+const achFlags = () => { try { return JSON.parse(store.get("wuwa.achFlags") || "{}"); } catch (e) { return {}; } };
+function achFlag(k) { const f = achFlags(); if (f[k]) return; f[k] = srvNow().slice(0, 10); store.set("wuwa.achFlags", JSON.stringify(f)); }
+function achList() {
+  const A = [], rows = allRows.slice().sort(byTime), D = achDates(), FL = achFlags();
+  const add = (id, ic, tier, t, d, on, prog, date, secret) => A.push({ id, ic, tier, t, d, on: !!on, prog, date: on ? date || D[id] || "" : "", secret: !!secret });
+  const nth = k => rows[k - 1] ? rows[k - 1].t : "";
+  [[1, "First Ripple", "Make your first Convene", 0], [100, "Rising Tide", "Make 100 Convenes", 0], [1000, "Tidal Surge", "Make 1,000 Convenes", 1], [3000, "Ocean of Astrite", "Make 3,000 Convenes (480,000 Astrites)", 2]]
+    .forEach(([n, t, d, tier]) => add("pull" + n, "pull", tier, t, d, rows.length >= n, [rows.length, n], nth(n)));
+  const fives = rows.filter(r => r.q === 5);
+  [[1, "Golden Glimmer", "Pull your first 5" + STAR, 0], [10, "Golden Hoard", "Pull 10 5" + STAR + "s", 1], [30, "Sun Collector", "Pull 30 5" + STAR + "s", 2]]
+    .forEach(([n, t, d, tier]) => add("five" + n, "pull", tier, t, d, fives.length >= n, [fives.length, n], fives[n - 1] && fives[n - 1].t));
+  const early = fives.find(f => f.pity <= 10), one = fives.find(f => f.pity === 1), wire = fives.find(f => f.pity >= HARD5 - 1);
+  add("early", "luck", 1, "Early Bird", "Pull a 5" + STAR + " within 10 pulls of the last one", early, null, early && early.t);
+  add("single", "luck", 3, "Miracle Pull", "Pull a 5" + STAR + " on the very first pull after the last one", one, null, one && one.t, true);
+  add("wire", "sad", 0, "Down to the Wire", "Pull a 5" + STAR + " at pity " + (HARD5 - 1) + " or later", wire, null, wire && wire.t);
+  // several 5-stars in one ten-pull (its ten rows share a time on the same banner)
+  const tens = [];
+  pools.forEach(p => {
+    const n = {}; p.rows.forEach(r => { n[r.t] = (n[r.t] || 0) + 1; });
+    const g = {}; p.fives.forEach(f => { if (n[f.t] >= 10) (g[f.t] = g[f.t] || []).push(f); });
+    Object.entries(g).forEach(([t, F]) => tens.push({ t, type: p.type, F: F.sort((a, b) => a.idx - b.idx) }));
+  });
+  tens.sort((a, b) => a.t.localeCompare(b.t));
+  const multi = k => tens.find(x => x.F.length >= k);
+  const m2 = multi(2), m3 = multi(3), m4 = multi(4);
+  add("double", "luck", 2, "Double Gold", "Pull two 5" + STAR + "s in one ten-pull", m2, null, m2 && m2.t);
+  add("triple", "luck", 3, "Triple Crown", "Pull three 5" + STAR + "s in one ten-pull", m3, null, m3 && m3.t, true);
+  add("quad", "luck", 3, "Starfall", "Pull four or more 5" + STAR + "s in one ten-pull", m4, null, m4 && m4.t, true);
+  // the good order: the featured one first, then a lost 50/50, so the next 5-star is guaranteed
+  const both = tens.find(x => x.type === FEATURED_RES && x.F.some((f, i) => (f.status === "won" || f.status === "guaranteed" || f.status === "guar") && x.F.slice(i + 1).some(g => g.status === "lost")));
+  add("both", "luck", 2, "Best of Both", "In one ten-pull, get the featured 5" + STAR + " and then a standard one: your next 5" + STAR + " is guaranteed", both, null, both && both.t);
+  const fifty = pools.filter(p => p.type === FEATURED_RES).flatMap(p => p.fives).filter(f => f.status === "won" || f.status === "lost");
+  const streak = (k, n) => { let s = 0; for (const f of fifty) { s = f.status === k ? s + 1 : 0; if (s >= n) return f; } return null; };
+  const w3 = streak("won", 3), w5 = streak("won", 5), l3 = streak("lost", 2), won1 = fifty.find(f => f.status === "won");
+  add("won1", "luck", 0, "Heads!", "Win a 50/50", won1, null, won1 && won1.t);
+  add("won3", "luck", 1, "Coin Whisperer", "Win three 50/50s in a row", w3, null, w3 && w3.t);
+  add("won5", "luck", 3, "Can't Lose", "Win five 50/50s in a row", w5, null, w5 && w5.t);
+  add("lost2", "sad", 0, "Not Again", "Lose two 50/50s in a row", l3, null, l3 && l3.t);
+  const lp = poolLuck(pools.find(p => p.type === FEATURED_RES));
+  add("blessed", "luck", 3, "Blessed by the Tides", "Be luckier than 90% of players on the Featured Resonator banner", lp != null && lp >= .9, lp != null ? [Math.round(lp * 100), 90] : null);
+  add("cursed", "sad", 1, "Storm-Cursed", "Be luckier than fewer than 10% of players on the Featured Resonator banner", lp != null && lp < .1, null, "", true);
+  // collection
+  const items = collItems(), res5 = items.filter(x => !x.weapon && x.q === 5 && x.count > 0 && !(x.free && x.k !== roverKey(roverEls()[0])));
+  const s6 = items.find(x => !x.weapon && !x.free && x.count >= 7), r5 = items.find(x => x.weapon && x.q === 5 && x.count > 0 && wRank(x) >= 5);
+  add("s6", "crown", 3, "Full Resonance", "Unlock a resonator's whole Resonance Chain (S6)", s6);
+  add("r5", "crown", 2, "Perfect Refinement", "Refine a 5" + STAR + " weapon to R5", r5);
+  [[10, "Growing Roster", 1], [25, "Grand Roster", 2]].forEach(([n, t, tier]) => add("roster" + n, "crown", tier, t, "Own " + n + " 5" + STAR + " resonators", res5.length >= n, [res5.length, n]));
+  const els = new Set(res5.map(x => x.free ? "" : elOf(x.name)).filter(Boolean));
+  add("six", "crown", 2, "Six Elements", "Own a 5" + STAR + " resonator of every element", els.size >= 6, [els.size, 6]);
+  // builds and echoes
+  let B = {}; try { B = buildCtx(); } catch (e) { }
+  const full = Object.values(B).filter(x => x.b.echoes.every(q => q.echo && q.subs.some(s => s.k)));
+  add("build1", "echo", 0, "Echo Crafter", "Fill in all five echoes on a build", full.length >= 1, [full.length, 1]);
+  add("build10", "echo", 2, "Master Tuner", "Fill in all five echoes on 10 builds", full.length >= 10, [full.length, 10]);
+  const div = Object.values(B).some(x => x.GR.some(g => g && g[0] === "Divine"));
+  add("divine", "echo", 3, "Divine Echo", "Have an echo graded Divine", div);
+  const cvTop = Math.max(0, ...Object.values(B).map(x => x.b.echoes.reduce((a, q) => a + echoCV(q), 0)));
+  add("cv200", "echo", 2, "Crit Lord", "Reach 200 Crit Value across one build's echoes", cvTop >= 200, [Math.round(cvTop), 200]);
+  // teams and the rest
+  let ready = 0; try { const own = ownedRes(); ready = uniqTeams(allTeams().map(t => fitTeam(t, own)).filter(t => !t.miss.length)).length; } catch (e) { }
+  add("team5", "team", 0, "Team Player", "Be able to make 5 recommended teams", ready >= 5, [ready, 5]);
+  add("team20", "team", 2, "Strategist", "Be able to make 20 recommended teams", ready >= 20, [ready, 20]);
+  const codes = rcList();
+  add("codes", "spark", 0, "Code Breaker", "Redeem every code that works right now", codes.length && !rcUnclaimed() && codes.every(x => rcUsed.has(x.c)));
+  add("wrapped", "spark", 0, "Looking Back", "Open WuWa Wrapped", FL.wrapped, null, FL.wrapped);
+  add("simDbl", "spark", 1, "Twin Stars", "Pull two 5" + STAR + "s in one ten-pull in the Convene Simulator", FL.simDbl, null, FL.simDbl);
+  add("simTri", "spark", 2, "Triple Practice", "Pull three 5" + STAR + "s in one ten-pull in the Convene Simulator", FL.simTri, null, FL.simTri, true);
+  add("simQuad", "spark", 3, "Simulated Starfall", "Pull four or more 5" + STAR + "s in one ten-pull in the Convene Simulator", FL.simQuad, null, FL.simQuad, true);
+  add("simBoth", "spark", 1, "Best of Both, Practised", "In the Convene Simulator, get the featured 5" + STAR + " and then a standard one in one ten-pull", FL.simBoth, null, FL.simBoth);
+  add("simLucky", "spark", 1, "Practice Run", "Pull a 5" + STAR + " within 10 pulls in the Convene Simulator", FL.simLucky, null, FL.simLucky, true);
+  // the day something without a pull date was first seen
+  let ch = false; const today = srvNow().slice(0, 10);
+  A.forEach(a => { if (a.on && !a.date) { a.date = D[a.id] = today; ch = true; } });
+  if (ch) store.set("wuwa.achDates", JSON.stringify(D));
+  return A;
+}
+function achBadge(a, small) {
+  return `<span class="ach-b ${ACH_TIERS[a.tier]}${a.on ? "" : " off"}${small ? " sm" : ""}"${small ? ` data-tip="${esc(a.t + DOT + a.d)}"` : ""}><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${a.on || !a.secret ? ACH_ICON[a.ic] : '<text x="12" y="17" text-anchor="middle" font-size="13" font-weight="800">?</text>'}</svg></span>`;
+}
+const ach = { f: "all" };
+function renderAch(fresh) {
+  const A = achList(), on = A.filter(a => a.on);
+  if (!ach.fresh) { ach.s0 = new Set(achSeen()); ach.fresh = new Set(); }
+  on.forEach(a => { if (!ach.s0.has(a.id)) ach.fresh.add(a.id); });
+  const box = $("exBody"), seen = { has: id => !ach.fresh.has(id) };
+  const list = A.filter(a => ach.f === "all" || (ach.f === "on") === a.on).sort((a, b) => (b.on - a.on) || (a.on ? String(b.date).localeCompare(String(a.date)) : (b.prog ? b.prog[0] / b.prog[1] : 0) - (a.prog ? a.prog[0] / a.prog[1] : 0)));
+  const pct = A.length ? on.length / A.length * 100 : 0;
+  box.innerHTML = `<div class="panel ach-panel">
+    <div class="panel-head"><h2 class="hq">Achievements${qi("Worked out from your pulls, Collection, builds and teams, so they unlock by themselves. Pull achievements are dated by the pull that earned them; the rest by the day the app first saw them.")}</h2>
+      <div class="pills" id="achF">${[["all", "All"], ["on", "Unlocked"], ["off", "Locked"]].map(([v, l]) => `<button class="pill${ach.f === v ? " on" : ""}" data-af="${v}">${l}</button>`).join("")}</div></div>
+    <div class="ach-sum"><b class="wr-num">${on.length}</b><span>of ${A.length} unlocked</span><div class="track"><i style="width:${pct.toFixed(1)}%"></i></div></div>
+    <div class="ach-grid">${list.map(a => { const hid = a.secret && !a.on;
+      return `<div class="ach-card${a.on ? "" : " off"}${a.on && !seen.has(a.id) ? " new" : ""}">${achBadge(a)}
+        <div class="ach-t"><b>${hid ? "Secret achievement" : esc(a.t)}</b><span>${hid ? "Keep playing to find out" : esc(a.d)}</span>
+          ${a.on ? `<small>${a.date ? "Unlocked " + esc(ymd(a.date)) : "Unlocked"}</small>` : a.prog && !hid ? `<div class="ach-prog"><div class="track"><i style="width:${Math.min(100, a.prog[0] / a.prog[1] * 100).toFixed(1)}%"></i></div><small>${fmt(Math.min(a.prog[0], a.prog[1]))} / ${fmt(a.prog[1])}</small></div>` : ""}</div>
+        ${a.on && !seen.has(a.id) ? `<span class="ach-new">New</span>` : ""}</div>`; }).join("")}</div></div>`;
+  if (fresh) { playMotion(box, null); popIn(box.querySelectorAll(".ach-card")); }
+  box.querySelectorAll("[data-af]").forEach(b => b.onclick = () => { ach.f = b.dataset.af; renderAch(true); });
+  store.set("wuwa.achSeen", JSON.stringify(on.map(a => a.id)));
+}
+// a dot on Extras (and on the Achievements tab) while something new is unlocked
+let _achT = 0;
+function achDot() {
+  clearTimeout(_achT);
+  _achT = setTimeout(() => {
+    let n = 0; try { const s = new Set(achSeen()); n = achList().filter(a => a.on && !s.has(a.id)).length; } catch (e) { }
+    if (state.view === "extras" && ex.t === "ach") n = 0;
+    const a = document.querySelector('.nav a[data-view="extras"]'); if (a) a.classList.toggle("upd", n > 0);
+    const p = $("exTabs") && $("exTabs").querySelector('[data-t="ach"]'); if (p) p.classList.toggle("dot", n > 0);
+  }, 400);
+}
+$("exTabs").querySelectorAll(".pill").forEach(b => b.onclick = () => exGo(b.dataset.t));
+// the Extras link in the top bar opens a menu of its tabs, like Echoes
+(() => {
+  const a = document.querySelector('.nav a[data-view="extras"]'), pop = $("exNavPop");
+  if (!a || !pop) return;
+  pop.innerHTML = EX_TABS.map(([t, l]) => `<button type="button" class="np-it" role="menuitem" data-xt="${t}">${esc(l)}</button>`).join("");
+  let t = 0;
+  const isOpen = () => pop.classList.contains("open");
+  const open = () => {
+    clearTimeout(t);
+    pop.querySelectorAll(".np-it").forEach(b => b.classList.toggle("on", state.view === "extras" && b.dataset.xt === ex.t));
+    const r = a.getBoundingClientRect();
+    pop.style.top = Math.round(r.bottom + 4) + "px";
+    pop.style.left = Math.round(Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, r.left))) + "px";
+    pop.classList.add("open"); a.classList.add("dd-open"); a.setAttribute("aria-expanded", "true");
+  };
+  const close = (d = 140) => { clearTimeout(t); t = setTimeout(() => { pop.classList.remove("open"); a.classList.remove("dd-open"); a.setAttribute("aria-expanded", "false"); }, d); };
+  a.setAttribute("aria-haspopup", "menu"); a.setAttribute("aria-expanded", "false");
+  a.addEventListener("mouseenter", open); a.addEventListener("mouseleave", () => close());
+  pop.addEventListener("mouseenter", () => clearTimeout(t)); pop.addEventListener("mouseleave", () => close());
+  a.addEventListener("click", () => close(0));
+  a.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown") { e.preventDefault(); open(); pop.querySelector(".np-it").focus(); }
+    else if (e.key === "Escape") close(0);
+  });
+  pop.addEventListener("keydown", e => {
+    const L = [...pop.querySelectorAll(".np-it")], i = L.indexOf(document.activeElement);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); L[(i + (e.key === "ArrowDown" ? 1 : L.length - 1)) % L.length].focus(); }
+    else if (e.key === "Escape" || e.key === "Tab") { close(0); a.focus(); if (e.key === "Tab") e.preventDefault(); }
+  });
+  pop.addEventListener("focusout", e => { if (!pop.contains(e.relatedTarget)) close(0); });
+  pop.addEventListener("click", e => {
+    const b = e.target.closest("[data-xt]"); if (!b) return;
+    close(0);
+    if (state.view === "extras") { exGo(b.dataset.xt); scrollTo({ top: 0, behavior: REDUCED ? "auto" : "smooth" }); }
+    else location.hash = "#extras/" + b.dataset.xt;
+  });
+  addEventListener("scroll", () => { if (isOpen()) close(0); }, { passive: true });
+  addEventListener("resize", () => { if (isOpen()) close(0); });
+})();
+// ================================================================== Quick search (Ctrl+K or /): jump to any page, tab, resonator or weapon
+const QS_SVG = {
+  page: '<path d="M4 5.5h16M4 12h16M4 18.5h10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
+  act: '<path d="M13 2.5 4.5 13.5H12l-1 8 8.5-11H12Z"/>',
+  wpn: '<path d="M14.5 3.5h6v6L10 20l-2-2-2.5 2.5-1-1L7 17l-2-2ZM12.5 9.5l2 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
+  find: '<circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'
+};
+const qsIco = k => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${QS_SVG[k]}</svg>`;
+const qs = { q: "", i: 0, list: [] };
+function qsIndex() {
+  const L = [], page = (t, s, go, kw) => L.push({ t, s, k: "Page", ic: "page", go, kw: kw || "" });
+  const hash = h => () => { location.hash = h; };
+  page("Home", "What's on now and your account", hash("#home"));
+  page("Pull Tracker", "Pity, luck and Convene history", hash("#tracker"), "pulls pity history luck convene");
+  page("Planner", "Pull plans and odds", hash("#planner"), "astrite plan odds goal");
+  page("Redemption codes", "Planner", hash("#planner/codes"), "codes redeem");
+  page("Collection", "Resonators and weapons", hash("#collection"), "roster chains");
+  page("Inventory", "Collection: Astrites, Lunite, Tides and Corals", hash("#collection/inv"), "astrite lunite coral tides currency");
+  $("ecTabs").querySelectorAll(".pill").forEach(b => page(b.textContent, "Echoes", hash("#echoes/" + b.dataset.t), "echoes"));
+  page("Bag", "Echoes you own but aren't wearing", hash("#echoes/bag"), "echoes bag spare");
+  page("Teams", "Focus next and your teams", hash("#teams"), "team comps");
+  EX_TABS.forEach(([t, l]) => page(l, "Extras", hash("#extras/" + t), "extras fun"));
+  L.push({ t: "Convene \u00d710", s: "Convene Simulator", k: "Action", ic: "act", kw: "simulator pull gacha ten", go: () => { location.hash = "#extras/sim"; setTimeout(() => simPull(10), 120); } });
+  L.push({ t: "Compare builds", s: "Two builds side by side", k: "Action", ic: "act", kw: "compare versus vs side by side setup snapshot", go: () => vsOpen(state.view === "build" ? bld.key : "") });
+  L.push({ t: "Echoes from screenshots", s: "Paste, drop or pick them", k: "Action", ic: "act", kw: "import ocr screenshot picture echo bag", go: () => eiOpen(null, state.view === "build" && bld.edit ? "build" : "bag") });
+  L.push({ t: "What's new", s: "This version's changes", k: "Action", ic: "act", kw: "changelog update news", go: () => wnOpen() });
+  collItems().filter(x => x.count > 0).forEach(x => {
+    if (x.weapon) L.push({ t: x.name, s: `R${wRank(x)}${DOT}${x.q}${STAR} weapon`, k: "Weapon", ic: "wpn", img: ICONS[x.name], kw: "weapon",
+      go: () => { coll.kind = "wp"; coll.q = x.name; location.hash = "#collection"; setTimeout(() => { const i = $("coSearch"); if (i) i.value = x.name; renderCollection(); }, 60); } });
+    else L.push({ t: x.name, s: [`S${Math.min(6, x.count - 1)}`, x.el || elOf(x.name), BUILDS[x.k] ? "Build" : "No build yet"].filter(Boolean).join(DOT), k: "Resonator", img: ICONS[x.name] || resPic(x.name), kw: "resonator build " + (x.el || elOf(x.name)), go: hash("#build/" + x.k) });
+  });
+  return L;
+}
+// best first: the whole name, then the start of it, then the start of a word, then anywhere, then letters in order
+function qsScore(x, q) {
+  const t = x.t.toLowerCase(), all = (t + " " + x.s + " " + x.kw).toLowerCase();
+  if (t === q) return 100;
+  if (t.startsWith(q)) return 90 - t.length / 100;
+  if (new RegExp("\\b" + q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).test(t)) return 75;
+  if (t.includes(q)) return 60;
+  if (q.split(/\s+/).every(w => all.includes(w))) return 45;
+  let i = 0; for (const c of t) if (c === q[i]) i++;
+  return i === q.length && q.length > 1 ? 20 : 0;
+}
+const qsRecent = () => { try { return JSON.parse(store.get("wuwa.qsRecent") || "[]"); } catch (e) { return []; } };
+function qsRender() {
+  const q = qs.q.trim().toLowerCase(), I = qs.all || (qs.all = qsIndex());
+  let list, head = "";
+  if (!q) {
+    const R = qsRecent().map(t => I.find(x => x.k + ":" + x.t === t)).filter(Boolean).slice(0, 5);
+    list = R.concat(I.filter(x => x.k === "Page" && !R.includes(x)).slice(0, 8 - R.length));
+    head = R.length ? "Recent" : "Pages";
+  } else {
+    const sc = I.map(x => [x, qsScore(x, q)]), real = sc.some(p => p[1] >= 45);
+    list = sc.filter(p => p[1] >= (real ? 45 : 1)).sort((a, b) => b[1] - a[1] || a[0].t.localeCompare(b[0].t)).slice(0, 40).map(p => p[0]);
+  }
+  qs.list = list; qs.i = Math.min(qs.i, Math.max(0, list.length - 1));
+  const mark = t => { if (!q) return esc(t); const i = t.toLowerCase().indexOf(q); return i < 0 ? esc(t) : esc(t.slice(0, i)) + "<mark>" + esc(t.slice(i, i + q.length)) + "</mark>" + esc(t.slice(i + q.length)); };
+  $("qsList").innerHTML = (head ? `<div class="qs-head">${head}</div>` : "") + (list.length ? list.map((x, i) => `<button type="button" class="qs-it${i === qs.i ? " on" : ""}" data-qi="${i}" role="option" aria-selected="${i === qs.i}">
+      <span class="qs-ic${x.img ? " pic" : ""}">${x.img ? `<img src="${esc(x.img)}" alt="">` : qsIco(x.ic || "page")}</span>
+      <span class="qs-t"><b>${mark(x.t)}</b><small>${esc(x.s)}</small></span><span class="qs-k">${x.k}</span></button>`).join("")
+    : `<div class="qs-none">Nothing matches &ldquo;${esc(qs.q)}&rdquo;</div>`);
+}
+function qsOpen() {
+  const m = $("qsModal"); if (!m.hidden) return;
+  qs.q = ""; qs.i = 0; qs.all = null; $("qsInp").value = "";
+  m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  qsRender(); setTimeout(() => $("qsInp").focus(), 0);
+}
+function qsClose() {
+  const m = $("qsModal"); if (m.hidden || m.classList.contains("closing")) return;
+  document.body.classList.remove("noscroll");
+  if (REDUCED) { m.hidden = true; return; }
+  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 160);
+}
+function qsGo(i) {
+  const x = qs.list[i]; if (!x) return;
+  const key = x.k + ":" + x.t, R = qsRecent().filter(t => t !== key); R.unshift(key);
+  store.set("wuwa.qsRecent", JSON.stringify(R.slice(0, 6)));
+  qsClose(); x.go();
+}
+$("qsInp").addEventListener("input", e => { qs.q = e.target.value; qs.i = 0; qsRender(); $("qsList").scrollTop = 0; });
+$("qsInp").addEventListener("keydown", e => {
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault(); if (!qs.list.length) return;
+    qs.i = (qs.i + (e.key === "ArrowDown" ? 1 : qs.list.length - 1)) % qs.list.length;
+    $("qsList").querySelectorAll(".qs-it").forEach((b, i) => { b.classList.toggle("on", i === qs.i); b.setAttribute("aria-selected", i === qs.i); if (i === qs.i) b.scrollIntoView({ block: "nearest" }); });
+  } else if (e.key === "Enter") { e.preventDefault(); qsGo(qs.i); }
+});
+$("qsList").addEventListener("click", e => { const b = e.target.closest("[data-qi]"); if (b) qsGo(+b.dataset.qi); });
+$("qsList").addEventListener("mousemove", e => {
+  const b = e.target.closest("[data-qi]"); if (!b || +b.dataset.qi === qs.i) return;
+  qs.i = +b.dataset.qi; $("qsList").querySelectorAll(".qs-it").forEach((x, i) => x.classList.toggle("on", i === qs.i));
+});
+$("qsModal").addEventListener("click", e => { if (e.target === $("qsModal")) qsClose(); });
+$("qsBtn").onclick = qsOpen;
+document.addEventListener("keydown", e => {
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName) || (document.activeElement && document.activeElement.isContentEditable);
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") { e.preventDefault(); if ($("qsModal").hidden) qsOpen(); else qsClose(); }
+  else if (e.key === "/" && !typing && $("qsModal").hidden && $("cfModal").hidden) { e.preventDefault(); qsOpen(); }
+  else if (e.key === "Escape" && !$("qsModal").hidden) { e.stopImmediatePropagation(); qsClose(); }
+}, true);
+
+// ================================================================== What's new: shown once after an update, and from the footer or quick search
+const WHATS_NEW = [
+  { v: "1.4.0", items: [
+    ["Extras", "WuWa Wrapped (your year in pulls, with a picture to share), a Convene Simulator with the real odds, and Achievements.", "#extras"],
+    ["Luck against other players", "The Tracker's 5\u2726 Luck Rating says how many players you're luckier than, from the official odds.", "#tracker"],
+    ["Echoes from screenshots", "Paste a screenshot of an echo (Ctrl+V), drop it or pick it: its stats are read for you, you check them, then save it to the Bag or a build.", "#echoes/bag"],
+    ["Compare builds", "Two builds side by side, or one build now against a setup you saved before changing its echoes (with the damage difference). On a build page, or right-click a resonator.", ""],
+    ["Right-click menu", "Right-click a resonator or weapon picture: open their build, their teams, compare, find it in Collection or copy the name. Shift + right-click gives the browser's menu.", ""],
+    ["Pity bar", "Each banner card on the Tracker shows where you are on the way to 80, with the soft-pity stretch shaded. Point at the card for the odds of your next pull and ten-pull.", "#tracker"],
+    ["Hover cards", "Point at any resonator, weapon or echo to see who or what it is: chain, weapon, echo grade, stats and substats.", ""],
+    ["Quick search", "Press Ctrl+K (or /) anywhere to jump to a page, a resonator's build or a weapon.", ""],
+    ["What to pull next", "Your next copies ranked by the damage they add, supports by what they do for the team.", "#planner"],
+    ["Echoes", "A Bag for echoes you aren't wearing, the Transducer, the Swap Finder, and an Echoes menu in the top bar.", "#echoes"],
+    ["Rover, one element at a time", "Each Rover element has its own Resonance Chain in the Collection.", "#collection"],
+    ["Teams and banners", "Filter Your teams by resonator, and hover a banner on the Tracker to see who's on it.", "#teams"],
+    ["Better on phones", "Pages fit small screens: tabs, tables and cards no longer run off the side.", ""]
+  ] }
+];
+function wnOpen() {
+  const W = WHATS_NEW[0];
+  $("wnHead").innerHTML = `What's new <span class="wn-v">${esc(W.v)}</span>`;
+  $("wnBody").innerHTML = `<div class="wn-list">${W.items.map(([t, d, h], i) => `<${h ? `a href="${h}"` : "div"} class="wn-it" style="--i:${i}"><span class="wn-n">${i + 1}</span><span><b>${esc(t)}</b><small>${esc(d)}</small></span>${h ? `<svg class="wn-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>` : ""}</${h ? "a" : "div"}>`).join("")}</div>
+    <div class="wn-foot"><button class="btn-pri" type="button" data-close>Got it</button></div>`;
+  const m = $("wnModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  store.set("wuwa.seenVer", W.v);
+  setTimeout(() => { const b = m.querySelector(".wn-foot .btn-pri"); if (b) b.focus(); }, 0);
+}
+function wnClose() {
+  const m = $("wnModal"); if (m.hidden || m.classList.contains("closing")) return;
+  document.body.classList.remove("noscroll");
+  if (REDUCED) { m.hidden = true; return; }
+  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
+}
+$("wnModal").addEventListener("click", e => { if (e.target === $("wnModal") || e.target.closest("[data-close]") || e.target.closest("a.wn-it")) wnClose(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("wnModal").hidden) wnClose(); });
+document.addEventListener("click", e => { if (e.target.closest("[data-wn]")) { e.preventDefault(); wnOpen(); } });
+// once per version, a moment after the page opens; someone opening the app for the first time sees the welcome instead
+setTimeout(() => {
+  const seen = store.get("wuwa.seenVer");
+  if (seen === WHATS_NEW[0].v) return;
+  if (!seen && !pools.length && !Object.keys(BUILDS).length) { store.set("wuwa.seenVer", WHATS_NEW[0].v); return; }
+  wnOpen();
+}, 900);
+// ================================================================== Echoes from screenshots: paste (Ctrl+V), drop or pick them, check what was read, save
+// The picture never leaves this PC: the text reader (Tesseract.js, downloaded once and kept by the browser) runs on the page itself.
+const EI_CAM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5h3l1.6-2.5h6.8L17 8.5h3a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9.5a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13.2" r="3.4"/></svg>';
+const ei = { list: [], i: 0, dest: "bag", key: "", slot: 0, prog: 0, msg: "", big: false };
+function eiLoadOcr() {
+  if (eiLoadOcr.p) return eiLoadOcr.p;
+  eiLoadOcr.p = new Promise((res, rej) => {
+    if (window.Tesseract) return res(window.Tesseract);
+    const s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"; s.async = true;
+    s.onload = () => window.Tesseract ? res(window.Tesseract) : rej(new Error("reader missing"));
+    s.onerror = () => rej(new Error("offline"));
+    document.head.appendChild(s);
+  }).then(T => T.createWorker("eng", 1, { logger: m => {
+    if (!m || typeof m.progress !== "number") return;
+    ei.prog = m.progress; ei.msg = /recogniz/i.test(m.status || "") ? "Reading the screenshot" : "Getting the text reader ready (only the first time)";
+    const b = $("eiProg"); if (b) { b.style.width = Math.round(ei.prog * 100) + "%"; const t = $("eiProgT"); if (t) t.textContent = ei.msg; }
+  } }));
+  eiLoadOcr.p.catch(() => { eiLoadOcr.p = null; });
+  return eiLoadOcr.p;
+}
+// bigger, grey, dark text on light: what the reader is best at
+function eiPrep(url) {
+  return new Promise((res, rej) => {
+    const im = new Image();
+    im.onload = () => {
+      const sc = Math.max(1, Math.min(3, 1800 / im.naturalWidth)), w = Math.round(im.naturalWidth * sc), h = Math.round(im.naturalHeight * sc);
+      const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+      const cx = cv.getContext("2d"); cx.imageSmoothingQuality = "high"; cx.drawImage(im, 0, 0, w, h);
+      const d = cx.getImageData(0, 0, w, h), p = d.data; let sum = 0;
+      for (let i = 0; i < p.length; i += 4) { const l = .299 * p[i] + .587 * p[i + 1] + .114 * p[i + 2]; p[i] = l; sum += l; }
+      const inv = sum / (p.length / 4) < 128;
+      for (let i = 0; i < p.length; i += 4) { let l = p[i]; if (inv) l = 255 - l; l = Math.max(0, Math.min(255, (l - 128) * 1.5 + 128)); p[i] = p[i + 1] = p[i + 2] = l; }
+      cx.putImageData(d, 0, 0); res(cv);
+    };
+    im.onerror = () => rej(new Error("not a picture"));
+    im.src = url;
+  });
+}
+// ---- turning the text into an echo
+const eiNorm = s => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+function eiSim(a, b) {   // 0..1, how alike two names are (edit distance)
+  if (!a || !b) return 0; if (a === b) return 1;
+  const m = a.length, n = b.length, d = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) { let pr = d[0]; d[0] = i; for (let j = 1; j <= n; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, pr + (a[i - 1] === b[j - 1] ? 0 : 1)); pr = t; } }
+  return 1 - d[n] / Math.max(m, n);
+}
+function eiBest(lines, names) {
+  let best = null, sc = 0;
+  names.forEach(n => {
+    const k = eiNorm(n); if (k.length < 4) return;
+    lines.forEach(l => {
+      const t = eiNorm(l); if (t.length < 3) return;
+      const s = t.includes(k) ? 1 : eiSim(t, k);
+      if (s > sc || (s === sc && best && k.length > eiNorm(best).length)) { sc = s; best = n; }   // a tie goes to the longer name (Nightmare: X over X)
+    });
+  });
+  return sc >= .72 ? { n: best, sure: sc >= .86 } : null;
+}
+function eiStatKey(label, pct) {
+  const t = " " + String(label).toLowerCase().replace(/[^a-z]+/g, " ") + " ";
+  if (/cr[il1]t/.test(t)) return /dm|dam/.test(t) ? "cd" : "cr";
+  if (/energy|regen/.test(t)) return "er";
+  if (/heal/.test(t)) return "heal";
+  const el = ELEMENTS.find(e => t.includes(" " + e.toLowerCase())); if (el) return "el:" + el;
+  if (/basic/.test(t)) return "basic";
+  if (/heavy/.test(t)) return "heavy";
+  if (/libera/.test(t)) return "lib";
+  if (/skill/.test(t)) return "skill";
+  if (/ atk |attack| at k /.test(t)) return pct ? "atkP" : "atkF";
+  if (/ hp | h p /.test(t)) return pct ? "hpP" : "hpF";
+  if (/ def /.test(t)) return pct ? "defP" : "defF";
+  return "";
+}
+function eiParse(text) {
+  const lines = String(text || "").split(/\n+/).map(l => l.trim().replace(/(^|[\s+])[lI|](?=\d)/g, "$11").replace(/(\d)[oO](?=[\d.%])/g, "$10").replace(/(\d),(?=\d%?\s*$)/, "$1.")).filter(Boolean);
+  const warn = new Set(), stats = [];
+  let cost = 0, lv = 25;
+  lines.forEach(l => {
+    const c = /c[o0]st\D{0,3}([134])\b/i.exec(l); if (c && !cost) cost = +c[1];
+    const v = /(?:^|\s)\+\s?(\d{1,2})\b/.exec(l); if (v && +v[1] <= 25 && !/%/.test(l)) lv = +v[1];
+    const m = /^(.*?[a-z].*?)[\s:.]*([\d]{1,4}(?:[.,]\d{1,2})?)\s*(%?)\s*$/i.exec(l.replace(/[|]/g, " "));
+    if (!m) return;
+    const pct = !!m[3] || /[.,]/.test(m[2]), k = eiStatKey(m[1], pct);
+    if (k) stats.push({ k, v: parseFloat(m[2].replace(",", ".")), pct });
+  });
+  const ec = eiBest(lines, echoList().map(x => x.n)), x = ec ? echoByName(ec.n) : null;
+  // the fixed second main stat tells the cost when "COST" wasn't read
+  const secAt = stats.findIndex(s => (s.k === "atkF" && s.v > 60) || (s.k === "hpF" && s.v > 580));
+  if (!cost && secAt >= 0) {
+    const S = stats[secAt], at = c => fixVals(Object.assign(newEcho(c), { lv })).secV;
+    cost = S.k === "hpF" ? 1 : Math.abs(at(4) - S.v) < Math.abs(at(3) - S.v) ? 4 : 3;
+  }
+  if (!cost && x) cost = x.c;
+  if (!cost) { cost = 4; warn.add("cost"); }
+  if (x && x.c !== cost) warn.add("echo");
+  // main stat first, the fixed one second, then the substats (the game's order)
+  let rest = stats.slice();
+  if (secAt >= 0) rest.splice(secAt, 1);
+  const okMain = k => MAINS[cost].some(([m]) => m === k);
+  let main = "";
+  const mi = rest.findIndex(s => okMain(s.k) && (secAt < 0 || stats.indexOf(s) < secAt));
+  if (mi >= 0) { main = rest[mi].k; rest.splice(mi, 1); } else { main = MAINS[cost][0][0]; warn.add("main"); }
+  const subs = [], seen = new Set();
+  rest.forEach(s => {
+    if (subs.length >= 5 || !ROLLS[s.k] || seen.has(s.k)) return;
+    const R = ROLLS[s.k], near = R.reduce((a, b) => Math.abs(b - s.v) < Math.abs(a - s.v) ? b : a, R[0]);
+    if (Math.abs(near - s.v) > (hcPct(s.k) ? .35 : 6)) warn.add("sv" + subs.length);
+    seen.add(s.k); subs.push({ k: s.k, v: String(near) });
+  });
+  const want = Math.floor(lv / 5);
+  for (let j = subs.length; j < 5; j++) { subs.push({ k: "", v: "" }); if (j < want) warn.add("sk" + j); }
+  const st = eiBest(lines, SONATAS.map(s => s[0]));
+  let set = st ? st.n : "";
+  if (x && !set && x.s.length === 1) set = x.s[0];
+  else if (x && set && !x.s.includes(set) && !st.sure) warn.add("set");
+  if (!set) warn.add("set");
+  if (!x) warn.add("echo"); else if (ec && !ec.sure) warn.add("echo");
+  const q = fixVals(Object.assign(newEcho(cost), { lv, main, subs, set, echo: x ? x.n : "" }));
+  return { q, warn, found: stats.length };
+}
+// ---- the window
+function eiOpen(files, from) {
+  const m = $("eiModal");
+  if (from === "build" && bld.key) { ei.dest = "build"; ei.key = bld.key; ei.slot = bld.slot || 0; }
+  else if (from === "bag") ei.dest = "bag";
+  if (files && files.length) eiAdd(files);
+  if (m.hidden) { m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll"); }
+  eiRender();
+}
+function eiClose() {
+  const m = $("eiModal"); if (m.hidden || m.classList.contains("closing")) return;
+  document.body.classList.remove("noscroll");
+  ei.list.forEach(x => URL.revokeObjectURL(x.url)); ei.list = []; ei.i = 0; ei.big = false;
+  if (REDUCED) { m.hidden = true; return; }
+  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
+}
+function eiAdd(files) {
+  [...files].filter(f => f && /^image\//.test(f.type)).forEach(f => ei.list.push({ url: URL.createObjectURL(f), st: "wait" }));
+  eiNext();
+}
+async function eiNext() {
+  const it = ei.list.find(x => x.st === "wait"); if (!it || ei.list.some(x => x.st === "read")) return;
+  it.st = "read"; ei.prog = 0; ei.msg = "Getting the text reader ready (only the first time)"; eiRender();
+  try {
+    const w = await eiLoadOcr(), cv = await eiPrep(it.url);
+    ei.msg = "Reading the screenshot";
+    const r = await w.recognize(cv);
+    const P = eiParse(r && r.data && r.data.text);
+    Object.assign(it, P, { st: P.found ? "ok" : "none", text: r.data.text });
+  } catch (e) { it.st = "err"; it.err = /offline|load/i.test(String(e && e.message)) ? "The text reader couldn't be downloaded. It needs the internet the first time." : "That picture couldn't be read."; }
+  eiRender(); eiNext();
+}
+const EI_HELP = "Take a screenshot of an echo's details in the game: the Snipping Tool (Win+Shift+S) is enough, then press Ctrl+V here. You can also drop picture files here, several at once.\n\nThe picture is read on this PC and never uploaded. The text reader itself (about 4 MB) is downloaded the first time and kept by the browser.\n\nWorks with the game in English. Check what was read before saving: anything the reader wasn't sure about is marked.";
+function eiRender() {
+  const body = $("eiBody"); if (!body || $("eiModal").hidden) return;
+  ei.i = Math.max(0, Math.min(ei.i, ei.list.length - 1));
+  const it = ei.list[ei.i];
+  $("eiHead").innerHTML = `Echoes from screenshots${qi(EI_HELP)}`;
+  const drop = `<label class="ei-drop${it ? " sm" : ""}" id="eiDrop">${EI_CAM}<span><b>${it ? "Add more" : "Paste a screenshot with Ctrl+V"}</b>${it ? "" : "<small>or drop pictures here, or click to choose them</small>"}</span><input type="file" accept="image/*" multiple hidden id="eiFile"></label>`;
+  if (!it) { body.innerHTML = drop; return; }
+  const nav = ei.list.length > 1 ? `<div class="ei-nav">${ei.list.map((x, i) => `<button type="button" class="ei-th${i === ei.i ? " on" : ""} ${x.st}" data-eii="${i}"><img src="${esc(x.url)}" alt=""></button>`).join("")}</div>` : "";
+  let right;
+  if (it.st === "wait" || it.st === "read") right = `<div class="ei-busy"><span class="spin"></span><b id="eiProgT">${esc(it.st === "wait" ? "Waiting" : ei.msg)}</b><div class="track"><i id="eiProg" style="width:${Math.round(ei.prog * 100)}%"></i></div></div>`;
+  else if (it.st === "err" || it.st === "none") right = `<div class="ei-busy"><b>${esc(it.st === "err" ? it.err : "No echo stats found in this picture.")}</b><small>${it.st === "none" ? "Crop it to the echo's details panel and try again." : ""}</small><div class="ei-btns"><button class="btn-sm" type="button" data-eiact="drop">Remove it</button>${it.st === "err" ? `<button class="btn-pri" type="button" data-eiact="retry">Try again</button>` : ""}</div></div>`;
+  else right = eiForm(it);
+  body.innerHTML = `${nav}<div class="ei-main"><div class="ei-pic${ei.big ? " big" : ""}" data-eiact="zoom" data-tip="${ei.big ? "Smaller" : "Bigger"}"><img src="${esc(it.url)}" alt="Your screenshot"></div><div class="ei-side">${right}</div></div>${drop}`;
+}
+function eiForm(it) {
+  const q = it.q, W = it.warn, x = echoByName(q.echo);
+  const chk = k => W.has(k) ? `<i class="ei-chk" data-tip="Check this: the reader wasn't sure">!</i>` : "";
+  const echoes = echoList().filter(e => e.c === q.cost).map(e => [e.n, e.n]);
+  const sets = (x && x.s.length ? x.s : SONATAS.map(s => s[0])).map(n => [n, n]);
+  const fld = (lab, k, html) => `<div class="ei-f${W.has(k) ? " warn" : ""}"><span>${lab}${chk(k)}</span>${html}</div>`;
+  const subs = q.subs.map((s, j) => `<div class="ei-sub${W.has("sk" + j) || W.has("sv" + j) ? " warn" : ""}">${csel(`data-eif="sk${j}" aria-label="Substat ${j + 1}"`, subOptsFor(q, j), s.k, { cls: "ei-dd" })}${csel(`data-eif="sv${j}" aria-label="Value ${j + 1}"`, rollOpts(s.k, s.v), String(s.v), { cls: "ei-dd ei-v" })}${chk("sk" + j) || chk("sv" + j)}</div>`).join("");
+  const own = collItems().filter(r => !r.weapon && r.count > 0).sort((a, b) => a.name.localeCompare(b.name));
+  if (ei.dest === "build" && !own.some(r => r.k === ei.key)) ei.key = (own.find(r => BUILDS[r.k]) || own[0] || {}).k || "";
+  const tb = BUILDS[ei.key], tName = (own.find(r => r.k === ei.key) || {}).name || "";
+  const slotOpts = [0, 1, 2, 3, 4].map(i => { const e = tb && tb.echoes[i]; return [String(i), `Echo ${i + 1}${e && e.echo ? DOT + e.echo : tb ? DOT + "empty" : ""}`]; });
+  return `<div class="ei-form">
+    ${fld("Echo", "echo", csel(`data-eif="echo" aria-label="Echo"`, [["", "Pick the echo"], ...echoes], q.echo, { cls: "ei-dd", search: true, icon: v => (echoByName(v) || {}).i || "" }))}
+    <div class="ei-row">${fld("Cost", "cost", `<div class="pills ei-cost">${[4, 3, 1].map(c => `<button type="button" class="pill${q.cost === c ? " on" : ""}" data-eic="${c}">${c}</button>`).join("")}</div>`)}
+      ${fld("Level", "lv", csel(`data-eif="lv" aria-label="Level"`, ECHO_LV_OPTS, String(echoLv(q)), { cls: "ei-dd" }))}</div>
+    ${fld("Sonata set", "set", csel(`data-eif="set" aria-label="Sonata set"`, [["", "Pick the set"], ...sets], q.set, { cls: "ei-dd", icon: v => setIconSrc(v) }))}
+    ${fld("Main stat", "main", csel(`data-eif="main" aria-label="Main stat"`, MAINS[q.cost].map(([k, v]) => [k, STAT_LABEL[k] + DOT + v]), q.main, { cls: "ei-dd" }))}
+    <div class="ei-f"><span>Substats</span><div class="ei-subs">${subs}</div></div>
+    <div class="ei-f"><span>Save to</span><div class="ei-dest"><div class="pills">${[["bag", "Bag"], ["build", "A build"]].map(([v, l]) => `<button type="button" class="pill${ei.dest === v ? " on" : ""}" data-eid="${v}">${l}</button>`).join("")}</div>
+      ${ei.dest === "build" ? `${csel(`data-eif="key" aria-label="Resonator"`, own.map(r => [r.k, r.name]), ei.key, { cls: "ei-dd", search: true, icon: v => { const r = own.find(z => z.k === v); return r ? ICONS[r.name] || resPic(r.name) : ""; } })}${csel(`data-eif="slot" aria-label="Slot"`, slotOpts, String(ei.slot), { cls: "ei-dd" })}` : ""}</div></div>
+    ${ei.dest === "build" && tb && tb.echoes[ei.slot] && tb.echoes[ei.slot].echo ? `<p class="note">Replaces ${esc(tName)}'s ${esc(tb.echoes[ei.slot].echo)}. Undo brings it back.</p>` : ""}
+    <div class="ei-btns">${ei.list.length > 1 ? `<button class="btn-sm" type="button" data-eiact="drop">Skip this one</button>` : ""}<button class="btn-pri" type="button" data-eiact="save"${!q.echo || (ei.dest === "build" && !ei.key) ? " disabled" : ""}>Save${ei.dest === "bag" ? " to Bag" : tName ? " to " + esc(tName) : ""}</button></div>
+  </div>`;
+}
+function eiSave() {
+  const it = ei.list[ei.i]; if (!it || !it.q || !it.q.echo) return;
+  const q = JSON.parse(JSON.stringify(fixVals(it.q)));
+  let undo, where;
+  if (ei.dest === "bag") {
+    BAG.push(q); bagSave(); where = "the Bag";
+    undo = () => { const i = BAG.indexOf(q); if (i >= 0) BAG.splice(i, 1); bagSave(); hcData.c = null; renderView(); };
+  } else {
+    const r = collItems().find(x => x.k === ei.key); if (!r) return;
+    const made = !BUILDS[ei.key]; if (made) BUILDS[ei.key] = newBuild(roverName(ei.key) || r.name);
+    const b = BUILDS[ei.key], prev = b.echoes[ei.slot];
+    b.echoes[ei.slot] = q; buildSave(); where = r.name + "'s echo " + (ei.slot + 1);
+    if (bld.key === ei.key) bld.b = b;
+    undo = () => { if (made) delete BUILDS[ei.key]; else b.echoes[ei.slot] = prev; buildSave(); if (bld.key === ei.key) bld.b = BUILDS[ei.key] || null; hcData.c = null; renderView(); };
+    if (ei.slot < 4) ei.slot++;
+  }
+  undoBar((q.echo || "Echo") + " saved to " + where, undo);
+  hcData.c = null; renderView();
+  URL.revokeObjectURL(it.url); ei.list.splice(ei.i, 1);
+  if (!ei.list.length) eiClose(); else eiRender();
+}
+// edits in the preview
+$("eiBody").addEventListener("change", e => {
+  const f = e.target.dataset && e.target.dataset.eif; if (!f) return;
+  const it = ei.list[ei.i], v = e.target.value;
+  if (f === "key") { ei.key = v; ei.slot = 0; return eiRender(); }
+  if (f === "slot") { ei.slot = +v; return eiRender(); }
+  if (!it || !it.q) return;
+  const q = it.q; it.warn.delete(f);
+  if (f === "echo") { const x = echoByName(v); q.echo = v; if (x) { if (x.c !== q.cost) { q.cost = x.c; if (!MAINS[q.cost].some(m => m[0] === q.main)) q.main = MAINS[q.cost][0][0]; } if (!x.s.includes(q.set)) q.set = x.s.length === 1 ? x.s[0] : ""; } }
+  else if (f === "set") q.set = v;
+  else if (f === "lv") q.lv = +v;
+  else if (f === "main") q.main = v;
+  else if (/^sk\d$/.test(f)) { const j = +f[2]; q.subs[j] = { k: v, v: v && ROLLS[v] ? String(ROLLS[v][ROLLS[v].length - 1]) : "" }; it.warn.delete("sv" + j); }
+  else if (/^sv\d$/.test(f)) { const j = +f[2]; q.subs[j].v = v; it.warn.delete("sk" + j); }
+  fixVals(q); eiRender();
+});
+$("eiBody").addEventListener("click", e => {
+  const it = ei.list[ei.i];
+  const th = e.target.closest("[data-eii]"); if (th) { ei.i = +th.dataset.eii; return eiRender(); }
+  const c = e.target.closest("[data-eic]"); if (c && it && it.q) { const q = it.q; q.cost = +c.dataset.eic; it.warn.delete("cost"); if (!MAINS[q.cost].some(m => m[0] === q.main)) q.main = MAINS[q.cost][0][0]; const x = echoByName(q.echo); if (x && x.c !== q.cost) q.echo = ""; fixVals(q); return eiRender(); }
+  const d = e.target.closest("[data-eid]"); if (d) { ei.dest = d.dataset.eid; return eiRender(); }
+  const a = e.target.closest("[data-eiact]"); if (!a) return;
+  const k = a.dataset.eiact;
+  if (k === "save") eiSave();
+  else if (k === "zoom") { ei.big = !ei.big; eiRender(); }
+  else if (k === "drop" && it) { URL.revokeObjectURL(it.url); ei.list.splice(ei.i, 1); eiRender(); }
+  else if (k === "retry" && it) { it.st = "wait"; eiNext(); }
+});
+$("eiBody").addEventListener("change", e => { if (e.target.id === "eiFile") { eiAdd(e.target.files); e.target.value = ""; } });
+$("eiModal").addEventListener("click", e => { if (e.target === $("eiModal") || e.target.closest("[data-close]")) eiClose(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("eiModal").hidden && !document.querySelector(".dd.open")) eiClose(); });
+document.addEventListener("click", e => { const b = e.target.closest("[data-eiopen]"); if (b) { e.preventDefault(); eiOpen(null, b.dataset.eiopen); } });
+// Ctrl+V with a picture anywhere (not while typing in a box), or dropping picture files on the page
+const eiImgs = dt => [...((dt && dt.files) || [])].filter(f => /^image\//.test(f.type));
+document.addEventListener("paste", e => {
+  const imgs = [...((e.clipboardData && e.clipboardData.items) || [])].filter(x => x.kind === "file" && /^image\//.test(x.type)).map(x => x.getAsFile()).filter(Boolean);
+  if (!imgs.length) return;
+  const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement && document.activeElement.tagName) && $("eiModal").hidden;
+  if (typing) return;
+  e.preventDefault(); eiOpen(imgs, $("eiModal").hidden && state.view === "build" && bld.edit ? "build" : null);
+});
+document.addEventListener("dragover", e => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) { e.preventDefault(); document.body.classList.add("ei-drag"); } });
+document.addEventListener("dragleave", e => { if (!e.relatedTarget) document.body.classList.remove("ei-drag"); });
+document.addEventListener("drop", e => {
+  document.body.classList.remove("ei-drag");
+  const imgs = eiImgs(e.dataTransfer); if (!imgs.length) return;
+  e.preventDefault(); eiOpen(imgs, $("eiModal").hidden && state.view === "build" && bld.edit ? "build" : null);
+});
+// ---------- pity bar on the Tracker's banner cards: 0 to 80, the soft-pity stretch shaded, where you are now
+function pityMedian() {
+  if (pityMedian.v) return pityMedian.v;
+  let sv = 1, p = 1; for (; p <= HARD5; p++) { sv *= 1 - rate5(p); if (sv <= .5) break; }
+  return (pityMedian.v = p);
+}
+function pityBar(n, cap) {
+  const pc = x => Math.max(0, Math.min(100, x / cap * 100)).toFixed(2) + "%", full = cap === HARD5;
+  return `<div class="pbar${full && n + 1 >= SOFT_START ? " hot" : ""}" style="--p:${pc(n)};--s:${pc(SOFT_START - 1)};--m:${pc(pityMedian())}" aria-hidden="true">${full ? `<i class="pb-soft"></i><i class="pb-med"></i>` : ""}<i class="pb-fill"></i></div>`;
+}
+function pityTip(n, cap) {
+  if (cap !== HARD5) return "";
+  let s = 1; for (let i = 1; i <= 10; i++) s *= 1 - rate5(n + i);
+  const pct = x => x >= .995 ? "100" : x >= .1 ? String(Math.round(x * 100)) : (x * 100).toFixed(1);
+  return `<div class="bt-pity"><div><span>Next pull</span><b>${pct(rate5(n + 1))}% for a 5${STAR}</b></div><div><span>Next ten-pull</span><b>${pct(1 - s)}%</b></div>
+    <small>Soft pity from pull ${SOFT_START}${DOT}half of players have one by pull ${pityMedian()}${DOT}sure by ${HARD5}</small></div>`;
+}
+
+// ---------- jump chips: long pages get a row of section buttons that follows you down
+const jump = { el: null, H: [], key: "", t: 0, raf: 0 };
+const JUMP_VIEWS = ["build", "planner"];
+const jumpTop = () => { const t = document.querySelector(".topbar"); return t ? Math.max(0, t.getBoundingClientRect().bottom) : 0; };
+const jumpLabel = h => [...h.childNodes].filter(n => n.nodeType === 3 || (n.nodeType === 1 && !n.matches(".qi, button, .dd, small, img, svg, .pills, .seg"))).map(n => n.textContent).join("").replace(/\s+/g, " ").trim();
+function jumpScan() {
+  const v = $("view-" + state.view);
+  let H = [];
+  if (v && JUMP_VIEWS.includes(state.view) && v.offsetHeight > innerHeight * 2)
+    H = [...v.querySelectorAll("h3.hq, .panel > .panel-head h2, .panel > h2")].filter(h => h.offsetParent && !h.closest(".modal")).map(h => ({ h, l: jumpLabel(h), r: h.getBoundingClientRect() })).filter(x => x.l && x.l.length <= 30)
+      .sort((p, q) => Math.abs(p.r.top - q.r.top) > 40 ? p.r.top - q.r.top : p.r.left - q.r.left);   // in the order they sit on the page
+  const seen = new Set(); H = H.filter(x => !seen.has(x.l) && seen.add(x.l));
+  if (H.length < 3) H = [];
+  jump.H = H;
+  if (!jump.el) {
+    const el = jump.el = document.createElement("nav");
+    el.className = "jump"; el.setAttribute("aria-label", "Jump to a section");
+    document.body.appendChild(el);
+    el.addEventListener("click", e => {
+      const b = e.target.closest("[data-jmp]"), x = b && jump.H[+b.dataset.jmp]; if (!x) return;
+      const top = x.h.getBoundingClientRect().top + scrollY - jumpTop() - el.offsetHeight - 22;
+      window.scrollTo({ top: Math.max(0, top), behavior: REDUCED ? "auto" : "smooth" });
+    });
+  }
+  const key = state.view + "|" + H.map(x => x.l).join("|");
+  if (key !== jump.key) { jump.key = key; jump.el.innerHTML = `<i class="jump-ink"></i>` + H.map((x, i) => `<button type="button" data-jmp="${i}" style="--i:${i}">${esc(x.l)}</button>`).join(""); jump.a = -1; }
+  jumpSpy();
+}
+function jumpSpy() {
+  const el = jump.el; if (!el) return;
+  const top = jumpTop(), v = $("view-" + state.view), head = v && v.querySelector(".page-head");
+  const past = head ? head.getBoundingClientRect().bottom < top : jump.H.length && jump.H[0].h.getBoundingClientRect().top < top;
+  const show = !!(jump.H.length && past && !document.body.classList.contains("noscroll"));
+  el.style.top = top + 10 + "px";
+  if (show && !el.classList.contains("on")) jump.a = -1;   // the highlight lands on its chip without gliding in from nowhere
+  el.classList.toggle("on", show);
+  if (!show) return;
+  let a = 0; jump.H.forEach((x, i) => { if (x.h.getBoundingClientRect().top <= top + el.offsetHeight + 60) a = i; });
+  if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) a = jump.H.length - 1;
+  const ink = el.querySelector(".jump-ink"), B = el.querySelectorAll("button");
+  if (ink && B[a] && (a !== jump.a || ink.offsetWidth !== B[a].offsetWidth)) {
+    // the gold highlight glides from chip to chip, stretching a little on the way
+    if (jump.a < 0) ink.classList.add("na");
+    ink.style.width = B[a].offsetWidth + "px"; ink.style.transform = `translateX(${B[a].offsetLeft - 4}px)`;
+    if (jump.a >= 0 && jump.a !== a) replayClass(ink, "mv");
+    if (jump.a < 0) { void ink.offsetWidth; ink.classList.remove("na"); }
+    jump.a = a;
+  }
+  B.forEach((b, i) => {
+    b.classList.toggle("act", i === a);
+    if (i === a && el.scrollWidth > el.clientWidth) {   // on a narrow screen the chip you're at stays in view
+      const l = b.offsetLeft - 12, r = b.offsetLeft + b.offsetWidth + 12;
+      if (l < el.scrollLeft) el.scrollLeft = l; else if (r > el.scrollLeft + el.clientWidth) el.scrollLeft = r - el.clientWidth;
+    }
+  });
+}
+addEventListener("scroll", () => {
+  if (jump.raf) return;
+  jump.raf = requestAnimationFrame(() => {
+    jump.raf = 0;
+    if (performance.now() - jump.t > 800) { jump.t = performance.now(); jumpScan(); } else jumpSpy();
+  });
+}, { passive: true });
+addEventListener("resize", () => { jump.key = ""; jumpScan(); });
+
+// ---------- every page keeps its scroll position for when you come back (for this browser tab)
+const scrollMem = (() => { try { return JSON.parse(sessionStorage.getItem("wuwa.scroll") || "{}"); } catch (e) { return {}; } })();
+const viewKey = () => state.view === "build" ? "build/" + bld.key : state.view;
+function scrollSave() {
+  if (!state.view) return;
+  scrollMem[viewKey()] = Math.round(scrollY);
+  try { sessionStorage.setItem("wuwa.scroll", JSON.stringify(scrollMem)); } catch (e) { }
+}
+function scrollRestore() {
+  const y = scrollMem[viewKey()] || 0;
+  window.scrollTo({ top: y, behavior: "instant" });
+  if (y) requestAnimationFrame(() => { if (Math.abs(scrollY - y) > 2) window.scrollTo({ top: y, behavior: "instant" }); });
+}
+addEventListener("pagehide", scrollSave);
+
+// ---------- pictures shimmer softly until they've loaded
+document.addEventListener("load", e => { const t = e.target; if (t && t.tagName === "IMG") t.classList.add("ld"); }, true);
+document.addEventListener("error", e => { const t = e.target; if (t && t.tagName === "IMG") t.classList.add("ld"); }, true);
+
+// ---------- right-click a resonator or weapon picture for a menu of shortcuts
+const ctx = { el: null };
+const CTX_ICO = {
+  build: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg>',
+  teams: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18.5 14a6.5 6.5 0 0 1 3 6"/></svg>',
+  vs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M17 4v16M3 8h8M13 16h8"/></svg>',
+  find: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>'
+};
+const goHash = h => { if (location.hash === h) showView(h.slice(1)); else location.hash = h; };
+function ctxValue(t) {
+  if (!t || !t.closest || t.closest("input, textarea, [contenteditable], .dd, #tip, .ctx, .modal")) return "";
+  const hc = t.closest("[data-hc]"); if (hc) return hc.dataset.hc;
+  const im = t.tagName === "IMG" ? t : t.children && t.children.length <= 3 && t.offsetWidth <= 200 ? t.querySelector(":scope > img") : null;
+  return im ? hcFromSrc(im.getAttribute("src")) : "";
+}
+function ctxClose(now) {
+  const m = ctx.el; if (!m) return; ctx.el = null;
+  if (now || REDUCED) { m.remove(); return; }
+  m.classList.add("out"); setTimeout(() => m.remove(), 130);
+}
+function ctxOpen(v, x, y) {
+  ctxClose(true);
+  const kind = v[0], name = v.slice(2), L = [];
+  if (kind === "r") {
+    const rover = name === "Rover", k = rover ? "rover" : nameKey(name);
+    const owned = rover || collItems().some(i => !i.weapon && i.k === k && i.count > 0);
+    L.push(["build", "Open build", () => goHash("#build/" + k)]);
+    const inTeam = () => { try { const own = ownedRes(); return allTeams().map(t => fitTeam(t, own)).some(t => !t.miss.length && t.mem.some(m => m.has && nameKey(m.c) === k)); } catch (e) { return false; } };
+    if (owned && !rover && inTeam()) L.push(["teams", "Their teams", () => { tm.who = k; store.set("wuwa.tmWho", k); goHash("#teams"); }]);
+    const bk = rover ? vsKeys().find(x => /^rover/.test(x)) : vsKeys().includes(k) ? k : "";
+    if (bk) L.push(["vs", "Compare build...", () => vsOpen(bk)]);
+  } else {
+    L.push(["find", "Find in Collection", () => { coll.kind = "wp"; coll.q = name; goHash("#collection"); setTimeout(() => { const i = $("coSearch"); if (i) i.value = name; renderCollection(); }, 60); }]);
+  }
+  L.push(["copy", "Copy name", () => {
+    const done = () => undoBar(`Copied "${name}"`);
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(name).then(done, () => { });
+  }]);
+  const pic = kind === "r" ? resPic(name) : ICONS[name];
+  const m = document.createElement("div");
+  m.className = "ctx"; m.setAttribute("role", "menu"); m.setAttribute("aria-label", name);
+  m.innerHTML = `<div class="ctx-h">${pic ? `<img src="${esc(pic)}" alt="">` : ""}<b>${esc(name)}</b></div>` +
+    L.map((it, i) => `<button type="button" role="menuitem" data-ctx="${i}">${CTX_ICO[it[0]] || ""}<span>${esc(it[1])}</span></button>`).join("");
+  document.body.appendChild(m);
+  const W = m.offsetWidth, H = m.offsetHeight, vw = document.documentElement.clientWidth, left = x + W + 8 > vw, up = y + H + 8 > innerHeight;
+  m.style.left = Math.max(8, left ? x - W : x) + "px"; m.style.top = Math.max(8, up ? y - H : y) + "px";
+  m.style.transformOrigin = (left ? "right " : "left ") + (up ? "bottom" : "top");
+  m.addEventListener("click", ev => { const b = ev.target.closest("[data-ctx]"); if (!b) return; const f = L[+b.dataset.ctx][2]; ctxClose(); f(); });
+  m.addEventListener("contextmenu", ev => ev.preventDefault());
+  ctx.el = m;
+  const tip = $("tip"); if (tip) tip.classList.remove("on");
+  const f = m.querySelector("button"); if (f) f.focus({ preventScroll: true });
+}
+document.addEventListener("contextmenu", e => {
+  if (e.shiftKey) return;   // Shift + right-click: the browser's own menu
+  const v = ctxValue(e.target);
+  if (!/^[rw]:./.test(v || "")) { ctxClose(); return; }
+  e.preventDefault(); ctxOpen(v, e.clientX, e.clientY);
+});
+document.addEventListener("mousedown", e => { if (ctx.el && !ctx.el.contains(e.target)) ctxClose(); }, true);
+addEventListener("scroll", () => ctxClose(), { passive: true });
+addEventListener("resize", () => ctxClose());
+addEventListener("blur", () => ctxClose());
+document.addEventListener("keydown", e => {
+  if (!ctx.el) return;
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); ctxClose(); return; }
+  if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Tab") {
+    const B = [...ctx.el.querySelectorAll("button")], i = B.indexOf(document.activeElement), d = e.key === "ArrowUp" || (e.key === "Tab" && e.shiftKey) ? -1 : 1;
+    e.preventDefault(); B[(i + d + B.length) % B.length].focus();
+  }
+}, true);
+
+// ---------- compare two builds side by side (or one resonator's build now against a setup saved earlier)
+const vs = { a: "", b: "", sa: -1, sb: -1 };   // sa / sb: -1 = their build now, else which saved setup
+const vsSnaps = () => { try { return JSON.parse(store.get("wuwa.snaps") || "{}") || {}; } catch (e) { return {}; } };
+const vsSnapSet = S => store.set("wuwa.snaps", JSON.stringify(S));
+const vsKeys = () => Object.keys(BUILDS).filter(k => BUILDS[k] && Array.isArray(BUILDS[k].echoes) && BUILDS[k].echoes.length >= 2);
+function vsSide(key, si, calc) {
+  const S = vsSnaps()[key] || [], snap = si >= 0 ? S[si] : null;
+  let b = snap ? snap.b : BUILDS[key];
+  if (!b) return null;
+  // two setups of one resonator: everything worked out from the echoes, so stats typed in from the game earlier don't hide the change
+  if (calc) b = Object.assign({}, b, { stats: {} });
+  const I = buildInfoFor(key, b), kit = Object.assign({}, EC.kits[nameKey(I.name)] || defaultKit(I.name), { el: I.el });
+  let GR = []; try { GR = echoGrades(I, b); } catch (e) { }
+  const use = GR.reduce((a, g) => a + (g ? g[2] : 0), 0) / 5, g = ECHO_GRADES.find(t => use >= t[0] - 1e-9);
+  const ty = b.stats || {}, typed = k => ty[k] !== "" && ty[k] != null && isFinite(parseFloat(ty[k]));
+  let C = {}; try { C = calcStats(I.name, b, I.wr, I.el); } catch (e) { }
+  const st = {}; ["hp", "atk", "def", "er", "cr", "cd", "elem"].forEach(k => { const v = typed(k) ? parseFloat(ty[k]) : C[k] !== "" && C[k] != null ? parseFloat(C[k]) : NaN; st[k] = isFinite(v) ? v : null; });
+  let out = 0; try { out = bOut(bParts(I.name, b, kit, I.wr), kit); } catch (e) { }
+  return { key, b, I, kit, GR, use, grade: GR.some(x => x) ? [g[1], g[2], use] : null, st, out, cv: b.echoes.reduce((a, q) => a + echoCV(q), 0), snap };
+}
+function vsOpen(key) {
+  const K = vsKeys(), S = vsSnaps();
+  vs.a = key || vs.a || (state.view === "build" && bld.key) || K[0] || ""; vs.sa = -1;
+  if ((S[vs.a] || []).length) { vs.b = vs.a; vs.sb = S[vs.a].length - 1; }
+  else { vs.b = K.find(k => k !== vs.a) || vs.a; vs.sb = -1; }
+  const m = $("vsModal");
+  if (m.hidden) { m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll"); }
+  vsRender(true);
+}
+function vsClose() {
+  const m = $("vsModal"); if (m.hidden || m.classList.contains("closing")) return;
+  document.body.classList.remove("noscroll");
+  if (REDUCED) { m.hidden = true; return; }
+  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
+}
+function vsRender(fresh) {
+  const box = $("vsBody"), mo = fresh ? null : snapMotion(box);
+  const K = vsKeys(); [vs.a, vs.b].forEach(k => { if (k && BUILDS[k] && !K.includes(k)) K.push(k); });
+  const nm = {}; K.forEach(k => { try { nm[k] = buildInfoFor(k, BUILDS[k]).name; } catch (e) { nm[k] = k; } });
+  const opts = K.map(k => [k, nm[k]]).sort((x, y) => x[1].localeCompare(y[1]));
+  const icon = k => resPic(/^Rover \(/.test(nm[k] || "") ? "Rover" : nm[k]);
+  $("vsHead").innerHTML = `Compare builds${qi("Pick two builds to see their stats and echoes next to each other; the better number of each row is lit up.\n\nTo see if new echoes made a build better: Save this setup, change their echoes, then compare Now against the saved one. Damage only shows for two setups of the same resonator (different resonators hit in different ways).")}`;
+  if (!K.length) { box.innerHTML = `<div class="empty" style="text-align:center">No builds with echoes yet. Fill in a resonator's echoes from Collection first.</div>`; return; }
+  const same = vs.a === vs.b, A = vsSide(vs.a, vs.sa, same), B = vsSide(vs.b, vs.sb, same);
+  const when = t => { const d = new Date(t); return d.toLocaleDateString(undefined, { day: "numeric", month: "short" }) + ", " + d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }); };
+  const pick = (side, X) => {
+    const k = side === "a" ? vs.a : vs.b, si = side === "a" ? vs.sa : vs.sb, S = vsSnaps()[k] || [];
+    const sOpts = [["-1", "Now"], ...S.map((s, i) => [String(i), "Saved " + when(s.t)])];
+    const wpn = X && X.b.wpn ? `<span class="vs-w">${ICONS[X.b.wpn] ? `<img src="${esc(ICONS[X.b.wpn])}" alt="">` : ""}<span>${esc(X.b.wpn)}</span><small>R${X.I.wr || 1}</small></span>` : `<span class="vs-w none">No weapon set</span>`;
+    const sets = X ? (() => { const c = {}; X.b.echoes.forEach(q => { if (q.set) c[q.set] = (c[q.set] || 0) + 1; }); return Object.entries(c).filter(([, n]) => n >= 2).sort((p, q) => q[1] - p[1]).map(([s, n]) => `<span class="vs-set" data-tip="${esc(s)}">${setIconSrc(s) ? `<img src="${esc(setIconSrc(s))}" alt="">` : ""}${n}pc</span>`).join(""); })() : "";
+    const rings = X ? X.b.echoes.map((q, i) => { const xi = echoByName(q.echo), g = X.GR[i]; return `<span class="bb-ec${g ? "" : " none"}" style="--g:${g ? g[1] : "var(--input)"}"${bagBlank(q) ? ` data-tip="Empty slot"` : echoTip(q)}>${xi && xi.i ? `<img src="${esc(xi.i)}" alt="">` : ""}</span>`; }).join("") : "";
+    return `<div class="vs-pick ${side}">
+      ${csel(`data-vs="${side}" aria-label="Resonator"`, opts, k, { icon, cls: "vs-dd" })}
+      <div class="vs-sub">${csel(`data-vss="${side}" aria-label="Setup"`, sOpts, String(si), { cls: "vs-dd sm" })}${si < 0
+        ? `<button type="button" class="btn-sm" data-vsave="${side}" data-tip="Keep a copy of this build as it is now, to compare against after you change it">Save this setup</button>`
+        : `<button type="button" class="btn-sm" data-vdel="${side}">Remove</button>`}</div>
+      ${wpn}<div class="vs-sets">${sets}</div><div class="bb-ecs vs-ecs">${rings}</div></div>`;
+  };
+  const f1 = x => (+x.toFixed(1)).toLocaleString() + "%";
+  const ROWS = [
+    ["Echo grade", X => X.grade ? X.use : null, (x, X) => `${gradePill(X.grade)}<b>${gPct(x)}%</b>`, "The average of the five echo grades, each judged for its own resonator"],
+    ["Crit Value", X => X.cv || null, x => x.toFixed(1), "Crit Rate x2 + Crit DMG from the five echoes' substats"],
+    ["HP", X => X.st.hp, x => fmt(Math.round(x))], ["ATK", X => X.st.atk, x => fmt(Math.round(x))], ["DEF", X => X.st.def, x => fmt(Math.round(x))],
+    ["Energy Regen", X => X.st.er, f1], ["Crit Rate", X => X.st.cr, f1], ["Crit DMG", X => X.st.cd, f1],
+    [same ? (A && A.I.el ? A.I.el : "Element") + " DMG" : "Element DMG", X => X.st.elem, f1]
+  ];
+  const row = ([l, get, show, tip]) => {
+    const va = A ? get(A) : null, vb = B ? get(B) : null; if (va == null && vb == null) return "";
+    const mx = Math.max(Math.abs(va || 0), Math.abs(vb || 0)) || 1, wa = va != null && vb != null && va > vb + 1e-9, wb = va != null && vb != null && vb > va + 1e-9;
+    const cell = (v, X, w, s) => `<span class="vs-v ${s}${w ? " win" : ""}" style="--w:${v == null ? 0 : Math.max(3, v / mx * 100).toFixed(1)}%">${v == null ? `<em>-</em>` : show(v, X)}</span>`;
+    return `<div class="vs-row">${cell(va, A, wa, "a")}<span class="vs-l"${tip ? ` data-tip="${esc(tip)}"` : ""}>${l}</span>${cell(vb, B, wb, "b")}</div>`;
+  };
+  let dmg = "";
+  if (same && A && B && A.out > 0 && B.out > 0) {
+    const d = B.out / A.out - 1, s = x => (x > 0 ? "+" : "") + (x * 100).toFixed(1) + "%";
+    dmg = `<div class="vs-row vs-dmg"><span class="vs-v a${d < -1e-4 ? " win" : ""}">${d < -1e-4 ? `<b>${s(-d / (1 + d))}</b>` : `<em>-</em>`}</span><span class="vs-l" data-tip="${esc(`How much more damage one setup does than the other, worked out from their echoes, weapon and Sonata sets, with ${A.I.name}'s skill mix from their guide. For two setups of one resonator every number here is worked out the same way, so it can be a little off from the game`)}">Damage</span><span class="vs-v b${d > 1e-4 ? " win" : ""}">${d > 1e-4 ? `<b>${s(d)}</b>` : `<em>-</em>`}</span></div>`;
+  }
+  box.innerHTML = `<div class="vs-head">${pick("a", A)}<button type="button" class="vs-x" data-vswap data-tip="Swap sides">VS</button>${pick("b", B)}</div>
+    <div class="vs-rows">${dmg}${ROWS.map(row).join("")}</div>`;
+  playMotion(box, mo);
+}
+$("vsModal").addEventListener("click", e => {
+  if (e.target === $("vsModal") || e.target.closest("[data-close]")) { vsClose(); return; }
+  if (e.target.closest("[data-vswap]")) { [vs.a, vs.b, vs.sa, vs.sb] = [vs.b, vs.a, vs.sb, vs.sa]; vsRender(); return; }
+  const sv = e.target.closest("[data-vsave]");
+  if (sv) {
+    const side = sv.dataset.vsave, k = side === "a" ? vs.a : vs.b, S = vsSnaps(), L = S[k] = S[k] || [];
+    L.push({ t: Date.now(), b: JSON.parse(JSON.stringify(BUILDS[k])) }); while (L.length > 5) L.shift();
+    vsSnapSet(S);
+    if (side === "a") vs.sa = L.length - 1; else vs.sb = L.length - 1;
+    // the other side shows them as they are now, ready for after the change
+    if (side === "a") { vs.b = k; vs.sb = -1; } else { vs.a = k; vs.sa = -1; }
+    vsRender(); undoBar("Setup saved. Change their echoes, then come back to compare");
+    return;
+  }
+  const dl = e.target.closest("[data-vdel]");
+  if (dl) {
+    const side = dl.dataset.vdel, k = side === "a" ? vs.a : vs.b, si = side === "a" ? vs.sa : vs.sb, S = vsSnaps(), L = S[k] || [], gone = L[si];
+    if (!gone) return;
+    L.splice(si, 1); if (!L.length) delete S[k]; vsSnapSet(S);
+    [["a", "sa"], ["b", "sb"]].forEach(([s, f]) => { if (vs[s] === k) { if (vs[f] === si) vs[f] = -1; else if (vs[f] > si) vs[f]--; } });
+    vsRender();
+    undoBar("Saved setup removed", () => { const S2 = vsSnaps(), L2 = S2[k] = S2[k] || []; L2.splice(Math.min(si, L2.length), 0, gone); vsSnapSet(S2); vsRender(); });
+  }
+});
+$("vsModal").addEventListener("change", e => {
+  const t = e.target;
+  if (t.dataset.vs) { if (t.dataset.vs === "a") { vs.a = t.value; vs.sa = -1; } else { vs.b = t.value; vs.sb = -1; } vsRender(); }
+  else if (t.dataset.vss) { if (t.dataset.vss === "a") vs.sa = +t.value; else vs.sb = +t.value; vsRender(); }
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("vsModal").hidden && !document.querySelector(".dd.open")) vsClose(); });
+$("bdVs").addEventListener("click", () => vsOpen(bld.key));
+const VIEWS = ["home", "tracker", "planner", "collection", "echoes", "teams", "extras", "build"];
 function renderView() {
   if (state.view === "home") renderHome();
   else if (state.view === "planner") renderPlanner();
   else if (state.view === "collection") renderCollection();
   else if (state.view === "echoes") renderEchoPage();
   else if (state.view === "teams") renderTeams();
+  else if (state.view === "extras") renderExtras();
   else if (state.view === "build") renderBuild();
 }
 function showView(v) {
+  scrollSave();
   let [base, arg, sub] = String(v || "").split("/");
   if (base === "build") {
     if (arg === "rover") arg = roverKey(roverEls().find(e => BUILDS[roverKey(e)]) || roverEls()[0]);
     if (!arg) base = "collection";
-    else if (bld.key !== arg) { bld.key = arg; bld.b = null; bld.slot = 0; }
+    else if (state.view !== "build" || bld.key !== arg) bld.edit = false;
+    if (arg && bld.key !== arg) { bld.key = arg; bld.b = null; bld.slot = 0; }
   }
   state.view = VIEWS.includes(base) ? base : "home";
+  if (state.view !== "extras") ach.fresh = null;
+  if (state.view !== "collection" && coll.edit && !collChanged()) { coll.edit = false; coll.snap = null; }
   if (state.view === "collection" && arg === "inv") { coll.kind = "inv"; history.replaceState(null, "", "#collection"); }
   if (state.view === "echoes" && ["swap", "find", "rare", "best", "td", "bag", "tune"].includes(arg)) {
     ecTab.t = arg; store.set("wuwa.ecTab", arg); history.replaceState(null, "", "#echoes");
     if (arg === "bag" && sub != null && sub !== "" && !isNaN(+sub)) bag.sel = +sub;
     if (arg === "find" && sub) { sf.hl = decodeURIComponent(sub); sf.who = ""; }
   }
+  if (state.view === "extras" && EX_TABS.some(x => x[0] === arg)) { ex.t = arg; store.set("wuwa.exTab", arg); history.replaceState(null, "", "#extras"); }
   document.querySelectorAll(".view").forEach(s => s.classList.toggle("on", s.id === "view-" + state.view));
   document.querySelectorAll(".nav a").forEach(a => a.classList.toggle("on", a.dataset.view === (state.view === "build" ? "collection" : state.view)));
-  if (state.view === "build") scrollTo(0, 0);
   moveInk(!navInk || !navInk.dataset.ready); if (navInk) navInk.dataset.ready = "1";
   renderView();
   enterView();
+  scrollRestore(); setTimeout(jumpScan, 80);
   if (state.view === "tracker") requestAnimationFrame(updateMore);
   if (state.view === "planner" && arg === "codes" && $("rcPanel")) setTimeout(() => $("rcPanel").scrollIntoView({ behavior: REDUCED ? "auto" : "smooth", block: "center" }), 60);
 }
@@ -8858,7 +10599,7 @@ function renderAll() {
   }
   renderHeader(); renderBanners(); renderPanels(); renderRecent(); renderHistPool(); renderHist();
   homeChrome();
-  renderView();
+  renderView(); achDot();
   if (!motion.first && pools.length) { motion.first = true; enterView(); }
 }
 
