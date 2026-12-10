@@ -28,7 +28,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.4.0"
+$AppVersion = "1.4.1"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -1903,6 +1903,20 @@ $ReportTemplate = @'
   .ei-th img{width:100%;height:100%;object-fit:cover}
   .ei-th.on{opacity:1;border-color:var(--primary)}
   .ei-th.err,.ei-th.none{border-color:var(--bad, #c0392f)}
+  .ei-th{position:relative;animation:eiThIn .35s var(--ease)}
+  @keyframes eiThIn{from{opacity:0;transform:translateY(6px) scale(.9)}}
+  .ei-tag{position:absolute;left:3px;bottom:3px;min-width:16px;height:16px;padding:0 4px;border-radius:5px;background:rgba(0,0,0,.72);color:#fff;font-size:10.5px;line-height:16px;text-align:center}
+  .ei-th.sure .ei-tag{background:var(--good);color:#06130a}
+  .ei-th.chk .ei-tag{background:var(--five);color:#1a1300}
+  .ei-th.read::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.28) 50%,transparent 70%) 0 0/300% 100%;animation:shim 1.1s linear infinite}
+  .ei-dropw{display:flex;flex-direction:column;gap:10px}
+  .ei-dropw.sm{flex-direction:row;align-items:stretch;gap:12px}
+  .ei-dropw.sm .ei-drop{flex:1;min-width:0;margin-top:16px}
+  .ei-dropw.sm .ei-auto{margin-top:16px}
+  .ei-drop.sm small{margin-top:0}
+  .ei-auto{display:flex;align-items:center;align-self:flex-start}
+  .ei-btns kbd{margin-left:8px;padding:1px 5px;border-radius:4px;font:inherit;font-size:10.5px;font-weight:700;background:color-mix(in oklab,var(--on-primary) 14%,transparent);opacity:.75}
+  @media (max-width:640px){.ei-dropw.sm{flex-direction:column;gap:0}.ei-btns kbd{display:none}}
   .ei-main{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:20px;margin-top:12px;align-items:start}
   .ei-pic{position:sticky;top:0;border-radius:10px;overflow:hidden;background:var(--bg);box-shadow:var(--hl);cursor:zoom-in;max-height:62vh}
   .ei-pic img{display:block;width:100%;height:auto;max-height:62vh;object-fit:contain}
@@ -1925,8 +1939,9 @@ $ReportTemplate = @'
   .ei-dest{display:grid;gap:8px}
   .ei-dest .pills{justify-self:start}
   .ei-dest .dd + .dd{margin-top:0}
-  .ei-btns{display:flex;justify-content:flex-end;gap:10px;padding-top:4px}
-  .ei-btns .btn-pri{height:36px;padding:0 18px}
+  .ei-btns{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding-top:4px}
+  .ei-side{min-width:0}
+  .ei-btns .btn-pri{height:36px;padding:0 14px}
   .ei-btns .btn-pri:disabled{opacity:.45;cursor:default}
   .ei-open{display:inline-flex;align-items:center;gap:6px}
   .ei-open svg{width:15px;height:15px}
@@ -1957,7 +1972,7 @@ $ReportTemplate = @'
     white-space:nowrap;transition:background-color .2s,color .3s,transform .15s}
   .jump button:hover{background:var(--input);color:var(--fg)}
   .jump-ink{position:absolute;left:4px;top:4px;height:28px;width:0;border-radius:99px;background:var(--primary);pointer-events:none;
-    box-shadow:0 2px 10px color-mix(in oklab,var(--primary) 40%,transparent);transition:transform .4s cubic-bezier(.3,1.25,.5,1),width .4s cubic-bezier(.3,1.25,.5,1)}
+    box-shadow:0 2px 10px color-mix(in oklab,var(--primary) 40%,transparent);transition:transform .45s cubic-bezier(.3,1.2,.5,1),width .45s cubic-bezier(.3,1.2,.5,1)}
   .jump-ink.na{transition:none}
   .jump-ink.mv{animation:jumpSquash .4s ease}
   @keyframes jumpSquash{40%{scale:1.08 .82}}
@@ -9957,7 +9972,9 @@ document.addEventListener("keydown", e => {
 
 // ================================================================== What's new: shown once after an update, and from the footer or quick search
 const WHATS_NEW = [
-  { v: "1.4.0", items: [
+  { v: "1.4.1", items: [
+    ["Screenshot, paste, repeat", "On a build page, each Ctrl+V goes to the next echo slot: paste all five, check them, then Save all. Enter saves the one on screen, and \"Save right away when sure\" saves clean reads without waiting.", ""],
+    ["Echoes below +25 read right", "The flat ATK or HP under the main stat is no longer taken for a substat on lower-level echoes, and numbers like 2,280 are read correctly.", ""],
     ["Extras", "WuWa Wrapped (your year in pulls, with a picture to share), a Convene Simulator with the real odds, and Achievements.", "#extras"],
     ["Luck against other players", "The Tracker's 5\u2726 Luck Rating says how many players you're luckier than, from the official odds.", "#tracker"],
     ["Echoes from screenshots", "Paste a screenshot of an echo (Ctrl+V), drop it or pick it: its stats are read for you, you check them, then save it to the Bag or a build.", "#echoes/bag"],
@@ -10001,7 +10018,8 @@ setTimeout(() => {
 // ================================================================== Echoes from screenshots: paste (Ctrl+V), drop or pick them, check what was read, save
 // The picture never leaves this PC: the text reader (Tesseract.js, downloaded once and kept by the browser) runs on the page itself.
 const EI_CAM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5h3l1.6-2.5h6.8L17 8.5h3a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9.5a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13.2" r="3.4"/></svg>';
-const ei = { list: [], i: 0, dest: "bag", key: "", slot: 0, prog: 0, msg: "", big: false };
+// list: the pictures waiting, each with where it goes (dest, key, slot). dest / key / slot: where the next picture goes.
+const ei = { list: [], i: 0, dest: "bag", key: "", slot: 0, prog: 0, msg: "", big: false, auto: store.get("wuwa.eiAuto") === "1" };
 function eiLoadOcr() {
   if (eiLoadOcr.p) return eiLoadOcr.p;
   eiLoadOcr.p = new Promise((res, rej) => {
@@ -10073,7 +10091,7 @@ function eiStatKey(label, pct) {
   return "";
 }
 function eiParse(text) {
-  const lines = String(text || "").split(/\n+/).map(l => l.trim().replace(/(^|[\s+])[lI|](?=\d)/g, "$11").replace(/(\d)[oO](?=[\d.%])/g, "$10").replace(/(\d),(?=\d%?\s*$)/, "$1.")).filter(Boolean);
+  const lines = String(text || "").split(/\n+/).map(l => l.trim().replace(/(^|[\s+])[lI|](?=\d)/g, "$11").replace(/(\d)[oO](?=[\d.%])/g, "$10").replace(/(\d)[,.](\d{3})(?!\d)/g, "$1$2").replace(/(\d),(?=\d%\s*$)/, "$1.")).filter(Boolean);
   const warn = new Set(), stats = [];
   let cost = 0, lv = 25;
   lines.forEach(l => {
@@ -10086,9 +10104,16 @@ function eiParse(text) {
   });
   const ec = eiBest(lines, echoList().map(x => x.n)), x = ec ? echoByName(ec.n) : null;
   // the fixed second main stat tells the cost when "COST" wasn't read
-  const secAt = stats.findIndex(s => (s.k === "atkF" && s.v > 60) || (s.k === "hpF" && s.v > 580));
+  // It's the flat ATK (cost 4 and 3) or flat HP (cost 1) whose size matches the echo's level: below +25 it's
+  // smaller (ATK 36 on a +5 cost 3), so a fixed cut-off would take it for a substat.
+  const at = c => fixVals(Object.assign(newEcho(c), { lv })).secV, fits = (v, e) => Math.abs(v - e) <= Math.max(2, e * .04);
+  const secCosts = S => S.k === "hpF" ? [1] : S.k === "atkF" ? [4, 3] : [];
+  let secAt = stats.findIndex((S, i) => i <= 2 && secCosts(S).some(c => (!cost || cost === c) && fits(S.v, at(c))));
+  if (secAt < 0) secAt = stats.findIndex(S => (S.k === "atkF" && S.v > 60) || (S.k === "hpF" && S.v > 580));
+  // the game always lists it second, right under the main stat
+  if (secAt < 0 && stats.length >= 3 && secCosts(stats[1]).length && (!cost || secCosts(stats[1]).includes(cost))) secAt = 1;
   if (!cost && secAt >= 0) {
-    const S = stats[secAt], at = c => fixVals(Object.assign(newEcho(c), { lv })).secV;
+    const S = stats[secAt];
     cost = S.k === "hpF" ? 1 : Math.abs(at(4) - S.v) < Math.abs(at(3) - S.v) ? 4 : 3;
   }
   if (!cost && x) cost = x.c;
@@ -10121,9 +10146,9 @@ function eiParse(text) {
 }
 // ---- the window
 function eiOpen(files, from) {
-  const m = $("eiModal");
-  if (from === "build" && bld.key) { ei.dest = "build"; ei.key = bld.key; ei.slot = bld.slot || 0; }
-  else if (from === "bag") ei.dest = "bag";
+  const m = $("eiModal"), fresh = m.hidden;
+  if (fresh && from === "build" && bld.key) { ei.dest = "build"; ei.key = bld.key; ei.slot = bld.slot || 0; }
+  else if (fresh && from === "bag") ei.dest = "bag";
   if (files && files.length) eiAdd(files);
   if (m.hidden) { m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll"); }
   eiRender();
@@ -10135,10 +10160,22 @@ function eiClose() {
   if (REDUCED) { m.hidden = true; return; }
   m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
 }
+// where the next picture goes: the Bag, or the build's next slot nobody in the queue has taken yet
+function eiTarget() {
+  if (ei.dest !== "build" || !ei.key) return { dest: "bag", key: "", slot: 0 };
+  const used = new Set(ei.list.filter(x => x.dest === "build" && x.key === ei.key).map(x => x.slot));
+  let sl = ei.slot; for (let n = 0; n < 5 && used.has(sl); n++) sl = (sl + 1) % 5;
+  ei.slot = (sl + 1) % 5;
+  return { dest: "build", key: ei.key, slot: sl };
+}
 function eiAdd(files) {
-  [...files].filter(f => f && /^image\//.test(f.type)).forEach(f => ei.list.push({ url: URL.createObjectURL(f), st: "wait" }));
+  const add = [...files].filter(f => f && /^image\//.test(f.type));
+  add.forEach(f => ei.list.push(Object.assign({ url: URL.createObjectURL(f), st: "wait" }, eiTarget())));
+  if (add.length && ei.list.length > add.length) ei.i = ei.list.length - add.length;   // show the one just pasted
   eiNext();
 }
+const eiReady = it => it && it.st === "ok" && it.q && it.q.echo && (it.dest === "bag" || it.key);
+const eiSure = it => eiReady(it) && !it.warn.size;
 async function eiNext() {
   const it = ei.list.find(x => x.st === "wait"); if (!it || ei.list.some(x => x.st === "read")) return;
   it.st = "read"; ei.prog = 0; ei.msg = "Getting the text reader ready (only the first time)"; eiRender();
@@ -10148,18 +10185,23 @@ async function eiNext() {
     const r = await w.recognize(cv);
     const P = eiParse(r && r.data && r.data.text);
     Object.assign(it, P, { st: P.found ? "ok" : "none", text: r.data.text });
+    // "Save right away when sure": nothing to check, so it goes straight where it was headed
+    if (ei.auto && eiSure(it)) { eiSaveItems([it]); return eiNext(); }
   } catch (e) { it.st = "err"; it.err = /offline|load/i.test(String(e && e.message)) ? "The text reader couldn't be downloaded. It needs the internet the first time." : "That picture couldn't be read."; }
   eiRender(); eiNext();
 }
-const EI_HELP = "Take a screenshot of an echo's details in the game: the Snipping Tool (Win+Shift+S) is enough, then press Ctrl+V here. You can also drop picture files here, several at once.\n\nThe picture is read on this PC and never uploaded. The text reader itself (about 4 MB) is downloaded the first time and kept by the browser.\n\nWorks with the game in English. Check what was read before saving: anything the reader wasn't sure about is marked.";
+const EI_HELP = "Take a screenshot of an echo's details in the game: the Snipping Tool (Win+Shift+S) is enough, then press Ctrl+V here. You can also drop picture files here, several at once.\n\nFor a whole build: screenshot, Ctrl+V, screenshot, Ctrl+V... Each one goes to the next echo slot (1, 2, 3...), shown on its picture. Check them, then Save all. Enter saves the one on screen.\n\nThe picture is read on this PC and never uploaded. The text reader itself (about 4 MB) is downloaded the first time and kept by the browser.\n\nWorks with the game in English. Check what was read before saving: anything the reader wasn't sure about is marked.";
 function eiRender() {
   const body = $("eiBody"); if (!body || $("eiModal").hidden) return;
   ei.i = Math.max(0, Math.min(ei.i, ei.list.length - 1));
   const it = ei.list[ei.i];
   $("eiHead").innerHTML = `Echoes from screenshots${qi(EI_HELP)}`;
-  const drop = `<label class="ei-drop${it ? " sm" : ""}" id="eiDrop">${EI_CAM}<span><b>${it ? "Add more" : "Paste a screenshot with Ctrl+V"}</b>${it ? "" : "<small>or drop pictures here, or click to choose them</small>"}</span><input type="file" accept="image/*" multiple hidden id="eiFile"></label>`;
+  const nextT = ei.dest === "build" && ei.key ? `the next one goes to ${esc(((collItems().find(r => r.k === ei.key) || {}).name) || "")}'s echo ${ei.slot + 1}` : "the next one goes to the Bag";
+  const auto = `<div class="ei-auto"><button type="button" class="sw" role="switch" aria-checked="${ei.auto}" data-eiauto><i></i><span>Save right away when sure</span></button>${qi("A screenshot read with nothing to check is saved as soon as it's read, without waiting for you. Undo is still there. Anything the reader wasn't sure about waits here for you.")}</div>`;
+  const drop = `<div class="ei-dropw${it ? " sm" : ""}"><label class="ei-drop${it ? " sm" : ""}" id="eiDrop">${EI_CAM}<span><b>${it ? "Paste the next one (Ctrl+V)" : "Paste a screenshot with Ctrl+V"}</b><small>${it ? nextT : "or drop pictures here, or click to choose them"}</small></span><input type="file" accept="image/*" multiple hidden id="eiFile"></label>${auto}</div>`;
   if (!it) { body.innerHTML = drop; return; }
-  const nav = ei.list.length > 1 ? `<div class="ei-nav">${ei.list.map((x, i) => `<button type="button" class="ei-th${i === ei.i ? " on" : ""} ${x.st}" data-eii="${i}"><img src="${esc(x.url)}" alt=""></button>`).join("")}</div>` : "";
+  const tag = x => x.dest === "build" ? String(x.slot + 1) : "Bag";
+  const nav = ei.list.length > 1 ? `<div class="ei-nav">${ei.list.map((x, i) => `<button type="button" class="ei-th${i === ei.i ? " on" : ""} ${x.st}${eiSure(x) ? " sure" : eiReady(x) ? " chk" : ""}" data-eii="${i}" data-tip="${x.dest === "build" ? "Echo " + (x.slot + 1) : "Bag"}${x.q && x.q.echo ? DOT + esc(x.q.echo) : ""}${eiReady(x) && !eiSure(x) ? DOT + "has something to check" : ""}"><img src="${esc(x.url)}" alt=""><b class="ei-tag">${tag(x)}</b></button>`).join("")}</div>` : "";
   let right;
   if (it.st === "wait" || it.st === "read") right = `<div class="ei-busy"><span class="spin"></span><b id="eiProgT">${esc(it.st === "wait" ? "Waiting" : ei.msg)}</b><div class="track"><i id="eiProg" style="width:${Math.round(ei.prog * 100)}%"></i></div></div>`;
   else if (it.st === "err" || it.st === "none") right = `<div class="ei-busy"><b>${esc(it.st === "err" ? it.err : "No echo stats found in this picture.")}</b><small>${it.st === "none" ? "Crop it to the echo's details panel and try again." : ""}</small><div class="ei-btns"><button class="btn-sm" type="button" data-eiact="drop">Remove it</button>${it.st === "err" ? `<button class="btn-pri" type="button" data-eiact="retry">Try again</button>` : ""}</div></div>`;
@@ -10174,49 +10216,58 @@ function eiForm(it) {
   const fld = (lab, k, html) => `<div class="ei-f${W.has(k) ? " warn" : ""}"><span>${lab}${chk(k)}</span>${html}</div>`;
   const subs = q.subs.map((s, j) => `<div class="ei-sub${W.has("sk" + j) || W.has("sv" + j) ? " warn" : ""}">${csel(`data-eif="sk${j}" aria-label="Substat ${j + 1}"`, subOptsFor(q, j), s.k, { cls: "ei-dd" })}${csel(`data-eif="sv${j}" aria-label="Value ${j + 1}"`, rollOpts(s.k, s.v), String(s.v), { cls: "ei-dd ei-v" })}${chk("sk" + j) || chk("sv" + j)}</div>`).join("");
   const own = collItems().filter(r => !r.weapon && r.count > 0).sort((a, b) => a.name.localeCompare(b.name));
-  if (ei.dest === "build" && !own.some(r => r.k === ei.key)) ei.key = (own.find(r => BUILDS[r.k]) || own[0] || {}).k || "";
-  const tb = BUILDS[ei.key], tName = (own.find(r => r.k === ei.key) || {}).name || "";
+  if (it.dest === "build" && !own.some(r => r.k === it.key)) it.key = (own.find(r => BUILDS[r.k]) || own[0] || {}).k || "";
+  const tb = BUILDS[it.key], tName = (own.find(r => r.k === it.key) || {}).name || "";
+  const nReady = ei.list.filter(eiReady).length;
   const slotOpts = [0, 1, 2, 3, 4].map(i => { const e = tb && tb.echoes[i]; return [String(i), `Echo ${i + 1}${e && e.echo ? DOT + e.echo : tb ? DOT + "empty" : ""}`]; });
   return `<div class="ei-form">
     ${fld("Echo", "echo", csel(`data-eif="echo" aria-label="Echo"`, [["", "Pick the echo"], ...echoes], q.echo, { cls: "ei-dd", search: true, icon: v => (echoByName(v) || {}).i || "" }))}
     <div class="ei-row">${fld("Cost", "cost", `<div class="pills ei-cost">${[4, 3, 1].map(c => `<button type="button" class="pill${q.cost === c ? " on" : ""}" data-eic="${c}">${c}</button>`).join("")}</div>`)}
       ${fld("Level", "lv", csel(`data-eif="lv" aria-label="Level"`, ECHO_LV_OPTS, String(echoLv(q)), { cls: "ei-dd" }))}</div>
     ${fld("Sonata set", "set", csel(`data-eif="set" aria-label="Sonata set"`, [["", "Pick the set"], ...sets], q.set, { cls: "ei-dd", icon: v => setIconSrc(v) }))}
-    ${fld("Main stat", "main", csel(`data-eif="main" aria-label="Main stat"`, MAINS[q.cost].map(([k, v]) => [k, STAT_LABEL[k] + DOT + v]), q.main, { cls: "ei-dd" }))}
+    ${fld("Main stat", "main", csel(`data-eif="main" aria-label="Main stat"`, MAINS[q.cost].map(([k]) => [k, STAT_LABEL[k] + DOT + fixVals(Object.assign(newEcho(q.cost), { lv: echoLv(q), main: k })).mainV]), q.main, { cls: "ei-dd" }))}
     <div class="ei-f"><span>Substats</span><div class="ei-subs">${subs}</div></div>
-    <div class="ei-f"><span>Save to</span><div class="ei-dest"><div class="pills">${[["bag", "Bag"], ["build", "A build"]].map(([v, l]) => `<button type="button" class="pill${ei.dest === v ? " on" : ""}" data-eid="${v}">${l}</button>`).join("")}</div>
-      ${ei.dest === "build" ? `${csel(`data-eif="key" aria-label="Resonator"`, own.map(r => [r.k, r.name]), ei.key, { cls: "ei-dd", search: true, icon: v => { const r = own.find(z => z.k === v); return r ? ICONS[r.name] || resPic(r.name) : ""; } })}${csel(`data-eif="slot" aria-label="Slot"`, slotOpts, String(ei.slot), { cls: "ei-dd" })}` : ""}</div></div>
-    ${ei.dest === "build" && tb && tb.echoes[ei.slot] && tb.echoes[ei.slot].echo ? `<p class="note">Replaces ${esc(tName)}'s ${esc(tb.echoes[ei.slot].echo)}. Undo brings it back.</p>` : ""}
-    <div class="ei-btns">${ei.list.length > 1 ? `<button class="btn-sm" type="button" data-eiact="drop">Skip this one</button>` : ""}<button class="btn-pri" type="button" data-eiact="save"${!q.echo || (ei.dest === "build" && !ei.key) ? " disabled" : ""}>Save${ei.dest === "bag" ? " to Bag" : tName ? " to " + esc(tName) : ""}</button></div>
+    <div class="ei-f"><span>Save to</span><div class="ei-dest"><div class="pills">${[["bag", "Bag"], ["build", "A build"]].map(([v, l]) => `<button type="button" class="pill${it.dest === v ? " on" : ""}" data-eid="${v}">${l}</button>`).join("")}</div>
+      ${it.dest === "build" ? `${csel(`data-eif="key" aria-label="Resonator"`, own.map(r => [r.k, r.name]), it.key, { cls: "ei-dd", search: true, icon: v => { const r = own.find(z => z.k === v); return r ? ICONS[r.name] || resPic(r.name) : ""; } })}${csel(`data-eif="slot" aria-label="Slot"`, slotOpts, String(it.slot), { cls: "ei-dd" })}` : ""}</div></div>
+    ${it.dest === "build" && tb && tb.echoes[it.slot] && tb.echoes[it.slot].echo ? `<p class="note">Replaces ${esc(tName)}'s ${esc(tb.echoes[it.slot].echo)}. Undo brings it back.</p>` : ""}
+    <div class="ei-btns">${ei.list.length > 1 ? `<button class="btn-sm" type="button" data-eiact="drop">Skip this one</button>` : ""}${nReady > 1 ? `<button class="btn-sm go" type="button" data-eiact="all" data-tip="Saves every picture that's been read, each to its own slot">Save all ${nReady}</button>` : ""}<button class="btn-pri" type="button" data-eiact="save"${!eiReady(it) ? " disabled" : ""}>Save${it.dest === "bag" ? " to Bag" : tName ? " to " + esc(tName) : ""}<kbd>Enter</kbd></button></div>
   </div>`;
 }
-function eiSave() {
-  const it = ei.list[ei.i]; if (!it || !it.q || !it.q.echo) return;
-  const q = JSON.parse(JSON.stringify(fixVals(it.q)));
-  let undo, where;
-  if (ei.dest === "bag") {
-    BAG.push(q); bagSave(); where = "the Bag";
-    undo = () => { const i = BAG.indexOf(q); if (i >= 0) BAG.splice(i, 1); bagSave(); hcData.c = null; renderView(); };
-  } else {
-    const r = collItems().find(x => x.k === ei.key); if (!r) return;
-    const made = !BUILDS[ei.key]; if (made) BUILDS[ei.key] = newBuild(roverName(ei.key) || r.name);
-    const b = BUILDS[ei.key], prev = b.echoes[ei.slot];
-    b.echoes[ei.slot] = q; buildSave(); where = r.name + "'s echo " + (ei.slot + 1);
-    if (bld.key === ei.key) bld.b = b;
-    undo = () => { if (made) delete BUILDS[ei.key]; else b.echoes[ei.slot] = prev; buildSave(); if (bld.key === ei.key) bld.b = BUILDS[ei.key] || null; hcData.c = null; renderView(); };
-    if (ei.slot < 4) ei.slot++;
-  }
-  undoBar((q.echo || "Echo") + " saved to " + where, undo);
+function eiSaveItems(L) {
+  L = L.filter(eiReady); if (!L.length) return;
+  const undos = [], names = new Set(); let where = "";
+  L.forEach(it => {
+    const q = JSON.parse(JSON.stringify(fixVals(it.q)));
+    if (it.dest === "bag") {
+      BAG.push(q); where = "the Bag";
+      undos.push(() => { const i = BAG.indexOf(q); if (i >= 0) BAG.splice(i, 1); });
+    } else {
+      const r = collItems().find(x => x.k === it.key); if (!r) return;
+      const key = it.key, sl = it.slot, made = !BUILDS[key]; if (made) BUILDS[key] = newBuild(roverName(key) || r.name);
+      const b = BUILDS[key], prev = b.echoes[sl];
+      b.echoes[sl] = q; names.add(r.name); where = L.length > 1 ? r.name + "'s build" : r.name + "'s echo " + (sl + 1);
+      if (bld.key === key) bld.b = b;
+      undos.push(() => { if (made) delete BUILDS[key]; else b.echoes[sl] = prev; if (bld.key === key) bld.b = BUILDS[key] || null; });
+    }
+    URL.revokeObjectURL(it.url); const i = ei.list.indexOf(it); if (i >= 0) { ei.list.splice(i, 1); if (ei.i > i) ei.i--; }
+  });
+  if (!undos.length) return;
+  bagSave(); buildSave();
+  if (names.size > 1) where = "their builds";
+  undoBar((undos.length > 1 ? undos.length + " echoes" : (L[0].q.echo || "Echo")) + " saved to " + where, () => {
+    undos.slice().reverse().forEach(f => f()); bagSave(); buildSave(); hcData.c = null; renderView();
+  });
   hcData.c = null; renderView();
-  URL.revokeObjectURL(it.url); ei.list.splice(ei.i, 1);
   if (!ei.list.length) eiClose(); else eiRender();
 }
+function eiSave() { eiSaveItems([ei.list[ei.i]]); }
 // edits in the preview
 $("eiBody").addEventListener("change", e => {
   const f = e.target.dataset && e.target.dataset.eif; if (!f) return;
   const it = ei.list[ei.i], v = e.target.value;
-  if (f === "key") { ei.key = v; ei.slot = 0; return eiRender(); }
-  if (f === "slot") { ei.slot = +v; return eiRender(); }
+  // changing where this picture goes also points the next pastes there
+  if (f === "key" && it) { it.key = ei.key = v; it.slot = 0; ei.slot = 1; return eiRender(); }
+  if (f === "slot" && it) { it.slot = +v; if (it.key === ei.key) ei.slot = (it.slot + 1) % 5; return eiRender(); }
   if (!it || !it.q) return;
   const q = it.q; it.warn.delete(f);
   if (f === "echo") { const x = echoByName(v); q.echo = v; if (x) { if (x.c !== q.cost) { q.cost = x.c; if (!MAINS[q.cost].some(m => m[0] === q.main)) q.main = MAINS[q.cost][0][0]; } if (!x.s.includes(q.set)) q.set = x.s.length === 1 ? x.s[0] : ""; } }
@@ -10228,20 +10279,38 @@ $("eiBody").addEventListener("change", e => {
   fixVals(q); eiRender();
 });
 $("eiBody").addEventListener("click", e => {
+  if (e.target.closest("#eiDrop") && e.target.closest(".qi")) return;
   const it = ei.list[ei.i];
   const th = e.target.closest("[data-eii]"); if (th) { ei.i = +th.dataset.eii; return eiRender(); }
   const c = e.target.closest("[data-eic]"); if (c && it && it.q) { const q = it.q; q.cost = +c.dataset.eic; it.warn.delete("cost"); if (!MAINS[q.cost].some(m => m[0] === q.main)) q.main = MAINS[q.cost][0][0]; const x = echoByName(q.echo); if (x && x.c !== q.cost) q.echo = ""; fixVals(q); return eiRender(); }
-  const d = e.target.closest("[data-eid]"); if (d) { ei.dest = d.dataset.eid; return eiRender(); }
+  const d = e.target.closest("[data-eid]");
+  if (d && it) {
+    it.dest = ei.dest = d.dataset.eid;
+    if (it.dest === "build") { if (!it.key) it.key = ei.key || (state.view === "build" && bld.key) || ""; ei.key = it.key; ei.slot = (it.slot + 1) % 5; }
+    return eiRender();
+  }
+  const au = e.target.closest("[data-eiauto]");
+  if (au) {
+    ei.auto = !ei.auto; store.set("wuwa.eiAuto", ei.auto ? "1" : "0"); au.setAttribute("aria-checked", ei.auto);
+    if (ei.auto) { const S = ei.list.filter(eiSure); if (S.length) eiSaveItems(S); }
+    return;
+  }
   const a = e.target.closest("[data-eiact]"); if (!a) return;
   const k = a.dataset.eiact;
   if (k === "save") eiSave();
+  else if (k === "all") eiSaveItems(ei.list.slice());
   else if (k === "zoom") { ei.big = !ei.big; eiRender(); }
   else if (k === "drop" && it) { URL.revokeObjectURL(it.url); ei.list.splice(ei.i, 1); eiRender(); }
   else if (k === "retry" && it) { it.st = "wait"; eiNext(); }
 });
 $("eiBody").addEventListener("change", e => { if (e.target.id === "eiFile") { eiAdd(e.target.files); e.target.value = ""; } });
 $("eiModal").addEventListener("click", e => { if (e.target === $("eiModal") || e.target.closest("[data-close]")) eiClose(); });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("eiModal").hidden && !document.querySelector(".dd.open")) eiClose(); });
+document.addEventListener("keydown", e => {
+  if ($("eiModal").hidden || document.querySelector(".dd.open")) return;
+  if (e.key === "Escape") eiClose();
+  // Enter saves the one on screen (when no button or box has the keyboard)
+  else if (e.key === "Enter" && !(e.target.closest && e.target.closest("button, input, textarea, .dd")) && eiReady(ei.list[ei.i])) { e.preventDefault(); eiSave(); }
+});
 document.addEventListener("click", e => { const b = e.target.closest("[data-eiopen]"); if (b) { e.preventDefault(); eiOpen(null, b.dataset.eiopen); } });
 // Ctrl+V with a picture anywhere (not while typing in a box), or dropping picture files on the page
 const eiImgs = dt => [...((dt && dt.files) || [])].filter(f => /^image\//.test(f.type));
@@ -10250,14 +10319,14 @@ document.addEventListener("paste", e => {
   if (!imgs.length) return;
   const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement && document.activeElement.tagName) && $("eiModal").hidden;
   if (typing) return;
-  e.preventDefault(); eiOpen(imgs, $("eiModal").hidden && state.view === "build" && bld.edit ? "build" : null);
+  e.preventDefault(); eiOpen(imgs, state.view === "build" ? "build" : "bag");
 });
 document.addEventListener("dragover", e => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) { e.preventDefault(); document.body.classList.add("ei-drag"); } });
 document.addEventListener("dragleave", e => { if (!e.relatedTarget) document.body.classList.remove("ei-drag"); });
 document.addEventListener("drop", e => {
   document.body.classList.remove("ei-drag");
   const imgs = eiImgs(e.dataTransfer); if (!imgs.length) return;
-  e.preventDefault(); eiOpen(imgs, $("eiModal").hidden && state.view === "build" && bld.edit ? "build" : null);
+  e.preventDefault(); eiOpen(imgs, state.view === "build" ? "build" : "bag");
 });
 // ---------- pity bar on the Tracker's banner cards: 0 to 80, the soft-pity stretch shaded, where you are now
 function pityMedian() {
@@ -10297,6 +10366,8 @@ function jumpScan() {
     document.body.appendChild(el);
     el.addEventListener("click", e => {
       const b = e.target.closest("[data-jmp]"), x = b && jump.H[+b.dataset.jmp]; if (!x) return;
+      jump.lock = +b.dataset.jmp; clearTimeout(jump.lockT); jump.lockT = setTimeout(() => { jump.lock = null; jumpSpy(); }, 1500);
+      jump.lockY = null;
       const top = x.h.getBoundingClientRect().top + scrollY - jumpTop() - el.offsetHeight - 22;
       window.scrollTo({ top: Math.max(0, top), behavior: REDUCED ? "auto" : "smooth" });
     });
@@ -10316,6 +10387,7 @@ function jumpSpy() {
   if (!show) return;
   let a = 0; jump.H.forEach((x, i) => { if (x.h.getBoundingClientRect().top <= top + el.offsetHeight + 60) a = i; });
   if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) a = jump.H.length - 1;
+  if (jump.lock != null && jump.H[jump.lock]) a = jump.lock;
   const ink = el.querySelector(".jump-ink"), B = el.querySelectorAll("button");
   if (ink && B[a] && (a !== jump.a || ink.offsetWidth !== B[a].offsetWidth)) {
     // the gold highlight glides from chip to chip, stretching a little on the way
@@ -10341,6 +10413,11 @@ addEventListener("scroll", () => {
   });
 }, { passive: true });
 addEventListener("resize", () => { jump.key = ""; jumpScan(); });
+// the click's smooth scroll has landed (or you took over with the wheel or a finger): the highlight follows the page again
+const jumpFree = () => { if (jump.lock == null) return; jump.lock = null; clearTimeout(jump.lockT); jumpSpy(); };
+addEventListener("scrollend", jumpFree);
+addEventListener("wheel", jumpFree, { passive: true });
+addEventListener("touchstart", jumpFree, { passive: true });
 
 // ---------- every page keeps its scroll position for when you come back (for this browser tab)
 const scrollMem = (() => { try { return JSON.parse(sessionStorage.getItem("wuwa.scroll") || "{}"); } catch (e) { return {}; } })();
