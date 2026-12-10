@@ -28,7 +28,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.4.1"
+$AppVersion = "1.4.2"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -4017,7 +4017,7 @@ $ReportTemplate = @'
       <dt>Your pulls</dt><dd>The game's own Convene History</dd>
       <dt>Banners &amp; 50/50</dt><dd><a href="https://wutheringwaves.kurogames.com/en/main/news/" target="_blank" rel="noopener">Official Wuthering Waves site</a>: current banners, 50/50 rules, Resonator Reviews</dd>
       <dt>Builds &amp; teams</dt><dd><a href="https://game8.co/games/Wuthering-Waves/archives/454729" target="_blank" rel="noopener">game8.co</a>: tier list, teams, substat priority, main stats, Sonata sets, main echoes, weapon ranking, Energy Regen and stat goals, damage types, scaling stat, skill priority, Lv 90 base stats, redemption codes, upcoming characters</dd>
-      <dt>Damage numbers</dt><dd><a href="https://www.prydwen.gg/wuthering-waves/characters" target="_blank" rel="noopener">prydwen.gg</a>: simulated damage at each Resonance Chain level, and Mornye's main stats, substat priority and stat goals (version 3.8, copied once: they don't update by themselves)</dd>
+      <dt>Damage numbers</dt><dd><a href="https://www.prydwen.gg/wuthering-waves/characters" target="_blank" rel="noopener">prydwen.gg</a>: simulated damage at each Resonance Chain level, and Mornye's and Iuno's builds: weapons, Sonata sets, main stats, substat priority, skill order and stat goals (version 3.8, copied once: they don't update by themselves)</dd>
       <dt>Game data</dt><dd><a href="https://wutheringwaves.fandom.com/wiki/Wuthering_Waves_Wiki" target="_blank" rel="noopener">Wuthering Waves fandom wiki</a>: substat roll odds (as published by Kuro), echoes, Sonata effects and icons, weapon stats, effects and types</dd>
       <dt>Newest additions</dt><dd><a href="https://encore.moe/" target="_blank" rel="noopener">encore.moe</a>: weapons the wiki has no stats for yet, base stats a build guide doesn't list, skill tree stat nodes and how stats grow with level</dd>
       <dt>Screenshots</dt><dd><a href="https://github.com/naptha/tesseract.js" target="_blank" rel="noopener">Tesseract.js</a>: reads echo screenshots on your PC (nothing is uploaded)</dd>
@@ -7218,7 +7218,7 @@ const bSel = (path, options, val, opts) => csel(`data-b="${path}"`, options, val
 
 // ================================================================== game8 guides: tiers, teams, sets, substat priority
 const G8 = () => (DATA && DATA.g8) || null;
-// hand-checked builds that replace the guide's (copied by hand from prydwen.gg, version 3.8). Mornye stacks Energy Regen to
+// hand-checked builds that replace the guide's (copied by hand from prydwen.gg, version 3.8: Mornye and Iuno). Mornye stacks Energy Regen to
 // 260% because her passive turns every 1% over 100% into Crit Rate and Crit DMG for her Liberation, so Liberation DMG and
 // crit substats count for her. subs: priority as stars (in-between values keep the order), goals: total stats on the
 // Attributes screen (er too), mains: main stats per cost (4, 3, 1), best first, cap: a substat that stops counting at that
@@ -7228,7 +7228,18 @@ const G8_FIX = {
   mornye: { subs: [["Energy Regen", 5], ["Resonance Liberation DMG", 4], ["CRIT DMG", 3.5], ["DEF%", 3], ["CRIT Rate", 2.5], ["ATK%", 2], ["Flat DEF", 1.5], ["Flat ATK", 1]],
     mains: [["defP", "heal"], ["er"], ["defP"]],
     er: 240, goals: { hp: 15000, atk: 1000, def: 3000, cr: 20, cd: 220 }, cap: { cr: 20 }, crit: true,
-    erWhy: "240% on the Attributes screen: her echo and passive add about 20% in combat, for the 260% her passive needs. Every 1% over 100% gives her Liberation 0.5% Crit Rate and 1% Crit DMG, so Energy Regen is her best substat up to there." }
+    erWhy: "240% on the Attributes screen: her echo and passive add about 20% in combat, for the 260% her passive needs. Every 1% over 100% gives her Liberation 0.5% Crit Rate and 1% Crit DMG, so Energy Regen is her best substat up to there." },
+  // Iuno (prydwen.gg, build and calcs from 3.6, checked 12 Nov 2026): Energy Regen first until 120-130% as Sub-DPS, then crit;
+  // Crown of Valor 3-pc goes with any of four 2-pc sets; weapons in their damage order (Pulsation Bracer is the best one that's always available)
+  iuno: { subs: [["Energy Regen", 3.5], ["CRIT Rate", 3], ["CRIT DMG", 3], ["Resonance Liberation DMG", 2], ["ATK%", 1.8], ["Flat ATK", 1]],
+    mains: [["cr", "cd"], ["el", "atkP"], ["atkP"]],
+    er: 125, goals: { hp: 15000, atk: 1800, def: 1100, cr: 70, cd: 240 },
+    erWhy: "120-130% as Sub-DPS, so her Liberation is up every rotation (worked out in a team with Augusta). As Main DPS she needs no extra Energy Regen.",
+    sets: [{ p: [["Crown of Valor", 3], ["Sierra Gale", 2]], r: 3, e: "Lady of the Sea" }, { p: [["Crown of Valor", 3], ["Gusts of Welkin", 2]], r: 3, e: "Lady of the Sea" },
+      { p: [["Crown of Valor", 3], ["Windward Pilgrimage", 2]], r: 3, e: "Lady of the Sea" }, { p: [["Crown of Valor", 3], ["Sound of True Name", 2]], r: 3, e: "Lady of the Sea" },
+      { p: [["Moonlit Clouds", 5]], r: 2, e: "Impermanence Heron" }],
+    wpn: ["Moongazer's Sigil", "Verity's Handle", "Blazing Justice", "Aether Strike", "Stonard", "Tragicomedy", "Pulsation Bracer", "Abyss Surges", "Celestial Spiral", "Hollow Mirage", "Legend of Drunken Hero"],
+    skills: { forte: 5, lib: 4, intro: 2, skill: 2, na: 1 } }
 };
 function g8Char(n) {
   const g = G8(); if (!g || !g.chars || !n) return null;
@@ -8044,7 +8055,7 @@ function renderAdvice() {
     ${lead}${tips.map(([c, t]) => `<p class="note ${c === "warn" ? "warn" : c === "lv" ? "adv-lv" : ""}" style="margin:0 0 8px">${c === "lv" ? ICON_UP + "<span>" + t + "</span>" : t}</p>`).join("")}
     ${withSubs.length ? `<div class="adv-echoes">${sorted.map(rowHtml).join("")}</div>` : ""}`;
   // ---- Sonata sets: the guide's set combinations (best first) against what this card wears, and the main echo that goes with them
-  const GS = ((g8Char(name) || {}).sets || []).filter(o => (o.p || []).length).slice(0, 4);
+  const GS = ((g8Char(name) || {}).sets || []).filter(o => (o.p || []).length).slice(0, 6);
   let setHtml = "";
   if (GS.length) {
     const cnt = {}; b.echoes.forEach(q => { if (q.set) cnt[nameKey(q.set)] = (cnt[nameKey(q.set)] || 0) + 1; });
@@ -8052,9 +8063,10 @@ function renderAdvice() {
     const wears = n => b.echoes.some(q => q.echo && nameKey(q.echo) === nameKey(n));
     const cur = GS.findIndex(has), best = GS[0], anySet = b.echoes.some(q => q.set);
     const txt = o => o.p.map(([n, pc]) => `${pc}pc <b>${esc(n)}</b>`).join(" + ");
-    const nth = ["", "2nd", "3rd", "4th"];
-    let sLead = cur === 0 ? `<p class="adv-lead"><b class="t-good">These are ${name}'s best Sonata sets</b>: ${txt(best)}.</p>`
-      : cur > 0 ? `<p class="adv-lead"><b class="t-mid">This is ${name}'s ${nth[cur]} choice of Sonata sets.</b> The best is ${txt(best)}.</p>`
+    // sets rated the same are equally good (Iuno's Crown of Valor goes with any of four 2pc sets): the place counts the ratings above
+    const nth = ["", "2nd", "3rd", "4th", "5th", "6th"], place = cur >= 0 ? new Set(GS.filter(o => (o.r || 0) > (GS[cur].r || 0)).map(o => o.r)).size : -1;
+    let sLead = place === 0 ? `<p class="adv-lead"><b class="t-good">These are ${name}'s best Sonata sets</b>: ${txt(GS[cur])}.</p>`
+      : place > 0 ? `<p class="adv-lead"><b class="t-mid">This is ${name}'s ${nth[place]} choice of Sonata sets.</b> The best is ${txt(best)}.</p>`
       : `<p class="adv-lead"><b class="t-bad">Use ${txt(best)}</b>: ${anySet ? "the sets on this card aren't one of " + name + "'s recommended ones" : "the best Sonata sets for " + name}.</p>`;
     const aim = cur >= 0 ? GS[cur] : best;
     if (aim.e && !wears(aim.e)) sLead += `<p class="note" style="margin:-4px 0 12px">Its main echo is <b>${esc(aim.e)}</b>: put it in the first slot, so its Echo Skill is the one you use.</p>`;
@@ -9972,7 +9984,9 @@ document.addEventListener("keydown", e => {
 
 // ================================================================== What's new: shown once after an update, and from the footer or quick search
 const WHATS_NEW = [
-  { v: "1.4.1", items: [
+  { v: "1.4.2", items: [
+    ["Iuno's build, checked again", "Her weapons, Sonata sets, main stats, substats, skill order and stat goals now follow a second guide: Energy Regen first until 125%, Crown of Valor with any of four 2-piece sets, and the always-available weapons ranked too.", "#build/iuno"],
+    ["Equally good sets", "Sonata sets rated the same now count as equally good, and up to six options are listed.", ""],
     ["Screenshot, paste, repeat", "On a build page, each Ctrl+V goes to the next echo slot: paste all five, check them, then Save all. Enter saves the one on screen, and \"Save right away when sure\" saves clean reads without waiting.", ""],
     ["Echoes below +25 read right", "The flat ATK or HP under the main stat is no longer taken for a substat on lower-level echoes, and numbers like 2,280 are read correctly.", ""],
     ["Extras", "WuWa Wrapped (your year in pulls, with a picture to share), a Convene Simulator with the real odds, and Achievements.", "#extras"],
