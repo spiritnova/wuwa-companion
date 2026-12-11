@@ -28,7 +28,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.4.3"
+$AppVersion = "1.4.4"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -1628,16 +1628,16 @@ $ReportTemplate = @'
 
   /* ---------- top bar */
   .topbar{overflow-x:clip;position:sticky;top:0;z-index:40;background:var(--header);box-shadow:0 10px 15px -3px rgba(0,0,0,.1),0 4px 6px -4px rgba(0,0,0,.1)}
-  /* page container: same responsive widths as wuwatracker (grows with the window, max 1536px) */
+  /* page container: grows with the window, max 1536px. Laptops (1280-1800 wide) keep a small margin
+     instead of wuwatracker's wide side gutters, which squeezed the page into a narrow strip */
   .bar,.wrap{width:100%;margin-left:auto;margin-right:auto;padding-left:16px;padding-right:16px}
   @media (min-width:640px){.bar,.wrap{max-width:640px;padding-left:0;padding-right:0}}
   @media (min-width:768px){.bar,.wrap{max-width:calc(100vw - 32px);padding-left:16px;padding-right:16px}}
-  @media (min-width:1280px){.bar,.wrap{max-width:calc(100vw - 414px);padding-left:8px;padding-right:8px}}
-  @media (min-width:1536px){.bar,.wrap{max-width:min(100vw - 710px,1536px)}}
+  @media (min-width:1280px){.bar,.wrap{max-width:max(min(100vw - 64px,1280px),min(100vw - 710px,1536px));padding-left:8px;padding-right:8px}}
   body{overflow-x:clip}
   .bar{display:flex;align-items:center;gap:24px}
   .subbar{box-shadow:inset 0 1px 0 var(--fg-10),0 2px 4px rgba(0,0,0,.15)}
-  .bar.main{height:56px}
+  .bar.main{height:56px;gap:20px}
   .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15px;white-space:nowrap}
   .brand .mark{width:24px;height:24px;color:var(--fg)}
   .nav{display:flex;height:100%;margin-left:6px}
@@ -1805,7 +1805,7 @@ $ReportTemplate = @'
   .qs-btn:hover{color:var(--fg);border-color:var(--input)}
   .qs-btn svg{width:15px;height:15px}
   .qs-btn kbd,.qs-hint kbd{font:inherit;font-size:11px;font-weight:600;line-height:18px;padding:0 6px;border-radius:5px;background:var(--accent);color:var(--fg-75)}
-  @media (max-width:1100px){.qs-btn .qs-l,.qs-btn kbd{display:none}.qs-btn{padding:0;width:32px;justify-content:center}}
+  @media (max-width:1500px){.qs-btn .qs-l,.qs-btn kbd{display:none}.qs-btn{padding:0;width:32px;justify-content:center}}
   .qs.modal{align-items:flex-start;padding-top:min(14vh,120px)}
   .qs-box{width:min(640px,100%);background:var(--card);border:1px solid var(--accent);border-radius:14px;box-shadow:0 24px 64px rgba(0,0,0,.55);overflow:hidden;display:flex;flex-direction:column;max-height:min(70vh,620px)}
   .qs-in{display:flex;align-items:center;gap:12px;padding:0 18px;border-bottom:1px solid var(--accent)}
@@ -2176,6 +2176,22 @@ $ReportTemplate = @'
   .bcard .art.m2{width:44%} .bcard .art.m2.i1{right:30%}
   .bcard .art.m3{width:38%} .bcard .art.m3.i1{right:19%} .bcard .art.m3.i2{right:38%}
   .bcard .art.i1,.bcard .art.i2{filter:brightness(.8)}
+  /* several featured units: one at a time, crossfading in from the right (the old one drifts off to the left) */
+  .bcard .art.sl{opacity:0;transform:translateX(16px);transition:opacity .8s var(--ease),transform 1s var(--ease)}
+  .bcard .art.sl.was{transform:translateX(-16px)}
+  .bcard .art.sl.cur{opacity:1;transform:none}
+  .bcard:hover .art.wp.sl.cur{transform:scale(1.1)}
+  .bdots{display:flex;align-items:center;gap:4px;flex:none}
+  .bdots i{position:relative;display:block;width:6px;height:6px;border-radius:99px;background:color-mix(in oklab,var(--fg) 28%,transparent);cursor:pointer;
+           transition:width .3s var(--ease),background .3s}
+  .bdots i::after{content:"";position:absolute;inset:-5px -2px}
+  .bdots i:hover{background:var(--fg-50)}
+  .bdots i.cur{width:16px;background:var(--primary)}
+  .bwho{display:flex;align-items:center;gap:8px;height:16px;font-size:12px;line-height:16px;font-weight:600;color:var(--fg)}
+  .bwn{position:relative;flex:1;min-width:0;height:16px}
+  .bwn span{position:absolute;left:0;top:0;white-space:nowrap;opacity:0;transform:translateY(4px);transition:opacity .5s var(--ease),transform .5s var(--ease)}
+  .bwn span.cur{opacity:1;transform:none}
+  @media (prefers-reduced-motion:reduce){.bcard .art.sl,.bwn span,.bdots i{transition:none}}
   .bfoot{position:relative;z-index:10;display:flex;flex-direction:column;gap:2px;filter:drop-shadow(0 1px 6px rgba(0,0,0,.5))}
   .bleft{font-size:12px;line-height:16px;font-weight:600;color:var(--fg-75);white-space:nowrap}
   .bcard:hover .art.wp{transform:scale(1.1)}
@@ -3468,12 +3484,23 @@ $ReportTemplate = @'
   /* narrower windows: the brand and the full nav only fit side by side from ~1100px. Below that the nav gets tighter
      (then scrolls sideways if it still doesn't fit), and the sub bar drops words before its labels would wrap */
   .bar.sub > *,.disk span,.reset span{white-space:nowrap}
-  @media (max-width:1100px){
+  /* laptops: the top bar tightens up before the profile button would be pushed off the right edge */
+  @media (max-width:1300px){
     .bar.main{gap:12px}
     .bar.main .spacer{display:none}
     .nav{flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
     .nav::-webkit-scrollbar{display:none}
     .nav a{flex:none;padding:0 9px}
+    .bar.main .status{flex:none;padding:0 8px}
+    .bar.main #statusMsg{display:none}
+  }
+  /* safety net for long profile names: the status message shortens first (its full text is in the tooltip),
+     then the nav gives way instead of the profile button */
+  .bar.main .status{flex-shrink:1000}
+  .nav{min-width:0;flex-shrink:1;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+  .nav::-webkit-scrollbar{display:none}
+  .nav a{flex:none}
+  @media (max-width:1100px){
     .bar.sub{gap:16px}
     .reset .lbl-long{display:none}
     .bar.main .status{flex:none;padding:0 8px}
@@ -4710,15 +4737,52 @@ function bannerTip(name, feat, left, isWpn) {
   }).join("");
   return `<div class="bt-h"><b>${esc(name)}</b>${left ? `<span>${esc(left)}</span>` : ""}</div>${rows ? `<div class="bt-list">${rows}</div>` : ""}`;
 }
+// banner cards with several featured units: which one is showing, per banner type, and the slow rotation
+const bnSlide = {};
+function bnSet(card, i) {
+  const imgs = card.querySelectorAll(".art.sl"), n = imgs.length;
+  if (n < 2) return;
+  const old = imgs.length ? [...imgs].findIndex(im => im.classList.contains("cur")) : -1;
+  i = ((i % n) + n) % n;
+  if (old === i) return;
+  imgs.forEach((im, k) => { im.classList.toggle("was", k === old); im.classList.toggle("cur", k === i); });
+  card.querySelectorAll(".bdots i").forEach((el, k) => el.classList.toggle("cur", k === i));
+  card.querySelectorAll(".bwn span").forEach((el, k) => el.classList.toggle("cur", k === i));
+}
+// a card and the cards linked to it (data-g): the featured resonators and their signature weapons show the same pair
+function bnShow(card, i) {
+  const g = card.dataset.g;
+  bnSlide[g] = i;
+  document.querySelectorAll("#banners .bcard").forEach(c => { if (c.dataset.g === g) bnSet(c, i); });
+}
+if (!REDUCED) setInterval(() => {
+  if (document.hidden) return;
+  // every 5s; hovering any card of a linked pair holds both
+  const cards = [...document.querySelectorAll("#banners .bcard")].filter(c => c.querySelector(".art.sl"));
+  const held = new Set(cards.filter(c => c.matches(":hover")).map(c => c.dataset.g));
+  new Set(cards.map(c => c.dataset.g)).forEach(g => {
+    if (held.has(g)) return;
+    bnShow(cards.find(c => c.dataset.g === g), (bnSlide[g] || 0) + 1);
+  });
+}, 5000);
 function renderBanners() {
   const scroll = $("banners").scrollTop, mB = snapMotion($("banners"));
+  // the featured resonators shown on the Featured Resonator card, so its weapon card can follow the same order
+  const lv1 = liveBanners(1), leadFeat = lv1.length ? uniqNames(lv1.flatMap(b => arr(b.five))).filter(n => ART[n]).slice(0, 4) : [];
   $("banners").innerHTML = pools.map(p => {
     // featured units running right now: official notices first, wuwatracker's list as a fallback
     const bn = bannerInfo(p.type), live = liveBanners(p.type);
     const feat = live.length ? uniqNames(live.flatMap(b => arr(b.five))) : bn && bn.featured ? [bn.featured] : [];
     const end = live.length ? live.map(b => b.end).sort()[0] : bn && bn.end;
-    const isWpn = (OFFICIAL_POOL[p.type] || [])[0] === "weapon";   // several weapons on one card look cluttered: show the first
-    let arts = feat.filter(n => ART[n]).slice(0, isWpn ? 1 : 3).map(n => ART[n]);
+    const isWpn = (OFFICIAL_POOL[p.type] || [])[0] === "weapon";
+    const slides = feat.filter(n => ART[n]).slice(0, 4);   // several featured units take turns, one at a time
+    let g = String(p.type);
+    if (p.type === 1 && leadFeat.length > 1) g = "feat";
+    if (isWpn && slides.length > 1 && slides.length === leadFeat.length) {
+      const pos = w => leadFeat.findIndex(r => ownWeapon(r) && nameKey(ownWeapon(r)) === nameKey(w));
+      if (slides.every(w => pos(w) >= 0)) { slides.sort((a, b) => pos(a) - pos(b)); g = "feat"; }
+    }
+    let arts = slides.slice(0, 1).map(n => ART[n]);
     if (!arts.length && ART[DEFAULT_ART[p.type]]) arts = [ART[DEFAULT_ART[p.type]]];
     if (!arts.length) {
       const lastArt = [...p.fives].reverse().find(r => ART[r.n]) || [...p.fours].reverse().find(r => ART[r.n]);
@@ -4726,19 +4790,27 @@ function renderBanners() {
     }
     const left = end ? timeLeft(end, live.length > 0) : "";
     const cap = PITY_CAP[p.type] || 80;
-    const art = arts.map((src, i) => `<img class="art ${/\/weapon-/.test(src) ? "wp" : ""} ${arts.length > 1 ? "m" + arts.length + " i" + i : ""}" src="${esc(src)}" alt="" loading="lazy">`).reverse().join("");
+    const multi = slides.length > 1, cur = multi ? (bnSlide[g] || 0) % slides.length : 0;
+    const art = multi
+      ? slides.map((n, i) => `<img class="art sl${/weapon-/.test(ART[n]) ? " wp" : ""}${i === cur ? " cur" : ""}" src="${esc(ART[n])}" alt="" loading="lazy">`).join("")
+      : arts.map(src => `<img class="art ${/weapon-/.test(src) ? "wp" : ""}" src="${esc(src)}" alt="" loading="lazy">`).join("");
+    const who = multi ? `<div class="bwho" aria-hidden="true"><span class="bdots">${slides.map((n, i) => `<i data-i="${i}" class="${i === cur ? "cur" : ""}"></i>`).join("")}</span>
+      <span class="bwn">${slides.map((n, i) => `<span class="${i === cur ? "cur" : ""}">${esc(n)}</span>`).join("")}</span></div>` : "";
     const tip = bannerTip(p.name, feat, left, isWpn) + pityTip(p.p5, cap);
-    return `<button class="bcard ${p.type === state.pool ? "on" : ""}" data-t="${p.type}" data-tiph="${esc(tip)}" aria-label="${esc([p.name, feat.join(", "), left].filter(Boolean).join(", "))}">
+    return `<button class="bcard ${p.type === state.pool ? "on" : ""}" data-t="${p.type}" data-g="${g}" data-tiph="${esc(tip)}" aria-label="${esc([p.name, feat.join(", "), left].filter(Boolean).join(", "))}">
       <div class="pity">
         <div class="g"><div class="big">${p.p5}/${cap}</div><div class="lbl">5${STAR} Pity</div>${pityBar(p.p5, cap)}</div>
         <div class="p"${p.type === 7 ? ' style="visibility:hidden" aria-hidden="true"' : ""}><div class="big">${p.p4}/10</div><div class="lbl">4${STAR} Pity</div></div>
       </div>
-      <div class="bfoot"><div class="bname">${esc(p.name)}</div>${left ? `<div class="bleft">${left}</div>` : ""}</div>
+      <div class="bfoot"><div class="bname">${esc(p.name)}</div>${who}${left ? `<div class="bleft">${left}</div>` : ""}</div>
       ${art}
     </button>`;
   }).join("") || `<div class="panel empty">No pulls found.</div>`;
   $("banners").innerHTML = `<div class="list">${$("banners").innerHTML}</div>`;
   $("banners").scrollTop = scroll;
+  $("banners").querySelectorAll(".bdots i").forEach(d => d.onclick = e => {
+    e.stopPropagation(); bnShow(d.closest(".bcard"), +d.dataset.i);
+  });
   $("banners").querySelectorAll(".bcard").forEach(b => b.onclick = () => {
     state.pool = +b.dataset.t; state.recentPage = 0;
     state.histPool = String(state.pool); state.histPage = 0;
@@ -10015,6 +10087,10 @@ const WN_ICON = {
   fix: wnSvg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>')
 };
 const WHATS_NEW = [
+  { v: "1.4.4", items: [
+    ["Featured banners, one at a time", "The Tracker's Featured Resonator and Featured Weapon cards show each featured unit by itself, taking turns every few seconds, with each weapon next to the resonator it's made for. Hover to pause, or click the dots to pick one.", "#tracker", "new"],
+    ["Fits laptop screens", "Pages use the width of a laptop screen instead of a narrow strip in the middle, and the top bar no longer pushes the profile button off the edge.", "", "fix"],
+  ] },
   { v: "1.4.3", items: [
     ["Suits: only who uses the set", "In the Bag, Suits now lists only resonators whose build or build guide uses the echo's Sonata set, and the grade under each echo follows the same rule.", "#echoes/bag", "imp"],
     ["Wrapped shows its numbers right away", "Opening WuWa Wrapped the first time no longer leaves its numbers at 0 until you switch years.", "#extras/wrap", "fix"],
