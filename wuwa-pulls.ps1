@@ -28,7 +28,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.4.4"
+$AppVersion = "1.4.5"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -10087,6 +10087,9 @@ const WN_ICON = {
   fix: wnSvg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>')
 };
 const WHATS_NEW = [
+  { v: "1.4.5", items: [
+    ["Save to PC works the first time", "Picking the wuwa-data folder on a new install no longer shows an \"Unexpected end of JSON input\" error. Before, it only started saving after the page was opened again.", "", "fix"],
+  ] },
   { v: "1.4.4", items: [
     ["Featured banners, one at a time", "The Tracker's Featured Resonator and Featured Weapon cards show each featured unit by itself, taking turns every few seconds, with each weapon next to the resonator it's made for. Hover to pause, or click the dots to pick one.", "#tracker", "new"],
     ["Fits laptop screens", "Pages use the width of a laptop screen instead of a narrow strip in the middle, and the top bar no longer pushes the profile button off the edge.", "", "fix"],
@@ -10831,6 +10834,13 @@ async function diskWriteFile(name, txt) {
   await w.write(txt); await w.close();
 }
 async function diskRead(name) { try { return await (await (await disk.h.getFileHandle(name)).getFile()).text(); } catch (e) { return null; } }
+// the saved data inside saved.js, or null: a fresh install's saved.js is only a placeholder ("window.__wuwaSaved = null;")
+function diskParse(txt) {
+  if (!txt) return null;
+  const a = txt.indexOf("{"), b = txt.lastIndexOf("}");
+  if (a < 0 || b < a) return null;
+  try { return JSON.parse(txt.slice(a, b + 1)); } catch (e) { return null; }
+}
 async function diskSave() {
   if (!disk.h || disk.state === "ask" || disk.state === "off") return;
   if (disk.busy) { disk.again = true; return; }
@@ -10861,7 +10871,7 @@ async function diskPick() {
     disk.h = h; disk.prevDone = false;
     await idbKV("readwrite", s => s.put(h, "dir"));
     // the folder may hold newer data than this browser has (e.g. saved from another browser): use it
-    const txt = await diskRead("saved.js"), S = txt ? JSON.parse(txt.slice(txt.indexOf("{"), txt.lastIndexOf("}") + 1)) : null;
+    const S = diskParse(await diskRead("saved.js"));
     if (S && S.data && +S.at > diskStamp()) { window.__wuwaSaved = S; location.reload(); return; }
     disk.state = "ok"; diskSave();
   } catch (e) { if (!e || e.name !== "AbortError") diskShow(disk.state, (e && e.message) || "Couldn't open the folder"); }
