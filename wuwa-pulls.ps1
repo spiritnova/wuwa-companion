@@ -1841,6 +1841,16 @@ $ReportTemplate = @'
   .wn-n{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:12.5px;font-weight:800;background:color-mix(in oklab,var(--primary) 18%,transparent);color:var(--primary)}
   .wn-it b{display:block;font-size:14px}
   .wn-it small{display:block;font-size:12.5px;line-height:17px;color:var(--fg-75)}
+  /* each change: an icon and a tag for its kind (New / Improved / Fixed), the title and text lined up on the left */
+  .wn-it.k-new{--c:var(--primary)} .wn-it.k-imp{--c:var(--four)} .wn-it.k-fix{--c:var(--good-t)}
+  .wn-it[class*="k-"]{grid-template-columns:32px minmax(0,1fr) 16px;align-items:start;padding:12px 14px}
+  .wn-it[class*="k-"] .wn-go{align-self:center}
+  .wn-ic{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;color:var(--c);background:color-mix(in oklab,var(--c) 15%,transparent)}
+  .wn-ic svg{width:17px;height:17px}
+  @media (max-width:520px){ .wn-it[class*="k-"]{grid-template-columns:28px minmax(0,1fr);gap:10px;padding:10px} .wn-it[class*="k-"] .wn-go{display:none} .wn-ic{width:28px;height:28px;border-radius:8px} .wn-ic svg{width:15px;height:15px} .wn-tag{padding:2px 6px;font-size:9.5px} }
+  .wn-h{display:flex;align-items:flex-start;gap:10px;margin-bottom:2px}
+  .wn-h b{flex:1;min-width:0}
+  .wn-tag{flex:none;margin-top:1px;padding:2px 8px;border-radius:99px;font-size:10.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--c);background:color-mix(in oklab,var(--c) 15%,transparent)}
   .wn-go{width:16px;height:16px;color:var(--fg-50)}
   .wn-foot{display:flex;justify-content:flex-end;padding-top:16px}
   .wn-foot .btn-pri{height:36px;padding:0 20px}
@@ -9996,12 +10006,20 @@ document.addEventListener("keydown", e => {
 }, true);
 
 // ================================================================== What's new: shown once after an update, and from the footer or quick search
+// each item: [title, text, link, kind]; kind is "new", "imp" (improved) or "fix" (fixed)
+const WN_KIND = { new: ["New"], imp: ["Improved"], fix: ["Fixed"] };
+const wnSvg = d => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
+const WN_ICON = {
+  new: wnSvg('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15v4M17 17h4"/>'),
+  imp: wnSvg('<path d="m3 17 6-6 4 4 8-8"/><path d="M14 7h7v7"/>'),
+  fix: wnSvg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>')
+};
 const WHATS_NEW = [
   { v: "1.4.3", items: [
-    ["Wrapped shows its numbers right away", "Opening WuWa Wrapped the first time no longer leaves its numbers at 0 until you switch years.", "#extras/wrap"],
-    ["Suits: only who uses the set", "In the Bag, Suits now lists only resonators whose build or build guide uses the echo's Sonata set, and the grade under each echo follows the same rule.", "#echoes/bag"],
-    ["Free selector pulls count as free", "The Giveback Event Convene (the free 5\u2726 selector) no longer adds Astrites to your totals, and its banner skips the pity countdowns that don't apply to it.", "#tracker"],
-    ["Novice Convene hard pity", "Its \"pulls until hard pity\" now counts down from 50, its real limit.", "#tracker"],
+    ["Suits: only who uses the set", "In the Bag, Suits now lists only resonators whose build or build guide uses the echo's Sonata set, and the grade under each echo follows the same rule.", "#echoes/bag", "imp"],
+    ["Wrapped shows its numbers right away", "Opening WuWa Wrapped the first time no longer leaves its numbers at 0 until you switch years.", "#extras/wrap", "fix"],
+    ["Free selector pulls count as free", "The Giveback Event Convene (the free 5\u2726 selector) no longer adds Astrites to your totals, and its banner skips the pity countdowns that don't apply to it.", "#tracker", "fix"],
+    ["Novice Convene hard pity", "Its \"pulls until hard pity\" now counts down from 50, its real limit.", "#tracker", "fix"],
   ] },
   { v: "1.4.2", items: [
     ["Iuno's build, checked again", "Her weapons, Sonata sets, main stats, substats, skill order and stat goals now follow a second guide: Energy Regen first until 125%, Crown of Valor with any of four 2-piece sets, and the always-available weapons ranked too.", "#build/iuno"],
@@ -10026,7 +10044,7 @@ const WHATS_NEW = [
 function wnOpen() {
   const W = WHATS_NEW[0];
   $("wnHead").innerHTML = `What's new <span class="wn-v">${esc(W.v)}</span>`;
-  $("wnBody").innerHTML = `<div class="wn-list">${W.items.map(([t, d, h], i) => `<${h ? `a href="${h}"` : "div"} class="wn-it" style="--i:${i}"><span class="wn-n">${i + 1}</span><span><b>${esc(t)}</b><small>${esc(d)}</small></span>${h ? `<svg class="wn-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>` : ""}</${h ? "a" : "div"}>`).join("")}</div>
+  $("wnBody").innerHTML = `<div class="wn-list">${W.items.map(([t, d, h, k], i) => `<${h ? `a href="${h}"` : "div"} class="wn-it${WN_KIND[k] ? " k-" + k : ""}" style="--i:${i}">${WN_KIND[k] ? `<span class="wn-ic">${WN_ICON[k]}</span><span><span class="wn-h"><b>${esc(t)}</b><span class="wn-tag">${WN_KIND[k][0]}</span></span>` : `<span class="wn-n">${i + 1}</span><span><b>${esc(t)}</b>`}<small>${esc(d)}</small></span>${h ? `<svg class="wn-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>` : ""}</${h ? "a" : "div"}>`).join("")}</div>
     <div class="wn-foot"><button class="btn-pri" type="button" data-close>Got it</button></div>`;
   const m = $("wnModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
   store.set("wuwa.seenVer", W.v);
