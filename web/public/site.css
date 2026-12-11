@@ -1,0 +1,50 @@
+:root {
+  --bg: #0b1220; --card: #121b2e; --line: rgba(255,255,255,.08); --fg: #e8edf7; --fg-60: rgba(232,237,247,.62);
+  --primary: #6ea8ff; --ok: #4fd18b; --err: #ff6b7d; --ease: cubic-bezier(.2,.8,.2,1);
+}
+@media (prefers-color-scheme: light) {
+  :root { --bg: #eef2f8; --card: #ffffff; --line: rgba(15,25,45,.1); --fg: #142036; --fg-60: rgba(20,32,54,.62);
+    --primary: #2f6fe0; --ok: #1d9a5a; --err: #d23a4e; }
+}
+* { box-sizing: border-box; }
+html { height: 100%; }
+body { min-height: 100%; margin: 0; }
+body { display: grid; place-items: center; padding: 24px; background: var(--bg); color: var(--fg);
+  font: 15px/1.55 "Segoe UI", system-ui, -apple-system, sans-serif; }
+.card { width: 100%; max-width: 420px; padding: 36px 32px 32px; text-align: center; background: var(--card);
+  border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 20px 60px rgba(0,0,0,.25);
+  animation: rise .6s var(--ease) both; }
+h1 { margin: 18px 0 6px; font-size: 20px; font-weight: 650; letter-spacing: -.01em; }
+p { margin: 0; color: var(--fg-60); }
+a { color: var(--primary); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.brand a { color: inherit; }
+.links { margin-top: 14px; font-size: 14px; }
+.doc { max-width: 640px; text-align: left; }
+.doc h1 { margin-top: 4px; }
+.doc h2 { margin: 22px 0 6px; font-size: 16px; font-weight: 650; }
+.doc p, .doc li { color: var(--fg-60); }
+.doc b { color: var(--fg); font-weight: 600; }
+.doc ul { margin: 0; padding-left: 20px; }
+.doc li + li { margin-top: 4px; }
+.brand { margin: 0 0 6px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--fg-60); }
+
+.mark { position: relative; width: 56px; height: 56px; margin: 0 auto; }
+.mark > span { position: absolute; inset: 0; border-radius: 50%; transition: opacity .4s var(--ease), transform .5s var(--ease); }
+.spin { border: 3px solid var(--line); border-top-color: var(--primary); animation: turn .9s linear infinite; }
+.tick, .cross { opacity: 0; transform: scale(.6); }
+.tick { background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.cross { background: color-mix(in srgb, var(--err) 16%, transparent); }
+.tick::after { content: ""; position: absolute; left: 20px; top: 14px; width: 12px; height: 22px;
+  border: solid var(--ok); border-width: 0 3px 3px 0; transform: rotate(45deg); }
+.cross::before, .cross::after { content: ""; position: absolute; left: 26.5px; top: 15px; width: 3px; height: 26px;
+  background: var(--err); border-radius: 2px; transform: rotate(45deg); }
+.cross::after { transform: rotate(-45deg); }
+[data-state="ok"] .spin, [data-state="err"] .spin { opacity: 0; transform: scale(.6); }
+[data-state="ok"] .tick, [data-state="err"] .cross { opacity: 1; transform: none; }
+#title, #msg { animation: fade .5s var(--ease) both; }
+
+@keyframes turn { to { transform: rotate(360deg); } }
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+@keyframes fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
