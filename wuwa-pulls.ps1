@@ -28,7 +28,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.4.2"
+$AppVersion = "1.4.3"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -1461,7 +1461,9 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
             if ($BannerRenames[$name]) { $name = $BannerRenames[$name] }   # use the in-game name
             if (-not $name) { $name = "Pool $type" }
             $recs = @($h[$type] | ForEach-Object {
-                [pscustomobject]@{ t = $_.time; n = $_.name; q = [int]$_.qualityLevel; k = $_.resourceType }
+                $o = [pscustomobject]@{ t = $_.time; n = $_.name; q = [int]$_.qualityLevel; k = $_.resourceType }
+                if ($_.manual) { $o | Add-Member -NotePropertyName m -NotePropertyValue 1 }   # added by hand from a screenshot
+                $o
             })
             $pools += [pscustomobject]@{ type = [int]$type; name = $name; records = $recs }
         }
@@ -4275,6 +4277,9 @@ function avatar(name, q, opts = {}) {
 
 // ---------- compute stats per banner
 let pools = [], allRows = [];
+// pulls added by hand from a screenshot: the order inside the ten-pull isn't known, so their 4/5-star pity isn't either
+const pk = l => l.filter(f => f.pity != null);
+const pityLbl = r => r.pity == null ? "Added by hand, pity unknown" : "Pity " + r.pity;
 function computePools() {
 pools = acctPools().map(p => {
   const recs = arr(p.records);
@@ -4282,7 +4287,7 @@ pools = acctPools().map(p => {
   const rows = [];
   recs.forEach((r, i) => {
     p5++; p4++;
-    const row = { t: r.t, n: r.n, q: r.q, k: r.k, pool: p.name, type: p.type, idx: i, no: i + 1, pity: r.q === 4 ? p4 : p5, status: "" };
+    const row = { t: r.t, n: r.n, q: r.q, k: r.k, pool: p.name, type: p.type, idx: i, no: i + 1, pity: r.m && r.q >= 4 ? null : r.q === 4 ? p4 : p5, status: "" };
     if (r.q === 5) {
       if (p.type === FEATURED_RES) {
         // lost = not featured on any official banner running at that time; no notice for that date -> standard list
@@ -4297,7 +4302,7 @@ pools = acctPools().map(p => {
     rows.push(row);
   });
   const fives = rows.filter(r => r.q === 5), fours = rows.filter(r => r.q === 4);
-  const avg = fives.length ? fives.reduce((a, f) => a + f.pity, 0) / fives.length : null;
+  const kf = pk(fives), avg = kf.length ? kf.reduce((a, f) => a + f.pity, 0) / kf.length : null;
   return { type: p.type, name: p.name, total: recs.length, p5, p4, rows, fives, fours, avg, won, lost, guaranteed };
 }).filter(p => p.total > 0);
 allRows = pools.flatMap(p => p.rows).sort((a, b) => a.t < b.t ? 1 : a.t > b.t ? -1 : b.idx - a.idx);
@@ -4324,7 +4329,9 @@ const NUM_SEL = ".wr-num, .tile .v, .kv b, .meter .top b, .verdict .num, .chip b
 const NUM_RE = /\d[\d,]*(?:\.\d+)?/g;
 const tweens = new WeakMap();
 function tweenText(el, from) {
-  const to = el.textContent;
+  // a count still running (the page drew itself and then played its entrance again) keeps its real end number, not the 0 it shows now
+  const run = tweens.get(el), to = run && !run.done ? run.to : el.textContent;
+  if (run && !run.done) { run.done = true; el.textContent = to; }
   if (REDUCED || from === to || el.children.length) return;
   const tNums = to.match(NUM_RE);
   if (!tNums) return;
@@ -4333,11 +4340,12 @@ function tweenText(el, from) {
   else { if (from.replace(NUM_RE, "#") !== to.replace(NUM_RE, "#")) return; fNums = from.match(NUM_RE); }
   const parse = s => parseFloat(s.replace(/,/g, "")), parts = to.split(NUM_RE);
   const show = (v, tok) => { const d = (tok.split(".")[1] || "").length; return tok.includes(",") ? v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }) : v.toFixed(d); };
-  const id = {}, t0 = performance.now(), D = 650;
+  const id = { to, done: false }, t0 = performance.now(), D = 650;
   tweens.set(el, id);
   const step = now => {
     if (tweens.get(el) !== id || !el.isConnected) return;
     const k = Math.min(1, Math.max(0, (now - t0) / D)), e = 1 - Math.pow(1 - k, 3);
+    if (k >= 1) id.done = true;
     el.textContent = k >= 1 ? to : parts.map((p, i) => i < tNums.length ? p + show(parse(fNums[i]) + (parse(tNums[i]) - parse(fNums[i])) * e, tNums[i]) : p).join("");
     if (k < 1) requestAnimationFrame(step);
   };
@@ -4389,7 +4397,7 @@ const me = profCur(), acc = acctOf(me.uid);
 $("sub").textContent = DATA ? [profLabel(me), me.name && me.uid ? "UID " + me.uid : "", acc ? "updated " + acc.updated : ""].filter(Boolean).join("  \u00b7  ") : "Waiting for data...";
 $("chips").innerHTML = !DATA ? "" : [
   [fmt(allPulls), "Pulls", "", '<i class="it" data-ico="rt"></i>'],
-  [fmt(allPulls * 160), "Astrites", "", '<i class="it" data-ico="ast"></i>'],
+  [fmt(allAst()), "Astrites", "", '<i class="it" data-ico="ast"></i>'],
   [pools.reduce((a, p) => a + p.fives.length, 0), "5" + STAR, "g", '<svg class="chip-star" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c.7 5.3 4.2 8.8 9.5 9.5-5.3.7-8.8 4.2-9.5 9.5-.7-5.3-4.2-8.8-9.5-9.5 5.3-.7 8.8-4.2 9.5-9.5Z"/></svg>'],
 ].map(([b, s, c, ic]) => `<div class="chip ${c}">${ic}<b>${b}</b><small>${s}</small></div>`).join("");
 itemIcons($("chips"));
@@ -4661,6 +4669,10 @@ function pager(el, total, page, per, perOptions, onPage, onPer, label = "Rows pe
 // ---------- banner cards
 // art for banners without a featured unit (permanent / beginner)
 const PITY_CAP = { 5: 50, 7: 1 };   // Novice Convene: 50, Giveback (selector): 1, everything else: 80
+// Astrites a banner's pulls are worth: the Giveback Event Convene runs on a free voucher, so it counts as nothing
+const FREE_POOLS = [7];
+const astOf = p => FREE_POOLS.includes(p.type) ? 0 : p.total * 160;
+const allAst = () => pools.reduce((a, p) => a + astOf(p), 0);
 const DEFAULT_ART = { 3: "Encore", 4: "Lustrous Razor", 5: "Jianxin", 6: "Calcharo" };
 function bannerInfo(type) { const b = (DATA && DATA.banners) || {}; return b[type] || b[String(type)] || null; }
 function timeLeft(end, official) {
@@ -4709,7 +4721,7 @@ function renderBanners() {
     return `<button class="bcard ${p.type === state.pool ? "on" : ""}" data-t="${p.type}" data-tiph="${esc(tip)}" aria-label="${esc([p.name, feat.join(", "), left].filter(Boolean).join(", "))}">
       <div class="pity">
         <div class="g"><div class="big">${p.p5}/${cap}</div><div class="lbl">5${STAR} Pity</div>${pityBar(p.p5, cap)}</div>
-        <div class="p"><div class="big">${p.p4}/10</div><div class="lbl">4${STAR} Pity</div></div>
+        <div class="p"${p.type === 7 ? ' style="visibility:hidden" aria-hidden="true"' : ""}><div class="big">${p.p4}/10</div><div class="lbl">4${STAR} Pity</div></div>
       </div>
       <div class="bfoot"><div class="bname">${esc(p.name)}</div>${left ? `<div class="bleft">${left}</div>` : ""}</div>
       ${art}
@@ -4741,7 +4753,7 @@ function renderPanels() {
   $("ovTitle").textContent = p.name;
   $("overview").innerHTML = `
     <div class="kv"><span>Total Pulls</span><b>${fmt(p.total)}</b></div>
-    <div class="kv"><span>Total Astrites</span><b>${fmt(p.total * 160)}</b></div>
+    <div class="kv"><span>Total Astrites</span><b>${FREE_POOLS.includes(p.type) ? "Free" : fmt(astOf(p))}</b></div>
     <div class="kv g"><span>5${STAR} Pulls</span><b>${p.fives.length}</b></div>
     <div class="kv p"><span>4${STAR} Pulls</span><b>${p.fours.length}</b></div>
     <div class="ov-foot">Next 5${STAR} <b>${p.type === FEATURED_RES ? (p.guaranteed ? "Guaranteed" : "50/50") : "-"}</b></div>`;
@@ -4752,7 +4764,7 @@ function renderPanels() {
   $("luckPrev").disabled = q === 5; $("luckNext").disabled = q === 4;
   let html;
   if (q === 5) {
-    const pities = p.fives.map(f => f.pity);
+    const pities = pk(p.fives).map(f => f.pity);
     const avg = p.avg;
     const rate = p.total ? p.fives.length / p.total * 100 : 0;
     html = meter(p.type === FEATURED_RES ? "Average Featured Pity" : "Average 5" + STAR + " Pity", avg == null ? "???" : avg.toFixed(2),
@@ -4765,7 +4777,7 @@ function renderPanels() {
       html += meter("50/50 Wins", n ? wr.toFixed(1) + "%" : "???", wr, n ? `${p.won} won \u00b7 ${p.lost} lost` : "Pull more to unlock");
     } else {
       html += meter("5" + STAR + " Pulled", String(p.fives.length), Math.min(100, p.fives.length * 10),
-        `${80 - p.p5} pulls until hard pity`, true);
+        p.type === 7 ? "Every pull is a 5" + STAR + " of your choice" : `${(PITY_CAP[p.type] || 80) - p.p5} pulls until hard pity`, true);
     }
     const lp = poolLuck(p);
     if (lp != null) {
@@ -4776,7 +4788,7 @@ Worked out exactly from the official odds: 0.8% a pull, 1.8% on average with sof
         Math.round(lp * 100) + "%", lp * 100, `of players ${DOT} <b>${luckWord(lp)}</b>`);
     }
   } else {
-    const pities = p.fours.map(f => f.pity);
+    const pities = pk(p.fours).map(f => f.pity);
     const avg4 = pities.length ? pities.reduce((a, b) => a + b, 0) / pities.length : null;
     const rate4 = p.total ? p.fours.length / p.total * 100 : 0;
     const chars = p.fours.filter(f => /resonator/i.test(f.k)).length;
@@ -4803,7 +4815,7 @@ function renderRecent() {
   $("recent").innerHTML = slice.map(r => `
     <div class="cell q${r.q}">
       ${avatar(r.n, r.q, { pity: r.pity, spark: r.status === "won",
-        title: `${r.n}\n${r.t}\nPity ${r.pity}${r.status === "lost" ? " \u00b7 lost 50/50" : r.status === "won" ? " \u00b7 won 50/50" : r.status === "guar" ? " \u00b7 guaranteed" : ""}` })}
+        title: `${r.n}\n${r.t}\n${pityLbl(r)}${r.status === "lost" ? " \u00b7 lost 50/50" : r.status === "won" ? " \u00b7 won 50/50" : r.status === "guar" ? " \u00b7 guaranteed" : ""}` })}
     </div>`).join("") || `<div class="empty">(no records to show)</div>`;
   pager($("recentPager"), list.length, state.recentPage, state.recentPer, [20, 40, 80],
     pg => { state.recentPage = pg; renderRecent(); }, per => { state.recentPer = per; state.recentPage = 0; saveFilters(); renderRecent(); }, "Items per page");
@@ -4833,7 +4845,7 @@ function renderHist() {
       <td class="no">${fmt(r.no)}</td>
       <td class="name"><div class="c">${r.q >= 4 ? avatar(r.n, r.q, { cls: "sm" }) : `<span class="dot"></span>`}<span>${esc(r.n)}</span>${TAG[r.status] ? `<span class="tag ${r.status}">${TAG[r.status]}</span>` : ""}</div></td>
       <td class="muted">${esc(r.pool)}</td>
-      <td class="num ${r.q >= 4 ? "t-" + tier(r.pity, r.q) : "muted"}">${r.q >= 4 ? r.pity : ""}</td>
+      <td class="num ${r.q >= 4 && r.pity != null ? "t-" + tier(r.pity, r.q) : "muted"}"${r.q >= 4 && r.pity == null ? ` title="${pityLbl(r)}"` : ""}>${r.q >= 4 ? (r.pity == null ? "?" : r.pity) : ""}</td>
       <td class="muted">${esc(r.t)}</td>
     </tr>`).join("") || `<tr><td colspan="5" class="empty">No results.</td></tr>`;
   pager($("histPager"), list.length, state.histPage, state.histPer, [10, 25, 50, 100],
@@ -6657,7 +6669,7 @@ function renderBag() {
   bag.sel = Math.max(0, Math.min(BAG.length - 1, bag.sel | 0));
   const F = bagFits(buildCtx()), on = y => DOT + "best on " + esc(y.x.I.name);
   const slots = BAG.map((q, n) => {
-    const xi = echoByName(q.echo), si = setIconSrc(q.set), f = F[n][0], sel = n === bag.sel;
+    const xi = echoByName(q.echo), si = setIconSrc(q.set), f = F[n].find(y => y.set), sel = n === bag.sel;
     const done = q.echo && q.set && q.subs.slice(0, subCap(q)).every(s => s.k && s.v !== "" && s.v != null);
     const dis = DIS.has(n), rr = RER.has(n), dup = bagDups(n).length;
     return `<div class="bd-slotw ${sel ? "on" : ""}${dis ? " dis" : ""}"><button type="button" class="bd-slot ${xi ? "has" : ""} ${sel ? "on" : ""}" data-gslot="${n}"${echoTip(q)} title="${esc((xi ? xi.n : "Echo " + (n + 1)) + (q.set ? DOT + q.set : "") + (dis ? DOT + "nowhere to go" : ""))}">
@@ -6665,12 +6677,12 @@ function renderBag() {
       ${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}${done ? "" : `<i class="todo"></i>`}${dup ? `<i class="dupw" aria-label="Possible duplicate">!</i>` : dis ? `<i class="disw" aria-label="Nowhere to go">${DIS_SVG}</i>` : rr ? `<i class="rerw" aria-label="Worth a Transducer">${RER_SVG}</i>` : ""}</button>
       <span class="bg-on">${f ? avatar(avName(f.x.I), f.x.I.q, { title: "Suits " + f.x.I.name + " best" }) : ""}CV ${echoCV(q).toFixed(1)}</span>${f ? gradePill(gradeOf(f.s), on(f)) : `<span class="sim-grade sm none">-</span>`}</div>`;
   }).join("") + `<div class="bd-slotw"><button type="button" class="bd-slot bg-add" data-gadd title="Add an echo"><span class="plus">+</span></button><span>Add</span></div>`;
-  const n = bag.sel, e = BAG[n], x = echoByName(e.echo), p = String(n), sec = SECOND[e.cost], f = F[n][0];
+  const n = bag.sel, e = BAG[n], x = echoByName(e.echo), p = String(n), sec = SECOND[e.cost], f = F[n].find(y => y.set);
   const gSel = (path, options, val, opts) => csel(`data-g="${path}"`, options, val, opts);
   const setLabel = ([s, pc]) => [s, s + (pc === 3 ? " (3-piece)" : pc === 1 ? " (1-piece)" : "")];
   const setOpts = [["", "No set"], ...SONATAS.filter(([s]) => !x || !(x.s || []).length || x.s.includes(s) || s === e.set).map(setLabel)];
   const rar = f ? rarChipFor(e, echoWants(f.x.I, f.x.b), f.x.I.name) : echoRarity(e) ? rarChip(echoRarity(e)) : "";
-  const fits = F[n].slice(0, 6).map(y => `<span class="bg-fit${y.ok ? "" : " off"}"${y.ok ? "" : ` data-tip="${esc([y.set ? "" : `${y.x.I.name}'s build doesn't use ${e.set}, and their build guide doesn't list it.`, y.main ? "" : `${STAT_LABEL[e.main] || "Its main stat"} isn't a main stat recommended for ${y.x.I.name} on a ${e.cost}-cost echo.`].filter(Boolean).join(" "))}"`}>${avatar(avName(y.x.I), y.x.I.q)}<b>${esc(y.x.I.name)}</b>${gradePill(gradeOf(y.s))}<small>${gPct(y.s)}%</small></span>`).join("");
+  const fits = F[n].filter(y => y.set).slice(0, 6).map(y => `<span class="bg-fit${y.ok ? "" : " off"}"${y.ok ? "" : ` data-tip="${esc(`${STAT_LABEL[e.main] || "Its main stat"} isn't a main stat recommended for ${y.x.I.name} on a ${e.cost}-cost echo.`)}"`}>${avatar(avName(y.x.I), y.x.I.q)}<b>${esc(y.x.I.name)}</b>${gradePill(gradeOf(y.s))}<small>${gPct(y.s)}%</small></span>`).join("");
   const D = bagDups(n);
   box.innerHTML = head + `<div class="bd-slots">${slots}</div>
     ${D.length ? `<p class="note warn bg-dup" style="margin:0 0 12px">${esc(dupText(D, x))}</p>` : ""}
@@ -6693,7 +6705,7 @@ function renderBag() {
         <h3 class="bd-subh" style="margin-top:16px">Substats${f ? gradePill(gradeOf(f.s), on(f)) : ""}${rar}</h3>
         ${e.subs.map((s, j) => j >= subCap(e) ? `<div class="erow"><div class="sub-lock">${LOCK_SVG}<span>Unlocks at +${(j + 1) * 5}</span></div></div>`
           : `<div class="erow">${gSel(`${p}.subs.${j}.k`, subOptsFor(e, j), s.k, { search: true })}${gSel(`${p}.subs.${j}.v`, rollOpts(s.k, s.v), s.v === "" || s.v == null ? "" : String(num(s.v)))}</div>`).join("")}
-        ${fits ? `<h3 class="hq" style="margin-top:16px">Suits${qi("Who could wear this echo, best first: resonators whose build has a bonus of its Sonata set or whose build guide lists it, and whose recommended main stats at this cost include its main stat. The grade is how close its substats come to the best five substats for them.\n\nDimmed (only when fewer than six fit): the set or the main stat is wrong for them. Hover one to see which.")}</h3><div class="bg-fits">${fits}</div>` : ""}
+        ${fits ? `<h3 class="hq" style="margin-top:16px">Suits${qi("Who could wear this echo, best first: resonators whose build has a bonus of its Sonata set or whose build guide lists it, and whose recommended main stats at this cost include its main stat. The grade is how close its substats come to the best five substats for them.\n\nResonators who don't use its Sonata set aren't listed. Dimmed (only when fewer than six fit): its main stat isn't one recommended for them.")}</h3><div class="bg-fits">${fits}</div>` : ""}
       </div>
     </div>`;
 }
@@ -9256,7 +9268,7 @@ function homeTodo(C, F) {
 }
 function homeAcct(F) {
   const all = pools.reduce((a, p) => a + p.total, 0);
-  const fives = pools.filter(p => !PITY_CAP[p.type]).flatMap(p => p.fives);   // beginner banners have their own pity
+  const fives = pk(pools.filter(p => !PITY_CAP[p.type]).flatMap(p => p.fives));   // beginner banners have their own pity
   const avg = fives.length ? fives.reduce((a, f) => a + f.pity, 0) / fives.length : null, diff = avg == null ? 0 : AVG5 - avg;
   const luck = avg == null ? "No 5" + STAR + " yet" : diff >= .5 ? diff.toFixed(1) + " pulls luckier than average" : diff <= -.5 ? (-diff).toFixed(1) + " pulls unluckier than average" : "Right on average";
   const lc = avg == null ? "" : diff >= .5 ? "t-good" : diff <= -.5 ? "t-bad" : "";
@@ -9268,14 +9280,14 @@ function homeAcct(F) {
   const eTop = ECHO_GRADES.filter(t => gT[t[1]]).slice(0, 3).map(t => `<b class="hm-g${t[1] === "Divine" ? " dv" : ""}" style="--g:${t[2]}">${gT[t[1]]} ${t[1]}</b>`).join(DOT);
   return `<div class="panel-head"><h2>Your account</h2><a class="lnk" href="#tracker">Pull Tracker &rsaquo;</a></div>
     <div class="tiles hm-tiles">
-      <div class="tile"><span class="l">Total pulls</span><span class="v">${fmt(all)}</span><span class="s">${fmt(all * 160)} Astrites</span></div>
+      <div class="tile"><span class="l">Total pulls</span><span class="v">${fmt(all)}</span><span class="s">${fmt(allAst())} Astrites</span></div>
       <div class="tile"><span class="l hq">5${STAR} average pity${qi("Across every banner except the beginner ones. With the community-estimated odds, a 5-star takes about " + AVG5.toFixed(1) + " pulls on average.")}</span><span class="v">${avg == null ? "-" : avg.toFixed(1)}</span><span class="s ${lc}">${luck}</span></div>
       <div class="tile"><span class="l">50/50s won</span><span class="v">${n50 ? Math.round(f1.won / n50 * 100) + "%" : "-"}</span><span class="s">${n50 ? f1.won + " won" + DOT + f1.lost + " lost" : "None yet"}</span></div>
       <div class="tile"><span class="l">Resonators owned</span><span class="v">${res} of ${resAll}</span><span class="s">${built} with a build card</span></div>
       <a class="tile hm-tl" href="#echoes/rare" title="Open Best Echoes"><span class="l">Echoes on your builds</span><span class="v">${fmt(EA.length)}</span><span class="s">${eTop || "None with substats yet"}</span></a>
     </div>
     ${last.length ? `<h3 class="hm-sec">Latest 5${STAR}s</h3><div class="hm-last">${last.map(r => `<div class="hm-l">${avatar(r.n, 5, { pity: r.pity, spark: r.status === "won",
-      title: `${r.n}\n${r.t}\nPity ${r.pity}${r.status === "lost" ? DOT + "lost 50/50" : r.status === "won" ? DOT + "won 50/50" : r.status === "guar" ? DOT + "guaranteed" : ""}` })}<span>${esc(fmtDay(r.t))}</span></div>`).join("")}</div>` : ""}`;
+      title: `${r.n}\n${r.t}\n${pityLbl(r)}${r.status === "lost" ? DOT + "lost 50/50" : r.status === "won" ? DOT + "won 50/50" : r.status === "guar" ? DOT + "guaranteed" : ""}` })}<span>${esc(fmtDay(r.t))}</span></div>`).join("")}</div>` : ""}`;
 }
 // first visit: how to get going; steps tick themselves off, and the card can be hidden
 function homeWelcome() {
@@ -9472,8 +9484,8 @@ function wrapStats(y) {
   const byMonth = Array(12).fill(0), byDay = {};
   rows.forEach(r => { byMonth[+String(r.t).slice(5, 7) - 1]++; const d = String(r.t).slice(0, 10); byDay[d] = (byDay[d] || 0) + 1; });
   const bigDay = Object.entries(byDay).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0] || null;
-  const lucky = fives.slice().sort((a, b) => a.pity - b.pity || byTime(a, b))[0] || null;
-  const slow = fives.slice().sort((a, b) => b.pity - a.pity || byTime(a, b))[0] || null;
+  const lucky = pk(fives).sort((a, b) => a.pity - b.pity || byTime(a, b))[0] || null;
+  const slow = pk(fives).sort((a, b) => b.pity - a.pity || byTime(a, b))[0] || null;
   const c4 = {}; fours.filter(r => /resonator/i.test(r.k)).forEach(r => { c4[r.n] = (c4[r.n] || 0) + 1; });
   const fav4 = Object.entries(c4).sort((a, b) => b[1] - a[1])[0] || null;
   // luck on the Featured Resonator banner this year, from the pity and guarantee it had when the year started
@@ -9491,9 +9503,9 @@ function wrapStats(y) {
   if (y === srvNow().slice(0, 4)) try { Object.values(gradedCtx()).forEach(x => { if (!top || x.use > top.use) top = x; }); } catch (e) { }
   const ach = achList().filter(a => a.on && String(a.date).startsWith(y));
   const size = WRAP_SIZE.find(s => rows.length >= s[0])[1];
-  return { y, rows, n: rows.length, fives, fours, won: fifty.filter(f => f.status === "won").length, lost: fifty.filter(f => f.status === "lost").length,
+  return { y, rows, n: rows.length, paid: rows.filter(r => !FREE_POOLS.includes(r.type)).length, fives, fours, won: fifty.filter(f => f.status === "won").length, lost: fifty.filter(f => f.status === "lost").length,
     fifty, best, byMonth, bigDay, lucky, slow, fav4, luck, top, ach, title: (luck != null ? (luckWord(luck) === "Average" ? "Steady" : luckWord(luck)) + " " : "") + size,
-    avg: fives.length ? fives.reduce((a, f) => a + f.pity, 0) / fives.length : null };
+    avg: pk(fives).length ? pk(fives).reduce((a, f) => a + f.pity, 0) / pk(fives).length : null };
 }
 function renderWrap(fresh) {
   const box = $("exBody"), Y = wrapYears();
@@ -9501,13 +9513,13 @@ function renderWrap(fresh) {
   if (!Y.includes(ex.y)) ex.y = Y.includes(srvNow().slice(0, 4)) ? srvNow().slice(0, 4) : Y[0];
   const S = wrapStats(ex.y), me = profCur();
   achFlag("wrapped");
-  const days = Math.round(S.n * 160 / 60);
+  const days = Math.round(S.paid * 160 / 60);
   const card = (cls, head, body) => `<div class="wr-card ${cls}"><div class="wr-h">${head}</div>${body}</div>`;
-  const hero = (r, lbl, sub) => r ? `<div class="wr-hero">${portrait(r.n) ? `<img src="${esc(portrait(r.n))}" alt="">` : ""}<div class="wr-hero-t"><b>${esc(r.n)}</b><span>${lbl}</span><small>${sub}</small></div></div>` : `<p class="note">No 5${STAR} this year.</p>`;
+  const hero = (r, lbl, sub) => r ? `<div class="wr-hero">${portrait(r.n) ? `<img src="${esc(portrait(r.n))}" alt="">` : ""}<div class="wr-hero-t"><b>${esc(r.n)}</b><span>${lbl}</span><small>${sub}</small></div></div>` : `<p class="note">${S.fives.length ? `This year's 5${STAR} pulls were added by hand, so their pity isn't known.` : `No 5${STAR} this year.`}</p>`;
   const mMax = Math.max(1, ...S.byMonth), mTop = S.byMonth.indexOf(Math.max(...S.byMonth));
   const cards = [
     card("wide haul", `Your 5${STAR} haul<span class="wr-n wr-num">${S.fives.length}</span>`,
-      S.fives.length ? `<div class="wr-avs">${S.fives.map(f => avatar(f.n, 5, { pity: f.pity, spark: f.status === "won", title: `${f.n}\n${f.t}\nPity ${f.pity}${f.status === "lost" ? DOT + "lost 50/50" : f.status === "won" ? DOT + "won 50/50" : ""}` })).join("")}</div>
+      S.fives.length ? `<div class="wr-avs">${S.fives.map(f => avatar(f.n, 5, { pity: f.pity, spark: f.status === "won", title: `${f.n}\n${f.t}\n${pityLbl(f)}${f.status === "lost" ? DOT + "lost 50/50" : f.status === "won" ? DOT + "won 50/50" : ""}` })).join("")}</div>
         ${S.avg != null ? `<p class="wr-foot">A 5${STAR} every <b class="wr-num">${S.avg.toFixed(1)}</b> pulls on average</p>` : ""}` : `<p class="note">No 5${STAR} this year yet.</p>`),
     card("luck", "Luckiest pull", hero(S.lucky, S.lucky ? `at pity <b>${S.lucky.pity}</b>` : "", S.lucky ? esc(ymd(S.lucky.t)) : "")),
     card("slow", "Longest wait", hero(S.slow, S.slow ? `at pity <b>${S.slow.pity}</b>` : "", S.slow ? esc(ymd(S.slow.t)) : "")),
@@ -9530,7 +9542,7 @@ function renderWrap(fresh) {
       <div class="wr-cover-t"><span class="wr-kick">WuWa Wrapped</span><h2><span class="wr-num">${S.y}</span></h2><p>${esc(profLabel(me))}${DOT}<b>${esc(S.title)}</b></p></div>
       <div class="wr-stats">
         <div><b class="wr-num">${fmt(S.n)}</b><span>Convenes</span></div>
-        <div><b class="wr-num">${fmt(S.n * 160)}</b><span>Astrites${qi("What those pulls are worth in Astrites (160 each), whatever you paid with. That's about " + fmt(days) + " days of daily activity Astrites.")}</span></div>
+        <div><b class="wr-num">${fmt(S.paid * 160)}</b><span>Astrites${qi("What those pulls are worth in Astrites (160 each), whatever you paid with. That's about " + fmt(days) + " days of daily activity Astrites.")}</span></div>
         <div><b class="wr-num g">${S.fives.length}</b><span>5${STAR} pulls</span></div>
         <div><b class="wr-num p">${S.fours.length}</b><span>4${STAR} pulls</span></div>
       </div>
@@ -9574,7 +9586,7 @@ async function wrapPng(S) {
   ctx.font = `800 36px ${F}`; const tw = ctx.measureText(S.title).width;
   ctx.fillStyle = "rgba(255,210,90,.16)"; rRect(ctx, 72, 392, tw + 48, 60, 30); ctx.fill();
   ctx.fillStyle = "#ffd25a"; ctx.fillText(S.title, 96, 434);
-  const stats = [[fmt(S.n), "Convenes"], [fmt(S.n * 160), "Astrites"], [String(S.fives.length), "5\u2726 pulls"],
+  const stats = [[fmt(S.n), "Convenes"], [fmt(S.paid * 160), "Astrites"], [String(S.fives.length), "5\u2726 pulls"],
     [S.fifty.length ? S.won + " - " + S.lost : "-", "50/50 won - lost"], [S.luck != null ? Math.round(S.luck * 100) + "%" : "-", "luckier than others"], [S.lucky ? String(S.lucky.pity) : "-", "luckiest pity"]];
   stats.forEach(([v, l], i) => {
     const x = 72 + (i % 3) * 320, y = 520 + Math.floor(i / 3) * 190;
@@ -9588,6 +9600,7 @@ async function wrapPng(S) {
     ctx.save(); ctx.beginPath(); ctx.arc(x + s / 2, y + s / 2, s / 2, 0, Math.PI * 2); ctx.closePath();
     ctx.fillStyle = "#2a2440"; ctx.fill(); ctx.clip(); if (im) ctx.drawImage(im, x, y, s, s); ctx.restore();
     ctx.lineWidth = 4; ctx.strokeStyle = f.status === "lost" ? "rgba(255,255,255,.35)" : "#ffd25a"; ctx.beginPath(); ctx.arc(x + s / 2, y + s / 2, s / 2 - 2, 0, Math.PI * 2); ctx.stroke();
+    if (f.pity == null) return;
     const t = String(f.pity); ctx.font = `800 22px ${F}`; const bw = ctx.measureText(t).width + 18;
     ctx.fillStyle = f.pity <= 40 ? "#3fae6a" : f.pity <= 65 ? "#c79a1c" : "#c8503c"; rRect(ctx, x + s - bw + 6, y + s - 26, bw, 30, 15); ctx.fill();
     ctx.fillStyle = "#fff"; ctx.fillText(t, x + s - bw + 15, y + s - 4);
@@ -9739,7 +9752,7 @@ function achList() {
   const fives = rows.filter(r => r.q === 5);
   [[1, "Golden Glimmer", "Pull your first 5" + STAR, 0], [10, "Golden Hoard", "Pull 10 5" + STAR + "s", 1], [30, "Sun Collector", "Pull 30 5" + STAR + "s", 2]]
     .forEach(([n, t, d, tier]) => add("five" + n, "pull", tier, t, d, fives.length >= n, [fives.length, n], fives[n - 1] && fives[n - 1].t));
-  const early = fives.find(f => f.pity <= 10), one = fives.find(f => f.pity === 1), wire = fives.find(f => f.pity >= HARD5 - 1);
+  const early = pk(fives).find(f => f.pity <= 10), one = pk(fives).find(f => f.pity === 1), wire = pk(fives).find(f => f.pity >= HARD5 - 1);
   add("early", "luck", 1, "Early Bird", "Pull a 5" + STAR + " within 10 pulls of the last one", early, null, early && early.t);
   add("single", "luck", 3, "Miracle Pull", "Pull a 5" + STAR + " on the very first pull after the last one", one, null, one && one.t, true);
   add("wire", "sad", 0, "Down to the Wire", "Pull a 5" + STAR + " at pity " + (HARD5 - 1) + " or later", wire, null, wire && wire.t);
@@ -9984,6 +9997,12 @@ document.addEventListener("keydown", e => {
 
 // ================================================================== What's new: shown once after an update, and from the footer or quick search
 const WHATS_NEW = [
+  { v: "1.4.3", items: [
+    ["Wrapped shows its numbers right away", "Opening WuWa Wrapped the first time no longer leaves its numbers at 0 until you switch years.", "#extras/wrap"],
+    ["Suits: only who uses the set", "In the Bag, Suits now lists only resonators whose build or build guide uses the echo's Sonata set, and the grade under each echo follows the same rule.", "#echoes/bag"],
+    ["Free selector pulls count as free", "The Giveback Event Convene (the free 5\u2726 selector) no longer adds Astrites to your totals, and its banner skips the pity countdowns that don't apply to it.", "#tracker"],
+    ["Novice Convene hard pity", "Its \"pulls until hard pity\" now counts down from 50, its real limit.", "#tracker"],
+  ] },
   { v: "1.4.2", items: [
     ["Iuno's build, checked again", "Her weapons, Sonata sets, main stats, substats, skill order and stat goals now follow a second guide: Energy Regen first until 125%, Crown of Valor with any of four 2-piece sets, and the always-available weapons ranked too.", "#build/iuno"],
     ["Equally good sets", "Sonata sets rated the same now count as equally good, and up to six options are listed.", ""],
