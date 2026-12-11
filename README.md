@@ -26,7 +26,7 @@ Run `run-wuwa.bat` again whenever you want your newest pulls.
 
 If Windows says "Windows protected your PC", click **More info**, then **Run anyway**. That shows up for any downloaded .bat file.
 
-Works on Windows 10 and 11. Chrome or Edge is recommended (needed for "Save to PC").
+Works on Windows 10 and 11, in any browser (Chrome, Edge, Firefox and others).
 
 ## Update
 
@@ -39,7 +39,7 @@ If the button doesn't work, close the page and double-click **update-wuwa.bat**,
 ## Your data
 
 - Pulls are saved in `wuwa-data\<UID>.json`. The game only keeps about 6 months of history, but everything fetched once stays saved here.
-- Builds, Collection edits, plans and settings are kept by the browser. Click **Save to PC** in the top bar to also keep them in `wuwa-data\saved.js`.
+- Builds, Collection edits, plans and settings are kept by the browser and also saved to `wuwa-data\saved.js` on your PC, so clearing the browser loses nothing. A small helper does the saving: `run-wuwa.bat` starts it hidden, and it stops by itself a few minutes after you close the page. Opened the page another way? Click **Save to PC** in the top bar. The first time, your browser asks whether to open WuWa Companion: allow it.
 - **Profiles** (top right) let several players share one PC. Each profile is linked to a UID.
 - **Profiles > Download backup** saves everything in one file, to move to another PC.
 - Used wuwatracker? Put its exported file (ending in `wuwatracker-pulls.json`) next to `run-wuwa.bat` and your older pulls are added on the next run.

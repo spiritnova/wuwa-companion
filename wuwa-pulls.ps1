@@ -16,7 +16,8 @@ param(
     [string]$Import,   # optional: path to a wuwatracker "...wuwatracker-pulls.json" export
     [switch]$Update,   # download and install the newest release (update-wuwa.bat runs this)
     [switch]$FromPage, # -Update started by the page's Update button: progress goes to the page, then the new version runs
-    [switch]$NoOpen    # don't open a new browser tab (the page is already open)
+    [switch]$NoOpen,   # don't open a new browser tab (the page is already open)
+    [switch]$Serve     # run the save helper (started hidden by run-wuwa.bat or the page; see Invoke-SaveHelper)
 )
 
 $ErrorActionPreference = "Stop"
@@ -28,7 +29,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.4.5"
+$AppVersion = "1.4.6"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -346,6 +347,104 @@ function Set-Status([string]$state, [string]$msg, [string]$stamp = "") {
     } catch { }
 }
 
+# ---------------------------------------------------------------- save helper
+# A small web server on this PC only (127.0.0.1, no admin needed), so the page can write wuwa-data\saved.js in any
+# browser: Firefox has no way to write files itself. It runs hidden, and stops by itself about 5 minutes after the
+# last open page stopped checking in. helper.js (next to the page) gives the page its port and a random key; other
+# websites can't read that file, so they can't save or read anything through it.
+$HelperPorts = 27961..27970
+function Test-SaveHelper([string]$outDir) {
+    # the running helper ({ port, key, v }) if it answers, else $null
+    $f = [IO.Path]::Combine($outDir, "helper.js")
+    if (-not (Test-Path -LiteralPath $f)) { return $null }
+    try {
+        $t = [IO.File]::ReadAllText($f)
+        if ($t -notmatch '"port":(\d+),"key":"([0-9a-f]+)","v":"([^"]*)"') { return $null }
+        $h = @{ port = [int]$matches[1]; key = $matches[2]; v = $matches[3] }
+        $ProgressPreference = "SilentlyContinue"
+        $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 -Uri "http://127.0.0.1:$($h.port)/ping?k=$($h.key)"
+        if ([string]$r.Content -eq "wuwa-ok") { return $h }
+    } catch { }
+    return $null
+}
+function Start-SaveHelper([string]$outDir) {
+    # starts it hidden; a helper of this version that's already running is kept (the new one sees it and stops)
+    try {
+        Start-Process -FilePath ([IO.Path]::Combine($PSHOME, "powershell.exe")) -WindowStyle Hidden -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+            "-File", ('"' + [IO.Path]::Combine($ScriptDir, "wuwa-pulls.ps1") + '"'), "-Serve", "-OutDir", ('"' + $outDir + '"'))
+    } catch { Write-Host "Couldn't start saving to the PC ($($_.Exception.Message))." -ForegroundColor DarkGray }
+}
+function Invoke-SaveHelper([string]$outDir) {
+    $old = Test-SaveHelper $outDir
+    if ($old -and $old.v -eq $AppVersion) { return }   # already running
+    if ($old) {   # an older version: ask it to stop
+        try { $ProgressPreference = "SilentlyContinue"; $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 -Method Post -Uri "http://127.0.0.1:$($old.port)/quit?k=$($old.key)" } catch { }
+        Start-Sleep -Milliseconds 500
+    }
+    $l = $null; $port = 0
+    foreach ($p in $HelperPorts) {
+        $try = New-Object Net.HttpListener
+        $try.Prefixes.Add("http://127.0.0.1:$p/")
+        try { $try.Start(); $l = $try; $port = $p; break } catch { try { $try.Close() } catch { } }
+    }
+    if (-not $l) { return }
+    $rnd = New-Object byte[] 24
+    [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($rnd)
+    $key = -join ($rnd | ForEach-Object { $_.ToString("x2") })
+    $helperFile = [IO.Path]::Combine($outDir, "helper.js")
+    $savedFile = [IO.Path]::Combine($outDir, "saved.js")
+    Write-JsFile $helperFile ('window.__wuwaHelper && window.__wuwaHelper({"port":' + $port + ',"key":"' + $key + '","v":"' + $AppVersion + '"});')
+    $idle = 0; $prevDone = $false; $quit = $false
+    try {
+        while (-not $quit) {
+            $task = $l.GetContextAsync()
+            # counted in 5-second waits, so time the PC spends asleep doesn't count: 60 = 5 minutes with no page checking in
+            while (-not $task.Wait(5000)) { $idle++; if ($idle -ge 60) { $quit = $true; break } }
+            if ($quit) { break }
+            $c = $task.Result; $q = $c.Request; $res = $c.Response
+            $code = 200; $out = "wuwa-ok"
+            try {
+                $res.Headers.Add("Access-Control-Allow-Origin", "*")
+                $res.Headers.Add("Access-Control-Allow-Private-Network", "true")
+                $res.Headers.Add("Cache-Control", "no-store")
+                $path = $q.Url.AbsolutePath
+                if ($q.HttpMethod -eq "OPTIONS") { $out = "" }
+                elseif ($q.Headers["Host"] -ne "127.0.0.1:$port" -or $q.QueryString["k"] -ne $key) { $code = 403; $out = "Not allowed" }
+                elseif ($path -eq "/ping") { $idle = 0 }   # only the page (it has the key) keeps the helper running
+                elseif ($path -eq "/quit" -and $q.HttpMethod -eq "POST") { $quit = $true }
+                elseif ($path -eq "/save" -and $q.HttpMethod -eq "POST") {
+                    $idle = 0
+                    if ($q.ContentLength64 -gt 64MB) { $code = 413; $out = "Too big" }
+                    else {
+                        $sr = New-Object IO.StreamReader($q.InputStream, (New-Object Text.UTF8Encoding($false)))
+                        $body = $sr.ReadToEnd(); $sr.Close()
+                        if (-not $body.StartsWith("// WuWa Companion") -or $body.IndexOf("window.__wuwaSaved = {") -lt 0) { $code = 400; $out = "Not WuWa Companion data" }
+                        else {
+                            if (-not $prevDone) {   # once per run, keep the file as it was before, in case something goes wrong today
+                                if ((Test-Path -LiteralPath $savedFile) -and (Get-Item -LiteralPath $savedFile).Length -gt 60) {
+                                    Copy-Item -LiteralPath $savedFile -Destination ([IO.Path]::Combine($outDir, "saved-prev.js")) -Force
+                                }
+                                $prevDone = $true
+                            }
+                            try { Write-JsFile $savedFile $body } catch { Start-Sleep -Milliseconds 300; Write-JsFile $savedFile $body }
+                        }
+                    }
+                } else { $code = 404; $out = "Unknown" }
+            } catch { $code = 500; $out = [string]$_.Exception.Message }
+            try {
+                $b = [Text.Encoding]::UTF8.GetBytes($out)
+                $res.StatusCode = $code; $res.ContentType = "text/plain; charset=utf-8"
+                $res.OutputStream.Write($b, 0, $b.Length); $res.Close()
+            } catch { }
+        }
+    } finally {
+        if ($quit) { Start-Sleep -Milliseconds 200 }   # let the last answer go out first
+        try { $l.Stop(); $l.Close() } catch { }
+        # take helper.js away, unless a newer helper has replaced it already
+        try { if ((Test-Path -LiteralPath $helperFile) -and ([IO.File]::ReadAllText($helperFile)).Contains($key)) { Remove-Item -LiteralPath $helperFile -Force } } catch { }
+    }
+}
+
 function Open-Page([string]$outDir) {
     # Write the page (data comes from data.js) and open it right away
     $script:PageDir = $outDir
@@ -364,6 +463,7 @@ function Open-Page([string]$outDir) {
         }
     }
     Set-Status "loading" "Starting..."
+    Start-SaveHelper $outDir
     if (-not $NoOpen) { Start-Process $page }
 }
 
@@ -936,20 +1036,24 @@ function Get-UpdateInfo([string]$outDir, [switch]$CacheOnly) {
         return $o
     } catch { Write-Host "Couldn't check for updates ($($_.Exception.Message))." -ForegroundColor DarkGray; return $old }
 }
-# The page's "Update now" button is a wuwacompanion: link. This registers it for the current Windows user only (no admin needed):
-# opening it runs this script with -Update -FromPage. Nothing from the link itself is passed on. Re-done if the folder moves.
-function Register-UpdateLink {
-    if (-not $UpdateRepo) { return }
+# The page's "Update now" button is a wuwacompanion: link, and its "Save to PC" button a wuwasave: link (it starts the
+# save helper when the app wasn't opened with run-wuwa.bat). Registered for the current Windows user only (no admin
+# needed). Nothing from the link itself is passed on. Re-done if the folder moves.
+function Register-PageLink([string]$scheme, [string]$title, [string]$runArgs, [string]$window) {
     try {
-        $root = "HKCU:\Software\Classes\wuwacompanion"
-        $cmd = '"' + [IO.Path]::Combine($PSHOME, "powershell.exe") + '" -NoProfile -ExecutionPolicy Bypass -WindowStyle Minimized -File "' + [IO.Path]::Combine($ScriptDir, "wuwa-pulls.ps1") + '" -Update -FromPage'
+        $root = "HKCU:\Software\Classes\$scheme"
+        $cmd = '"' + [IO.Path]::Combine($PSHOME, "powershell.exe") + '" -NoProfile -ExecutionPolicy Bypass -WindowStyle ' + $window + ' -File "' + [IO.Path]::Combine($ScriptDir, "wuwa-pulls.ps1") + '" ' + $runArgs
         $cur = (Get-ItemProperty -LiteralPath "$root\shell\open\command" -ErrorAction SilentlyContinue).'(default)'
         if ($cur -eq $cmd) { return }
         New-Item -Path "$root\shell\open\command" -Force | Out-Null
-        Set-Item -LiteralPath $root -Value "URL:WuWa Companion update"
+        Set-Item -LiteralPath $root -Value "URL:$title"
         New-ItemProperty -LiteralPath $root -Name "URL Protocol" -Value "" -Force | Out-Null
         Set-Item -LiteralPath "$root\shell\open\command" -Value $cmd
-    } catch { Write-Host "Couldn't set up the page's Update button ($($_.Exception.Message))." -ForegroundColor DarkGray }
+    } catch { Write-Host "Couldn't set up the page's $title button ($($_.Exception.Message))." -ForegroundColor DarkGray }
+}
+function Register-UpdateLink {
+    if ($UpdateRepo) { Register-PageLink "wuwacompanion" "WuWa Companion update" "-Update -FromPage" "Minimized" }
+    Register-PageLink "wuwasave" "WuWa Companion saving" "-Serve" "Hidden"
 }
 # "1.10.0" is newer than "v1.9.2"
 function Test-NewerVersion([string]$a, [string]$b) {
@@ -3346,6 +3450,7 @@ $ReportTemplate = @'
   .ecs-g{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px}
   .ecs-g b{font-variant-numeric:tabular-nums} .ecs-g b small{font-size:10.5px;color:var(--fg-50);font-weight:600}
   .ecs-g>small{color:var(--fg-50);margin-left:auto}
+  .ecs-g .ev-rar{margin-left:0}   /* the rarity pill starts the row; only the "for ..." note goes to the right */
   @media (prefers-reduced-motion:reduce){.sf-det,.sf-chev,.ecp{transition:none}}
   .sf-card.hl{position:relative;border-color:var(--primary)}
   .sf-card.hl::after{content:"";position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;
@@ -9376,7 +9481,7 @@ function homeWelcome() {
   if (store.get("wuwa._welcome")) return "";
   const me = profCur(), TS = window.THEME_SW, th = document.documentElement.dataset.theme || "discord";
   const step = (done, n, t, tip, body) => `<div class="hm-step${done ? " done" : ""}"><span class="hm-n">${done ? TICK_SVG : n}</span><b class="hq">${t}${tip ? qi(tip) : ""}</b>${body}</div>`;
-  const canDisk = !!window.showDirectoryPicker, diskOk = typeof disk !== "undefined" && disk.state === "ok";
+  const diskOk = typeof disk !== "undefined" && disk.state === "ok";
   return `<div class="hm-wel" id="hmWel">
     <button class="modal-x hm-x" type="button" data-hm-hide aria-label="Hide" title="Hide">&times;</button>
     <h2>Welcome to WuWa Companion</h2>
@@ -9385,8 +9490,8 @@ function homeWelcome() {
         `<p>Open Convene &rsaquo; History in game, then run <code>run-wuwa.bat</code>.</p>`)}
       ${step(!!(me.name || me.uid), 2, "Your profile", "Sharing this PC? Each player gets a profile with their own pulls, builds and settings. The UID is at the bottom of the screen in game.",
         `<p>Give it a name and your UID.</p><button class="btn-sm" type="button" data-pf-open>Profiles</button>`)}
-      ${step(diskOk, 3, "Save to this PC", "Your builds, Collection edits and settings are then also written to saved.js in the wuwa-data folder, so clearing the browser's data loses nothing. Pick the wuwa-data folder this page is in.",
-        canDisk ? `<p>Pick the wuwa-data folder once.</p>${diskOk ? "" : `<button class="btn-sm" type="button" data-hm-disk>Save to PC</button>`}` : `<p>Needs Chrome or Edge.</p>`)}
+      ${step(diskOk, 3, "Save to this PC", "Your builds, Collection edits and settings are also written to saved.js in the wuwa-data folder, so clearing the browser's data loses nothing. Works in any browser.\n\nIt starts on its own when you open the app with run-wuwa.bat. Opened the page another way? Click Save to PC: your browser asks whether to open WuWa Companion the first time.",
+        diskOk ? `<p>Saving to the wuwa-data folder.</p>` : `<p>Starts on its own with run-wuwa.bat.</p><button class="btn-sm" type="button" data-hm-disk>Save to PC</button>`)}
       ${step(!!store.get("wuwa.theme"), 4, "Pick a theme", "", TS ? `<div class="hm-sws">${TS.T.map(t => `<button type="button" class="hm-sw${t[0] === th ? " on" : ""}" data-theme="${esc(t[0])}" title="${esc(t[1])}" aria-label="${esc(t[1])}"><img src="${TS.swatch(t[0])}" alt=""></button>`).join("")}</div>` : "")}
       ${step(false, 5, "From another PC?", "A backup is one file with every profile's builds, Collection edits, plans, Inventory and settings. Make it on the PC you used before: open your profile menu (top right), then Manage profiles, then Download backup. Copy that file over, then restore it here. Your pulls don't need it: they come from the game.",
         `<p>On your old PC: your profile menu &rsaquo; <b>Manage profiles</b> &rsaquo; <b>Download backup</b>. Then restore that file here.</p><button class="btn-sm" type="button" data-bk-in>Restore a backup</button>`)}
@@ -9456,7 +9561,7 @@ $("view-home").addEventListener("click", e => {
   if (e.target.closest("[data-hm-all]")) { home.allTodo = !home.allTodo; renderHome(); if (home.allTodo) popIn(document.querySelectorAll("#hmTodo .td")); return; }
   const sw = e.target.closest(".hm-sw");   // not [data-theme]: <html> has that attribute too
   if (sw) { if (window.themePick) themePick(sw.dataset.theme); return; }
-  if (e.target.closest("[data-hm-disk]")) { disk.msg = ""; if (disk.state === "ask") diskAllow(); else if (disk.state === "err") diskSave(); else diskPick(); return; }
+  if (e.target.closest("[data-hm-disk]")) { diskClick(); return; }
   if (e.target.closest("[data-hm-hide]")) {
     const el = $("hmWelcome"), done = () => { store.set("wuwa._welcome", "1"); el.style.cssText = ""; homeWelcomeSync(); };
     if (REDUCED) { done(); return; }
@@ -9512,7 +9617,7 @@ function debugInfo() {
     "Browser: " + navigator.userAgent,
     "Opened from: " + (location.protocol === "file:" ? "file on the PC" : location.protocol),
     "Page: " + state.view + " | theme " + (document.documentElement.dataset.theme || "?") + " | server " + (store.get("wuwa.server") || "?"),
-    "Profiles: " + P.list.length + " | pulls shown: " + pulls + " | Save to PC: " + (window.showDirectoryPicker ? disk.state || "off" : "not supported") + (upd.on ? " | updating" : ""),
+    "Profiles: " + P.list.length + " | pulls shown: " + pulls + " | Save to PC: " + (disk.state || "off") + (hp.ok ? " (helper)" : disk.h ? " (folder)" : "") + (upd.on ? " | updating" : ""),
     "Stored: " + (keys.sort().join(", ") || "nothing"),
     "Recent page errors:" + (L.length ? "" : " none"),
     ...L.slice(-20).map(x => "  " + when(x.t) + " [" + x.k + "]" + (x.n > 1 ? " x" + x.n : "") + " " + x.m)
@@ -10087,6 +10192,10 @@ const WN_ICON = {
   fix: wnSvg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>')
 };
 const WHATS_NEW = [
+  { v: "1.4.6", items: [
+    ["Save to PC in every browser", "Your builds, Collection edits, plans and settings are saved to the wuwa-data folder in Firefox too, and Chrome and Edge no longer ask you to pick the folder. A small helper does it: run-wuwa.bat starts it hidden, and it stops by itself a few minutes after you close the page.", "", "new"],
+    ["Rarity pill lined up", "In Best Builds, the hover card's rarity pill starts at the left edge like the stats under it.", "#echoes", "fix"],
+  ] },
   { v: "1.4.5", items: [
     ["Save to PC works the first time", "Picking the wuwa-data folder on a new install no longer shows an \"Unexpected end of JSON input\" error. Before, it only started saving after the page was opened again.", "", "fix"],
   ] },
@@ -10810,8 +10919,9 @@ function renderAll() {
   if (!motion.first && pools.length) { motion.first = true; enterView(); }
 }
 
-// ---------- saving to the PC: everything the page remembers is written to wuwa-data\saved.js (Chrome/Edge),
-// so clearing the browser's data loses nothing. The folder is picked once; the browser keeps that choice.
+// ---------- saving to the PC: everything the page remembers is written to wuwa-data\saved.js, so clearing the
+// browser's data loses nothing. Written by the save helper, a small server on this PC that run-wuwa.bat starts (hidden,
+// works in every browser). While it isn't running, Chrome/Edge keep using a wuwa-data folder picked in older versions.
 const disk = { h: null, state: "off", timer: 0, busy: false, again: false, prevDone: false, msg: "" };
 function idbKV(mode, fn) {
   return new Promise((res, rej) => {
@@ -10834,28 +10944,84 @@ async function diskWriteFile(name, txt) {
   await w.write(txt); await w.close();
 }
 async function diskRead(name) { try { return await (await (await disk.h.getFileHandle(name)).getFile()).text(); } catch (e) { return null; } }
-// the saved data inside saved.js, or null: a fresh install's saved.js is only a placeholder ("window.__wuwaSaved = null;")
-function diskParse(txt) {
-  if (!txt) return null;
-  const a = txt.indexOf("{"), b = txt.lastIndexOf("}");
-  if (a < 0 || b < a) return null;
-  try { return JSON.parse(txt.slice(a, b + 1)); } catch (e) { return null; }
+
+// the save helper: helper.js, which it writes next to this page, gives its port and a key other websites can't read
+const hp = { port: 0, key: "", ok: false, busy: false, starting: 0, look: Date.now(), tick: 0 };
+window.__wuwaHelper = h => {
+  if (!h || !(h.port > 0) || !/^[0-9a-f]+$/.test(h.key || "")) return;
+  if (h.port !== hp.port || h.key !== hp.key) { hp.port = h.port; hp.key = h.key; hp.ok = false; }
+  if (!hp.ok) hpPing();
+};
+function hpFetch(path, opt) {
+  return fetch(`http://127.0.0.1:${hp.port}${path}?k=${hp.key}`, Object.assign({ cache: "no-store" }, opt))
+    .then(r => r.text().then(t => { if (!r.ok) throw new Error(t || "HTTP " + r.status); return t; }));
+}
+async function hpPing() {
+  if (!hp.port || hp.busy) return;
+  hp.busy = true;
+  const was = hp.ok;
+  try { hp.ok = (await hpFetch("/ping")) === "wuwa-ok"; } catch (e) { hp.ok = false; }
+  hp.busy = false;
+  if (hp.ok && !was) { hp.starting = 0; disk.msg = ""; disk.state = "ok"; if (diskStamp() > diskAt) diskSave(); else diskShow("ok"); }
+  else if (!hp.ok && was) { hp.port = 0; hp.look = Date.now(); diskFallback(); }
+}
+// not connected: look for helper.js (it appears when the helper starts), every 3s for two minutes, then every 15s.
+// Connected: check in every 30s, which also keeps the helper running (it stops ~5 minutes after the last check-in).
+setInterval(() => {
+  hp.tick++;
+  if (!hp.ok && (Date.now() - hp.look < 12e4 || hp.tick % 5 === 0)) loadScript("helper.js");
+}, 3000);
+setInterval(() => { if (hp.ok) hpPing(); }, 30000);
+document.addEventListener("visibilitychange", () => { if (document.hidden) return; if (hp.ok) hpPing(); else loadScript("helper.js"); });
+loadScript("helper.js");
+// start the helper from the page (the app wasn't opened with run-wuwa.bat, or the helper stopped): a wuwasave: link,
+// set up by run-wuwa.bat. The browser asks once whether to open it.
+function hpStart() {
+  hp.starting = Date.now(); hp.look = Date.now(); disk.msg = "";
+  diskShow(disk.state);
+  location.href = "wuwasave://start";
+  const at = hp.starting;
+  setTimeout(() => {
+    if (hp.ok || hp.starting !== at) return;
+    hp.starting = 0;
+    diskShow(disk.state, "Saving didn't start. If your browser asked whether to open WuWa Companion, allow it. Still nothing? Run run-wuwa.bat once (it sets this button up), then try again.");
+  }, 20000);
+}
+// no helper: a folder picked in Chrome/Edge before (older versions asked for one) still works while it's allowed
+async function diskFallback() {
+  if (disk.h) {
+    try {
+      if (await disk.h.queryPermission({ mode: "readwrite" }) === "granted") { disk.state = "ok"; if (diskStamp() > diskAt) diskSave(); else diskShow("ok"); return; }
+    } catch (e) { }
+  }
+  diskShow("off");
 }
 async function diskSave() {
-  if (!disk.h || disk.state === "ask" || disk.state === "off") return;
+  const viaHelper = hp.ok;
+  if (!viaHelper && (!disk.h || disk.state === "off")) return;
   if (disk.busy) { disk.again = true; return; }
   disk.busy = true; diskShow("saving");
   try {
     const p = diskPayload();
-    if (!disk.prevDone) {   // once per visit, keep the file as it was before, in case something goes wrong today
-      const old = await diskRead("saved.js");
-      if (old && old.length > 60) await diskWriteFile("saved-prev.js", old);
-      disk.prevDone = true;
+    if (viaHelper) await hpFetch("/save", { method: "POST", headers: { "Content-Type": "text/plain;charset=UTF-8" }, body: p.txt });
+    else {
+      if (!disk.prevDone) {   // once per visit, keep the file as it was before, in case something goes wrong today
+        const old = await diskRead("saved.js");
+        if (old && old.length > 60) await diskWriteFile("saved-prev.js", old);
+        disk.prevDone = true;
+      }
+      await diskWriteFile("saved.js", p.txt);
     }
-    await diskWriteFile("saved.js", p.txt);
     diskAt = p.at; diskShow("ok");
   } catch (e) {
-    diskShow(e && e.name === "NotAllowedError" ? "ask" : "err", e && e.message);
+    disk.busy = false;
+    if (viaHelper) {   // the helper stopped: use the folder if there is one, else offer to start it again
+      hp.ok = false; hp.port = 0; hp.look = Date.now(); loadScript("helper.js");
+      await diskFallback();
+      if (disk.state === "ok") return diskSave();
+      return diskShow("off", "The save helper stopped, so your latest changes are only in this browser. Click to start it again.");
+    }
+    diskShow(e && e.name === "NotAllowedError" ? "off" : "err", e && e.message);
   }
   disk.busy = false;
   if (disk.again) { disk.again = false; diskSave(); }
@@ -10864,34 +11030,24 @@ window.__wuwaDirty = () => {
   if (disk.state === "ok" || disk.state === "saving" || disk.state === "err") { clearTimeout(disk.timer); disk.timer = setTimeout(diskSave, 500); }
   else diskShow(disk.state);
 };
-async function diskPick() {
-  try {
-    const h = await showDirectoryPicker({ id: "wuwa-data", mode: "readwrite" });
-    try { await h.getFileHandle("report.html"); } catch (e) { diskShow(disk.state, "That folder isn't wuwa-data. Pick the wuwa-data folder this page is in."); return; }
-    disk.h = h; disk.prevDone = false;
-    await idbKV("readwrite", s => s.put(h, "dir"));
-    // the folder may hold newer data than this browser has (e.g. saved from another browser): use it
-    const S = diskParse(await diskRead("saved.js"));
-    if (S && S.data && +S.at > diskStamp()) { window.__wuwaSaved = S; location.reload(); return; }
-    disk.state = "ok"; diskSave();
-  } catch (e) { if (!e || e.name !== "AbortError") diskShow(disk.state, (e && e.message) || "Couldn't open the folder"); }
-}
-async function diskAllow() {
-  try { const p = await disk.h.requestPermission({ mode: "readwrite" }); if (p === "granted") { disk.state = "ok"; diskSave(); } else diskShow("ask"); }
-  catch (e) { diskShow("ask"); }
-}
+// the top bar's button: Saved to PC, Saving..., Couldn't save (click to retry), or Save to PC (click to start the helper)
 function diskShow(state, msg) {
   disk.state = state; if (msg !== undefined) disk.msg = msg || "";
   const box = $("diskBox"); if (!box) return;
-  const pending = diskStamp() > diskAt;
   const ico = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H10l2 2.5h5.5A2.5 2.5 0 0 1 20 10v6.5a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5Z"/></svg>`;
   let cls, label, tip;
-  if (!window.showDirectoryPicker) { cls = "bad"; label = "Saved in browser only"; tip = "Saving to your PC needs Chrome or Edge. In this browser, your settings and edits are only kept in the browser."; }
-  else if (state === "off") { cls = "warn"; label = "Save to PC"; tip = "Click and pick the wuwa-data folder (the one this page is in). Your settings, Collection edits, builds and plans are then written to saved.js there, so clearing the browser loses nothing. You only do this once."; }
-  else if (state === "ask") { cls = "warn"; label = pending ? "Unsaved \u2013 click to save" : "Click to keep saving"; tip = "Chrome asks again after a restart before the page may write to wuwa-data. Click, then choose \"Allow on every visit\" so it stops asking."; }
-  else if (state === "saving") { cls = "ok"; label = "Saving\u2026"; tip = "Writing wuwa-data\\saved.js"; }
+  if (state === "saving") { cls = "ok"; label = "Saving\u2026"; tip = "Writing wuwa-data\\saved.js"; }
   else if (state === "err") { cls = "bad"; label = "Couldn't save \u2013 retry"; tip = "Writing saved.js failed" + (disk.msg ? ": " + disk.msg : "") + ". Click to try again."; }
-  else { cls = "ok"; label = "Saved to PC"; tip = "Everything is in wuwa-data\\saved.js and loads back if the browser forgets it. The copy from before this visit is saved-prev.js."; }
+  else if (state === "ok") {
+    cls = "ok"; label = "Saved to PC";
+    tip = "Everything is in wuwa-data\\saved.js and loads back if the browser forgets it. The copy from before this visit is saved-prev.js."
+      + (hp.ok ? "\n\nA small helper writes it: it runs hidden on this PC while the app is open, and stops by itself a few minutes after you close it." : "");
+  }
+  else if (hp.starting) { cls = "warn"; label = "Starting\u2026"; tip = "Starting to save to your PC. If your browser asks whether to open WuWa Companion, allow it."; }
+  else {
+    cls = "warn"; label = "Save to PC";
+    tip = "Right now your settings, Collection edits, builds and plans are only kept by this browser. Click to also save them to wuwa-data\\saved.js, so clearing the browser loses nothing.\n\nThis starts on its own when you open the app with run-wuwa.bat. The first time you click, your browser asks whether to open WuWa Companion: allow it, and tick \"Always allow\".";
+  }
   if (disk.msg && state !== "err") tip = disk.msg + "\n\n" + tip;
   const html = `<button class="disk ${cls}" id="diskBtn" data-tip="${esc(tip)}">${ico}<span>${label}</span></button>`;
   if (box.innerHTML !== html) {
@@ -10901,24 +11057,21 @@ function diskShow(state, msg) {
   }
   homeWelcomeSync();
 }
-$("diskBox").addEventListener("click", e => {
-  if (!e.target.closest("#diskBtn") || !window.showDirectoryPicker) return;
+function diskClick() {
   disk.msg = "";
-  if (disk.state === "ask") diskAllow();
-  else if (disk.state === "err") diskSave();
-  else if (disk.state === "off") diskPick();
-});
+  if (disk.state === "err") diskSave();
+  else if (disk.state === "off" && !hp.starting) hpStart();
+}
+$("diskBox").addEventListener("click", e => { if (e.target.closest("#diskBtn")) diskClick(); });
 (async () => {
   diskShow("off");
   if (!window.showDirectoryPicker || !window.indexedDB) return;
   try {
     const h = await idbKV("readonly", s => s.get("dir"));
-    if (!h) return diskShow("off");
+    if (!h) return;
     disk.h = h;
-    const p = await h.queryPermission({ mode: "readwrite" });
-    if (p === "granted") { disk.state = "ok"; if (diskStamp() > diskAt) diskSave(); else diskShow("ok"); }
-    else diskShow("ask");
-  } catch (e) { diskShow("off"); }
+    if (!hp.ok) await diskFallback();
+  } catch (e) { }
 })();
 
 // ---------- profile switcher (top bar) and the Profiles window
@@ -11410,6 +11563,7 @@ if ($u -and $u.tag -and (Test-NewerVersion $u.tag $AppVersion)) {
 }
 }
 
+if ($Serve) { Invoke-SaveHelper $OutDir; exit 0 }
 $script:HadError = $false
 $script:UpdateInfo = $null
 $script:RunArgs = (@($PSBoundParameters.Keys) | ForEach-Object { "-$_" }) -join " "
