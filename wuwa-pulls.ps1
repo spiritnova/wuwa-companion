@@ -29,7 +29,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.5.0"
+$AppVersion = "1.5.1"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -265,6 +265,42 @@ function Get-PoolRecords($p, [int]$type) {
 
 # ---------------------------------------------------------------- HTML report
 
+# ---------------------------------------------------------------- assets pack
+# The pictures and game data the app gets from other sites (portraits, icons, build guides, the echo list...), as they
+# were at a recent release: WuWa-Companion-assets.zip on the "assets" release (a pre-release, so the update check skips
+# it). A new install downloads that one file from GitHub instead of hundreds from those sites, so a site being down
+# doesn't leave it without pictures. Nothing is overwritten, and the sites are still checked afterwards for anything newer.
+function Restore-AssetPack([string]$outDir) {
+    if (-not $UpdateRepo) { return }
+    if (Test-Path -LiteralPath ([IO.Path]::Combine($outDir, "icons", "roster.json"))) { return }   # not a new install
+    $url = "https://github.com/$UpdateRepo/releases/download/assets/WuWa-Companion-assets.zip"
+    $tmp = [IO.Path]::Combine($outDir, "assets-download.zip")
+    $ProgressPreference = "SilentlyContinue"
+    try {
+        $mb = ""
+        try { $h = Invoke-WebRequest -UseBasicParsing -Method Head -Uri $url -TimeoutSec 20 -Headers @{ "User-Agent" = "WuWa-Companion" }; $len = [long]$h.Headers["Content-Length"]; if ($len -gt 0) { $mb = " ({0:N0} MB)" -f ($len / 1MB) } } catch { }
+        Write-Host "First run: downloading pictures and game data$mb from GitHub, once..." -ForegroundColor Cyan
+        Set-Status "loading" "Downloading pictures and game data$mb, just this once..."
+        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $tmp -TimeoutSec 900 -Headers @{ "User-Agent" = "WuWa-Companion" }
+        Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+        $root = [IO.Path]::GetFullPath($outDir).TrimEnd('\') + '\'
+        $n = 0; $z = [IO.Compression.ZipFile]::OpenRead($tmp)
+        try {
+            foreach ($e in $z.Entries) {
+                if (-not $e.Name) { continue }   # a folder
+                $dest = [IO.Path]::GetFullPath([IO.Path]::Combine($outDir, ($e.FullName -replace '/', '\')))
+                if (-not $dest.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { continue }   # stays inside wuwa-data
+                if (Test-Path -LiteralPath $dest) { continue }
+                New-Item -ItemType Directory -Force ([IO.Path]::GetDirectoryName($dest)) | Out-Null
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $dest); $n++
+            }
+        } finally { $z.Dispose() }
+        Write-Host "Got $n pictures and data files." -ForegroundColor Green
+    } catch {
+        Write-Host "Couldn't get the pictures from GitHub ($($_.Exception.Message)) - getting them one by one from their sites instead." -ForegroundColor DarkGray
+    } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+}
+
 function Sync-Images($outDir) {
     # Full roster from wuwatracker's public lists, downloaded once into wuwa-data\icons.
     #   icons = square 256px head icons, art = tall portraits. Maps are keyed by normalized name.
@@ -427,6 +463,23 @@ function Invoke-SaveHelper([string]$outDir) {
                                 $prevDone = $true
                             }
                             try { Write-JsFile $savedFile $body } catch { Start-Sleep -Milliseconds 300; Write-JsFile $savedFile $body }
+                        }
+                    }
+                } elseif ($path -eq "/import" -and $q.HttpMethod -eq "POST") {
+                    # pull history from the page's Import button: saved in wuwa-data, then the app runs hidden to add it
+                    $idle = 0
+                    if ($q.ContentLength64 -gt 100MB) { $code = 413; $out = "Too big" }
+                    else {
+                        $sr = New-Object IO.StreamReader($q.InputStream, (New-Object Text.UTF8Encoding($false)))
+                        $body = $sr.ReadToEnd(); $sr.Close()
+                        $head = $body.Substring(0, [Math]::Min($body.Length, 1048576))
+                        if ($head -notmatch '"pulls"\s*:' -or $head -notmatch '"cardPoolType"') { $code = 400; $out = "That file has no pull history" }
+                        else {
+                            $f = [IO.Path]::Combine($outDir, "import-" + (Get-Date -Format "yyyyMMdd-HHmmss") + "-wuwatracker-pulls.json")
+                            [IO.File]::WriteAllText($f, $body, (New-Object Text.UTF8Encoding($false)))
+                            Start-Process -FilePath ([IO.Path]::Combine($PSHOME, "powershell.exe")) -WindowStyle Hidden -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+                                "-File", ('"' + [IO.Path]::Combine($ScriptDir, "wuwa-pulls.ps1") + '"'), "-NoOpen", "-OutDir", ('"' + $outDir + '"'))
+                            $out = "started"
                         }
                     }
                 } else { $code = 404; $out = "Unknown" }
@@ -1423,10 +1476,10 @@ function Get-UpcomingChars([string]$outDir, [switch]$CacheOnly) {
         return (Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json)
     } catch { Write-Host "Couldn't load upcoming characters ($($_.Exception.Message)) - using the saved ones." -ForegroundColor DarkGray; return $old }
 }
-# currency pictures (Astrite, Lunite, Tides, Corals) from the wiki, saved once in official\items -> key = path from the page
+# currency pictures (Astrite, Lunite, Tides, Corals, the Transducer) from the wiki, saved once in official\items -> key = path from the page
 function Get-ItemIcons([string]$outDir, [switch]$CacheOnly) {
     $dir = [IO.Path]::Combine($outDir, "official", "items")
-    $want = [ordered]@{ ast = "Astrite"; lun = "Lunite"; rt = "Radiant Tide"; ft = "Forging Tide"; lt = "Lustrous Tide"; osc = "Oscillated Coral"; ag = "Afterglow Coral" }
+    $want = [ordered]@{ ast = "Astrite"; lun = "Lunite"; rt = "Radiant Tide"; ft = "Forging Tide"; lt = "Lustrous Tide"; osc = "Oscillated Coral"; ag = "Afterglow Coral"; td = "Transducer" }
     $have = { param($k) @(Get-ChildItem -LiteralPath $dir -Filter "$k.*" -File -ErrorAction SilentlyContinue) }
     if (-not $CacheOnly -and @($want.Keys | Where-Object { -not (& $have $_).Count }).Count) {
         try {
@@ -3111,6 +3164,7 @@ $ReportTemplate = @'
   .cf-btns .btn-sm{height:32px}
   .cf-type{display:flex;flex-direction:column;gap:8px;margin-top:16px;font-size:13px;color:var(--fg-75)}
   .cf-type b{color:var(--fg);font-weight:700}
+  .cf-type[hidden]{display:none}
   .btn-danger:disabled{opacity:.4;cursor:not-allowed;filter:none}
   .btn-pri svg{width:15px;height:15px}
   /* ---------- build page */
@@ -3798,6 +3852,8 @@ $ReportTemplate = @'
   .td-odds b{color:var(--primary)} .td-gain b{color:var(--good-t,var(--good))}
   .td-odds small,.td-gain small,.td-cost small{font-size:11px;color:var(--fg-50);white-space:nowrap;max-width:100%}
   .td-cost{cursor:help}
+  .td-n{display:inline-flex;align-items:center;gap:4px}
+  .td-ic{width:24px;height:24px;object-fit:contain;filter:drop-shadow(0 1px 1px rgba(0,0,0,.35))}
   #ecTd .rk-more{margin:14px auto 0;display:block}
   @media (max-width:760px){.td-row{grid-template-columns:30px 46px minmax(0,1fr) 92px 104px 104px;column-gap:12px}.td-odds small,.td-gain small,.td-cost small{white-space:normal;line-height:1.25}}
   @media (max-width:640px){.td-row{grid-template-columns:26px 42px minmax(0,1fr) 80px}.td-gain,.td-cost{display:none}}
@@ -7003,7 +7059,7 @@ ${e > 1 ? "So the reroll is " + e + " times likelier to get you a really good ec
         <small>${p.k ? "Lock " + p.k + ", reroll " + (5 - p.k) : "Reroll all 5"}${qi(planTip(x))}${edge(x, p)}</small></span>
       <span class="td-odds"><b>${p1(p.pUp)}</b><small>chance it improves</small></span>
       <span class="td-gain" data-tip="When the reroll improves it, its grade goes up by ${(when * 100).toFixed(1)}% on average (about ${(when * 20).toFixed(1)}% for ${esc(x.I.name)}'s whole build${x.bag != null ? " if they wore it" : ""}). ${p.up ? p1(p.pGr) + " of rerolls take it to " + p.up[1] + " or better." : ""}"><b>+${(when * 100).toFixed(1)}%</b><small>${p.up ? `${p1(p.pGr)} to reach ${p.up[1]}` : "when it does"}</small></span>
-      <span class="td-cost" data-tip="${p.cost} Transducer${p.cost > 1 ? "s" : ""}: ${c} Afterglow Coral at this version's prices (the 2 discounted ones first), the same as ${pulls(c)} pulls, about ${p1(share(c))} of a 5-star on average. At full price: ${60 * p.cost} Coral, ${pulls(60 * p.cost)} pulls."><b>${p.cost}&times;</b><small>${c} Coral${DOT}${pulls(c)} pulls</small></span></div>`; }).join("");
+      <span class="td-cost" data-tip="${p.cost} Transducer${p.cost > 1 ? "s" : ""}: ${c} Afterglow Coral at this version's prices (the 2 discounted ones first), the same as ${pulls(c)} pulls, about ${p1(share(c))} of a 5-star on average. At full price: ${60 * p.cost} Coral, ${pulls(60 * p.cost)} pulls."><b class="td-n">${p.cost}${DATA && DATA.items && DATA.items.td ? `<img class="td-ic" src="${esc(DATA.items.td)}" alt="Transducer${p.cost > 1 ? "s" : ""}">` : "&times;"}</b><small>${c} Coral${DOT}${pulls(c)} pulls</small></span></div>`; }).join("");
   const more = l.length > shown.length ? `<button class="btn-sm rk-more" data-tdall>Show all ${l.length}</button>` : td.all && l.length > 10 ? `<button class="btn-sm rk-more" data-tdall>Show top 10</button>` : "";
   const filter = owners.length > 1 ? csel('id="tdWho"', [["", "All resonators"], ...owners.map(([k, I]) => [k, I.name])], td.who,
     { icon: k => k ? ICONS[avName(owners.find(o => o[0] === k)[1])] || "" : "", cls: "rk-who-sel" }) : "";
@@ -9857,7 +9913,7 @@ function homeWelcome() {
     <h2>Welcome to WuWa Companion</h2>
     <div class="hm-steps">
       ${step(pools.length > 0, 1, "Get your pulls", "In the game, open Convene, then History, and leave it open. Then double-click run-wuwa.bat in the app folder: it finds the history link in the game's files and fetches every banner. Run it again whenever you want your newest pulls.\n\nThe game only keeps about 6 months of history, but everything fetched once stays saved here.\n\nUsed wuwatracker before? Put its exported file (the one ending in wuwatracker-pulls.json) next to run-wuwa.bat and your older pulls are added on the next run.",
-        `<p>Open Convene &rsaquo; History in game, then run <code>run-wuwa.bat</code>.</p>`)}
+        `<p>Open Convene &rsaquo; History in game, then run <code>run-wuwa.bat</code>.</p><span class="hm-imp"><button class="btn-sm" type="button" data-imp>Import pull history</button>${qi(IMP_TIP)}</span>`)}
       ${step(!!(me.name || me.uid), 2, "Your profile", "Sharing this PC? Each player gets a profile with their own pulls, builds and settings. The UID is at the bottom of the screen in game.",
         `<p>Give it a name and your UID.</p><button class="btn-sm" type="button" data-pf-open>Profiles</button>`)}
       ${step(diskOk, 3, "Save to this PC", "Your builds, Collection edits and settings are also written to saved.js in the wuwa-data folder, so clearing the browser's data loses nothing. Works in any browser.\n\nIt starts on its own when you open the app with run-wuwa.bat. Opened the page another way? Click Save to PC: your browser asks whether to open WuWa Companion the first time.",
@@ -9973,6 +10029,48 @@ function backupPick() {
   inp.onchange = () => { if (inp.files && inp.files[0]) backupRestore(inp.files[0]); };
   inp.click();
 }
+// ---------- Import pull history: an export from another pull tracker (a .json file). The page reads it to see what it is,
+// then the save helper puts it in wuwa-data and runs the app, which adds the pulls and sends the page the new data.
+var imp = { busy: false, hold: "" };   // var: the status handler reads it
+const IMP_TIP = "Used another pull tracker before? Its export brings back pulls older than the 6 months the game keeps.\n\nWorks with the pulls export from wuwatracker.com (a .json file). Pick it here, or drop it anywhere on the page.";
+function impPick() {
+  const inp = document.createElement("input");
+  inp.type = "file"; inp.accept = ".json,application/json";
+  inp.onchange = () => { if (inp.files && inp.files[0]) impFile(inp.files[0]); };
+  inp.click();
+}
+async function impFile(file) {
+  if (imp.busy) return;
+  if (file.size > 100 * 1024 * 1024) { undoBar("That file is too big to be pull history", null); return; }
+  let txt = "", j = null;
+  try { txt = await file.text(); j = JSON.parse(txt); } catch (e) { }
+  if (j && j.kind === "backup" && j.data) { backupRestore(file); return; }   // the app's own backup: offer to restore it
+  const L = j && Array.isArray(j.pulls) ? j.pulls : null;
+  if (!L || !L.some(p => p && p.cardPoolType != null)) {
+    undoBar(j && !L && j.playerId != null ? "This is a profile export. Export your pulls instead, then import that file." : "This file doesn't have pull history the app can read.", null);
+    return;
+  }
+  const uid = String(j.playerId || ""), me = profCur();
+  if (uid && me.uid && String(me.uid) !== uid) {
+    const ok = await confirmBox({ title: "Pulls for another UID?", ok: "Import",
+      text: `This file is for UID ${uid}, but this profile is UID ${me.uid}. Import it anyway? The pulls go to a profile for UID ${uid}.` });
+    if (!ok) return;
+  }
+  imp.busy = true;
+  try {
+    if (!hp.ok) {   // the helper isn't running: start it (the same way Save to PC does) and wait for it
+      hpStart();
+      for (let i = 0; i < 40 && !hp.ok; i++) await new Promise(r => setTimeout(r, 500));
+      if (!hp.ok) { undoBar("Couldn't reach the app. Put the file in the app folder, next to run-wuwa.bat, and run it.", null); return; }
+    }
+    const old = lastStatus;
+    await hpFetch("/import", { method: "POST", headers: { "Content-Type": "text/plain;charset=UTF-8" }, body: txt });
+    window.__wuwaStatus({ state: "loading", msg: `Importing ${fmt(L.length)} pulls...`, t: "" });
+    imp.hold = old;   // status.js still says what it said before until the app starts: don't show that again
+  } catch (e) {
+    undoBar(/Unknown/.test(e.message) ? "Run run-wuwa.bat once (it starts the newest helper), then import again." : "Couldn't import: " + e.message, null);
+  } finally { imp.busy = false; }
+}
 // "Copy debug info" (footer): what someone pastes into a problem report. No UID, no login links, no folder paths.
 function debugInfo() {
   const ls = localStorage, P = profs(), app = (DATA && DATA.app) || {};
@@ -10004,6 +10102,7 @@ document.addEventListener("click", e => {
   if (e.target.closest("[data-dbg]")) { debugCopy(); return; }
   if (e.target.closest("[data-bk-out]")) backupDownload();
   else if (e.target.closest("[data-bk-in]")) backupPick();
+  else if (e.target.closest("[data-imp]")) impPick();
 });
 
 // ================================================================== page tabs
@@ -10576,6 +10675,7 @@ function qsIndex() {
   page("Inventory", "Collection: Astrites, Lunite, Tides and Corals", hash("#collection/inv"), "astrite lunite coral tides currency");
   $("ecTabs").querySelectorAll(".pill").forEach(b => page(b.textContent, "Echoes", hash("#echoes/" + b.dataset.t), "echoes"));
   page("Bag", "Echoes you own but aren't wearing", hash("#echoes/bag"), "echoes bag spare");
+  L.push({ t: "Import pull history", s: "From another pull tracker's export", k: "Action", ic: "act", kw: "import export json wuwatracker pulls history old", go: () => impPick() });
   page("Leaderboard", "Your builds and echoes ranked with your friends'", hash("#leaderboard"), "leaderboard friends ranking best builds echoes");
   page("Teams", "Focus next and your teams", hash("#teams"), "team comps");
   EX_TABS.forEach(([t, l]) => page(l, t === "sim" || t === "wrap" ? "Convene" : "Resonators", hash("#extras/" + t), "extras fun"));
@@ -10670,6 +10770,14 @@ const WN_ICON = {
   fix: wnSvg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>')
 };
 const WHATS_NEW = [
+  { v: "1.5.1", items: [
+    ["Import pull history", "Used another pull tracker? Import its export (a .json file) from Home or Settings \u203a Backup, or drop it anywhere on the page. It brings back pulls older than the 6 months the game keeps, and works even before the game is open.", "", "new"],
+    ["Exports found where you saved them", "run-wuwa.bat now also finds an export in your Downloads folder or the folder around the app, even if the browser renamed it. It isn't moved, and isn't imported twice.", "", "imp"],
+    ["Pictures in one download", "A new install gets every portrait, icon and build guide in one download (about 35 MB) from the app's own GitHub page, so a site being down doesn't leave it without pictures. The size is shown while it downloads.", "", "imp"],
+    ["Ready without pulls", "With no pulls yet, the page still gets its pictures and banners, and says how to get your pulls.", "#home", "imp"],
+    ["Transducer cost", "The Transducer list shows the cost with the Transducer's picture, like 1 and the icon, instead of 1\u00d7.", "#echoes/td", "imp"],
+    ["Confirm windows", "Windows like Clear build and Restore backup no longer show an empty box meant for typing delete.", "", "fix"],
+  ] },
   { v: "1.5.0", items: [
     ["Friends", "Sign in with Google (it's optional) and add friends by their username. Only the builds you choose are shared, and only with friends you've accepted. Find it under Community \u203a Friends.", "", "new"],
     ["Leaderboard", "Your best builds and rarest echoes ranked together with your friends'. Switch between Everyone and Friends. The Echoes page still shows only yours.", "#leaderboard", "new"],
@@ -11049,6 +11157,8 @@ document.addEventListener("dragover", e => { if (e.dataTransfer && [...e.dataTra
 document.addEventListener("dragleave", e => { if (!e.relatedTarget) document.body.classList.remove("ei-drag"); });
 document.addEventListener("drop", e => {
   document.body.classList.remove("ei-drag");
+  const js = [...((e.dataTransfer && e.dataTransfer.files) || [])].find(f => /\.json$/i.test(f.name) || f.type === "application/json");
+  if (js) { e.preventDefault(); impFile(js); return; }   // pull history (or a backup) dropped on the page
   const imgs = eiImgs(e.dataTransfer); if (!imgs.length) return;
   e.preventDefault(); eiOpen(imgs, state.view === "build" ? "build" : "bag");
 });
@@ -11702,7 +11812,9 @@ function stBackupHtml() {
   return `<div class="st-card st-row"><span class="st-ci">${ST_IC.down}</span><div class="st-rt"><b>Download backup</b><small>One file with every profile's settings, builds, Collection edits and plans</small></div>
       <button class="st-btn" type="button" data-bk-out>Download</button></div>
     <div class="st-card st-row"><span class="st-ci">${ST_IC.up}</span><div class="st-rt"><b>Restore backup</b><small>Pulls aren't in it: they come from the game, kept in the &lt;uid&gt;.json files in wuwa-data</small></div>
-      <button class="st-btn" type="button" data-bk-in>Restore</button></div>`;
+      <button class="st-btn" type="button" data-bk-in>Restore</button></div>
+    <div class="st-card st-row"><span class="st-ci">${ST_IC.up}</span><div class="st-rt"><b class="hq">Import pull history${qi(IMP_TIP)}</b><small>Pulls from another pull tracker's export</small></div>
+      <button class="st-btn" type="button" data-imp>Import</button></div>`;
 }
 function renderProfiles() {
   const P = profs(), cur = profCur(P), { s } = stOnline();
@@ -12398,6 +12510,7 @@ window.__wuwaStatus = s => {
   }
   const key = s.state + "|" + s.t + "|" + s.msg;
   if (key === lastStatus) return;
+  if (imp.hold) { if (key === imp.hold) return; imp.hold = ""; }   // just sent an import: wait for the app's own news
   lastStatus = key;
   const el = $("status"), msg = $("statusMsg");
   const tb = document.querySelector(".topbar"); if (tb) el.style.setProperty("--toast-top", tb.offsetHeight + 12 + "px");   // just under the header
@@ -12440,9 +12553,10 @@ if (sessionStorage.getItem("wuwa.stOpen")) { sessionStorage.removeItem("wuwa.stO
 
 # ---------------------------------------------------------------- wuwatracker import
 
-function Import-WuwaTracker([string]$file, $history) {
+function Import-WuwaTracker([string]$file, $history, [string]$player) {
     Write-Host "Importing $file ..." -ForegroundColor Cyan
     $j = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($j.playerId -and $player -and [string]$j.playerId -ne $player) { throw "this export is for UID $($j.playerId), but the game is signed in as UID $player" }
     $items = @($j.pulls)
     if ($items.Count -eq 0) { throw "No pulls found in that file. Use the *pulls* export, not the profile one." }
 
@@ -12518,6 +12632,7 @@ function Import-WuwaTracker([string]$file, $history) {
         $history[$t] = $merged.ToArray()
         $added += $keep.Count
     }
+    $script:ImportAdded += $added
     $h = [math]::Round($best / 60, 1)
     $note = "Imported $added older pull(s) (server time = UTC$(if ($h -ge 0) {'+'})$h, matched $bestHits)"
     Write-Host $note -ForegroundColor Green
@@ -12584,17 +12699,60 @@ function Invoke-Main {
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Open-Page $OutDir
 Register-UpdateLink
+Restore-AssetPack $OutDir
 
-# wuwatracker exports to import: -Import <file>, or any *wuwatracker-pulls*.json next to the script / in wuwa-data
-$importFiles = @()
+# wuwatracker exports to import: -Import <file>, or a wuwatracker pulls export (.json) in the app folder, wuwa-data,
+# the folder around the app (unzipping often makes two) or Downloads, where the browser saved it.
+function Get-DownloadsDir {
+    try {
+        $p = (Get-ItemProperty -LiteralPath "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders" -ErrorAction Stop)."{374DE290-123F-4565-9164-39C4925E467B}"
+        if ($p) { $p = [Environment]::ExpandEnvironmentVariables([string]$p); if (Test-Path -LiteralPath $p) { return $p } }
+    } catch { }
+    $p = [IO.Path]::Combine($env:USERPROFILE, "Downloads")
+    if (Test-Path -LiteralPath $p) { return $p }
+    return $null
+}
+# a pulls export, not the profile one: it has a "pulls" list with cardPoolType in it (only the first 1 MB is read)
+function Test-WuwaTrackerPulls([string]$f) {
+    try {
+        $fi = Get-Item -LiteralPath $f
+        if ($fi.Length -lt 20 -or $fi.Length -gt 100MB) { return $false }
+        $sr = New-Object IO.StreamReader($f, [Text.Encoding]::UTF8)
+        try { $buf = New-Object char[] 1048576; $n = $sr.Read($buf, 0, $buf.Length); $head = New-Object string($buf, 0, $n) } finally { $sr.Dispose() }
+        return ($head -match '"pulls"\s*:' -and $head -match '"cardPoolType"')
+    } catch { return $false }
+}
+# exports found outside the app's folders aren't renamed afterwards (they're the user's files): they're listed here instead
+$importsDone = [IO.Path]::Combine($OutDir, "imports-done.txt")
+$doneKeys = @{}
+if (Test-Path -LiteralPath $importsDone) { Get-Content -LiteralPath $importsDone -ErrorAction SilentlyContinue | ForEach-Object { if ($_) { $doneKeys[$_] = $true } } }
+function Get-ImportKey($fi) { return "{0}|{1}|{2}" -f $fi.FullName, $fi.Length, $fi.LastWriteTimeUtc.Ticks }
+$importFiles = @(); $importOutside = @{}
 if ($Import) { $importFiles += (Resolve-Path -LiteralPath $Import).Path }
-foreach ($dir in @($ScriptDir, $OutDir)) {
-    $importFiles += @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -like "*wuwatracker-pulls*" -and $_.Extension -eq ".json" } |
-        ForEach-Object { $_.FullName })
+$scanDirs = @($ScriptDir, $OutDir)
+$up = [IO.Path]::GetDirectoryName($ScriptDir.TrimEnd('\'))
+if ($up -and [IO.Path]::GetPathRoot($up) -ne $up) { $scanDirs += $up }
+$dl = Get-DownloadsDir
+if ($dl) { $scanDirs += $dl }
+$scanned = @()
+foreach ($dir in $scanDirs) {
+    if (-not $dir -or $scanned -contains $dir.TrimEnd('\')) { continue }
+    $scanned += $dir.TrimEnd('\')
+    $inApp = ($dir.TrimEnd('\') -eq $ScriptDir.TrimEnd('\')) -or ($dir.TrimEnd('\') -eq $OutDir.TrimEnd('\'))
+    # in the app's folders it's named like one; elsewhere any recent .json is checked, since browsers may rename it
+    $L = @(Get-ChildItem -LiteralPath $dir -File -Filter *.json -ErrorAction SilentlyContinue)
+    if ($inApp) { $L = @($L | Where-Object { $_.Name -like "*wuwatracker*" }) } else { $L = @($L | Sort-Object LastWriteTime -Descending | Select-Object -First 300) }
+    foreach ($fi in $L) {
+        if (-not $inApp -and $doneKeys.ContainsKey((Get-ImportKey $fi))) { continue }
+        if (-not $inApp -and -not (Test-WuwaTrackerPulls $fi.FullName)) { continue }
+        if ($inApp -and $fi.Name -notlike "*wuwatracker-pulls*" -and -not (Test-WuwaTrackerPulls $fi.FullName)) { continue }
+        $importFiles += $fi.FullName
+        if (-not $inApp) { $importOutside[$fi.FullName] = Get-ImportKey $fi }
+    }
 }
 $importFiles = @($importFiles | Select-Object -Unique)
-Write-Host "Looking for wuwatracker exports in: $ScriptDir ; $OutDir -> found $($importFiles.Count)" -ForegroundColor DarkGray
+$script:ImportAdded = 0
+Write-Host "Looking for wuwatracker exports in: $($scanned -join ' ; ') -> found $($importFiles.Count)" -ForegroundColor DarkGray
 foreach ($f in $importFiles) { Write-Host "  $f" -ForegroundColor DarkGray }
 $importNote = ""
 
@@ -12640,7 +12798,16 @@ if (-not $player) {
 }
 if (-not $player) {
     Write-Host "No game link, no saved data and no wuwatracker export - nothing to show yet." -ForegroundColor Red
-    Set-Status "error" "No convene link found. Open Convene > History in game and run again."
+    Write-Host ""
+    Write-Host "To fix it, do one of these:" -ForegroundColor Yellow
+    Write-Host "  - In the game, open Convene, then History, leave it open and run run-wuwa.bat again." -ForegroundColor Yellow
+    Write-Host "  - Or, with a wuwatracker export: put the pulls .json file next to run-wuwa.bat (in $ScriptDir) and run again." -ForegroundColor Yellow
+    Write-Host "  - Or click Import pull history on the Home page." -ForegroundColor Yellow
+    Write-Host ""
+    Write-Host "Getting pictures and banner info so the page is ready..." -ForegroundColor DarkGray
+    $stamp = ""
+    try { $stamp = Write-Report "" @{} $OutDir } catch { Write-Host "Couldn't get them: $($_.Exception.Message)" -ForegroundColor DarkGray }
+    Set-Status "error" "No pulls yet. Open Convene > History in game and run run-wuwa.bat again, or click Import pull history on Home." $stamp
     $script:HadError = $true
     return
 }
@@ -12676,11 +12843,14 @@ if ($params) {
 foreach ($f in $importFiles) {
     Set-Status "loading" "Importing wuwatracker data..."
     try {
-        $importNote = [string](@(Import-WuwaTracker $f $history) | Select-Object -Last 1)
-        Rename-Item -LiteralPath $f -NewName ([IO.Path]::GetFileName($f) + ".imported") -ErrorAction SilentlyContinue
+        $importNote = [string](@(Import-WuwaTracker $f $history ([string]$player)) | Select-Object -Last 1)
+        if ($importOutside.ContainsKey($f)) { Add-Content -LiteralPath $importsDone -Value $importOutside[$f] -Encoding UTF8 }   # left where it is
+        else { Rename-Item -LiteralPath $f -NewName ([IO.Path]::GetFileName($f) + ".imported") -ErrorAction SilentlyContinue }
     } catch {
         $importNote = "Import failed: $($_.Exception.Message)"
         $script:HadError = $true
+        # one sent from the page isn't tried again on every run
+        if ([IO.Path]::GetFileName($f) -like "import-*") { Rename-Item -LiteralPath $f -NewName ([IO.Path]::GetFileName($f) + ".failed") -ErrorAction SilentlyContinue }
         Write-Host "Import failed for ${f}: $($_.Exception.Message)" -ForegroundColor Red
         Write-Host $_.InvocationInfo.PositionMessage -ForegroundColor DarkGray
         Write-Host $_.ScriptStackTrace -ForegroundColor DarkGray
@@ -12727,7 +12897,11 @@ Write-Host "Saved: $csv" -ForegroundColor Green
 $stamp = Write-Report $player $history $OutDir -Fresh:([bool]$params)
 $doneMsg = "Up to date"
 if (-not $params) { $doneMsg = "Showing saved data (couldn't reach the game)" }
-if ($importNote) { $doneMsg = "$doneMsg - $importNote" }
+if ($importNote -like "Import failed*") { $doneMsg = $importNote }
+elseif ($importFiles.Count -gt 0) {
+    if ($script:ImportAdded -gt 0) { $doneMsg = "Imported {0:N0} pulls from your file" -f $script:ImportAdded }
+    else { $doneMsg = "Nothing new in that file: you already have those pulls" }
+}
 if ($script:HadError) { Set-Status "error" $doneMsg $stamp } else { Set-Status "done" $doneMsg $stamp }
 Write-Host "Report updated: $([IO.Path]::Combine($OutDir, 'report.html'))" -ForegroundColor Green
 $u = $script:UpdateInfo

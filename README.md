@@ -23,6 +23,8 @@ Your pulls and settings stay on your PC. Signing in is optional and only used to
 3. In the game, open **Convene**, then **History**, and leave it open.
 4. Double-click **run-wuwa.bat**. Your pulls are fetched and the app opens in your browser.
 
+The first run also downloads about 35 MB of pictures and game data (portraits, icons, build guides), once, from this GitHub page. After that only new characters are downloaded.
+
 Run `run-wuwa.bat` again whenever you want your newest pulls.
 
 If Windows says "Windows protected your PC", click **More info**, then **Run anyway**. That shows up for any downloaded .bat file.
