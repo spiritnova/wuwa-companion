@@ -9,11 +9,12 @@ A free companion app for **Wuthering Waves** that runs on your own PC. It reads 
 - **Build editor**: echoes, weapon and skill tree for each character, with tips and a shareable build card picture. Compare two builds side by side, or a build now against a setup you saved before changing its echoes
 - **Echoes**: a Swap Checker that compares two echoes and equips the better one, a Swap Finder for echoes worth trading between resonators, a Bag for echoes nobody is wearing, echoes read from screenshots (paste, drop or pick them, check, then save), the Transducer's best reroll and its odds, leaderboards of your rarest echoes and best-built characters, echo grades and rarity, and a tuning simulator
 - **Teams**: the teams you can make right now and who to focus on next
-- **Extras**: WuWa Wrapped (your year in pulls, as a picture to share), a Convene simulator and achievements
+- **Simulators and more**: a Convene simulator with the real odds, WuWa Wrapped (your year in pulls, as a picture to share) and achievements
+- **Friends** (optional): sign in with Google, add friends by username, share the builds you pick, and see your builds and echoes ranked with theirs on the Leaderboard
 - **Everywhere**: point at a resonator, weapon or echo for its card, right-click a picture for shortcuts, and press Ctrl+K to search the whole app
 - **Reset timers**: daily, weekly, Tower of Adversity, Whimpering Wastes and Endstate Matrix
 
-Nothing is uploaded anywhere. Your pulls and settings stay on your PC.
+Your pulls and settings stay on your PC. Signing in is optional and only used to compare builds with friends: see [What gets shared](#what-gets-shared).
 
 ## Install
 
@@ -40,9 +41,24 @@ If the button doesn't work, close the page and double-click **update-wuwa.bat**,
 
 - Pulls are saved in `wuwa-data\<UID>.json`. The game only keeps about 6 months of history, but everything fetched once stays saved here.
 - Builds, Collection edits, plans and settings are kept by the browser and also saved to `wuwa-data\saved.js` on your PC, so clearing the browser loses nothing. A small helper does the saving: `run-wuwa.bat` starts it hidden, and it stops by itself a few minutes after you close the page. Opened the page another way? Click **Save to PC** in the top bar. The first time, your browser asks whether to open WuWa Companion: allow it.
-- **Profiles** (top right) let several players share one PC. Each profile is linked to a UID.
-- **Profiles > Download backup** saves everything in one file, to move to another PC.
+- **Profiles** (profile menu > Settings > Profiles) let several players share one PC. Each profile is linked to a UID.
+- **Settings > Backup > Download backup** saves everything in one file, to move to another PC.
 - Used wuwatracker? Put its exported file (ending in `wuwatracker-pulls.json`) next to `run-wuwa.bat` and your older pulls are added on the next run.
+
+## What gets shared
+
+Signing in is optional. If you never sign in, nothing leaves your PC.
+
+When you sign in (Community > Friends, with Google), this is kept online:
+
+- **From Google**: your account ID, email address, name and picture, used only to sign you in. Your email is never shown to anyone.
+- **Your profile**: the username, display name and avatar you pick. People you've sent or received a friend request from can see it.
+- **Your friends**: who you've sent requests to and who you're friends with.
+- **Builds you share**: each shared character's echoes, stats and weapon. You choose which builds are shared, and only friends you've accepted can see them.
+
+Your UID, pull history, Collection, plans and settings are never uploaded. It's stored on Supabase (the database) and Vercel (the sign-in website), and nothing is sold or used for ads.
+
+To remove it all, open **Settings > Privacy & Data > Delete my online data**. The copy on your PC stays. The full [privacy page](https://wuwa-companion-web.vercel.app/privacy) says the same.
 
 ## If the game isn't found
 

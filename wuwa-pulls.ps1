@@ -29,7 +29,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.4.6"
+$AppVersion = "1.5.0"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -1907,9 +1907,14 @@ $ReportTemplate = @'
   /* ---------- quick search and What's new */
   .qs-btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 8px 0 10px;border-radius:8px;border:1px solid var(--accent);background:var(--bg);color:var(--fg-50);font:inherit;font-size:13px;cursor:pointer;flex:none;transition:color .15s,border-color .15s,background .15s}
   .qs-btn:hover{color:var(--fg);border-color:var(--input)}
+  /* a wide search box where there is room: it gives way first when the bar gets tight */
+  .qs-btn{flex:0 30 300px;min-width:150px;padding-left:12px}
+  .qs-btn kbd{margin-left:auto}
+  @media (max-width:1300px){.qs-btn{flex:none;min-width:0}}
+  @media (min-width:1301px){.bar.main .nav{flex-shrink:0}}
   .qs-btn svg{width:15px;height:15px}
   .qs-btn kbd,.qs-hint kbd{font:inherit;font-size:11px;font-weight:600;line-height:18px;padding:0 6px;border-radius:5px;background:var(--accent);color:var(--fg-75)}
-  @media (max-width:1500px){.qs-btn .qs-l,.qs-btn kbd{display:none}.qs-btn{padding:0;width:32px;justify-content:center}}
+  @media (max-width:1200px){.qs-btn .qs-l,.qs-btn kbd{display:none}.qs-btn{padding:0;width:32px;justify-content:center}}
   .qs.modal{align-items:flex-start;padding-top:min(14vh,120px)}
   .qs-box{width:min(640px,100%);background:var(--card);border:1px solid var(--accent);border-radius:14px;box-shadow:0 24px 64px rgba(0,0,0,.55);overflow:hidden;display:flex;flex-direction:column;max-height:min(70vh,620px)}
   .qs-in{display:flex;align-items:center;gap:12px;padding:0 18px;border-bottom:1px solid var(--accent)}
@@ -2176,6 +2181,41 @@ $ReportTemplate = @'
   .np-it.on .np-n{background:var(--primary);color:var(--on-primary)}
   .np-it.on.np-bag::after{display:none}
   @media (prefers-reduced-motion:reduce){.nav-pop,.nav a .nav-car{transition:none}}
+  /* the group menus in the top bar: an icon, the page and a short line about it */
+  .nav-pop.np-rich{min-width:0;width:min(330px,calc(100vw - 16px));padding:8px;display:block;overflow:auto;scrollbar-width:thin}
+  .nav-pop.np-rich.wide{width:min(640px,calc(100vw - 16px))}
+  .np-cols{display:grid;grid-template-columns:minmax(0,1fr);gap:2px 8px}
+  .np-cols.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .np-col{display:flex;flex-direction:column;gap:2px;min-width:0}
+  .np-cols.two .np-col + .np-col{padding-left:8px;border-left:1px solid var(--accent)}
+  .np-h{padding:6px 10px 4px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-50)}
+  .np-r{display:flex;align-items:center;gap:12px;width:100%;min-width:0;padding:7px 10px;border:0;border-radius:10px;background:none;color:var(--fg);
+        font:inherit;text-align:left;cursor:pointer;transition:background .15s}
+  .np-r:hover,.np-r:focus-visible{background:var(--accent);outline:none}
+  .np-r.on{background:color-mix(in oklab,var(--primary) 13%,transparent)}
+  .np-ic{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:9px;background:color-mix(in oklab,var(--accent) 75%,transparent);
+         color:var(--fg-75);transition:background .15s,color .15s,transform .2s var(--ease)}
+  .np-ic svg{width:18px;height:18px}
+  .np-r:hover .np-ic,.np-r:focus-visible .np-ic{color:var(--fg);transform:scale(1.06)}
+  .np-r.on .np-ic{background:color-mix(in oklab,var(--primary) 22%,transparent);color:var(--primary)}
+  .np-tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+  .np-tx b{display:flex;align-items:center;gap:6px;font-size:13.5px;font-weight:600;line-height:18px;white-space:nowrap}
+  .np-tx small{font-size:12px;line-height:16px;color:var(--fg-50);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .np-d{width:6px;height:6px;border-radius:50%;background:var(--primary);flex:none}
+  .np-r .np-n{font-style:normal}
+  .np-r .np-n.hot{background:var(--primary);color:var(--on-primary)}
+  .nav-pop.fresh.open .np-r{animation:rise .3s var(--ease) backwards;animation-delay:calc(var(--i) * 22ms)}
+  .nav a.upd .nav-dot{display:block}
+  @media (max-width:640px){.np-cols.two{grid-template-columns:minmax(0,1fr)}.np-cols.two .np-col + .np-col{padding-left:0;border-left:0;border-top:1px solid var(--accent);padding-top:4px;margin-top:4px}}
+  @media (prefers-reduced-motion:reduce){.nav-pop.fresh.open .np-r{animation:none}}
+  #view-extras .head-right{display:none}
+  /* phones: the four links are icons (their menus still say what's inside) */
+  @media (max-width:560px){
+    .nav a .nav-t{display:none}
+    .nav a svg:not(.nav-car){display:block!important;width:18px;height:18px}
+    .nav a{gap:4px;padding:0 10px}
+    .nav a .nav-dot{margin:-12px 0 0 -6px}
+  }
   .nav-ink{position:absolute;bottom:0;left:0;width:0;height:3px;border-radius:3px 3px 0 0;background:var(--primary);pointer-events:none;
            transition:transform .4s var(--ease),width .4s var(--ease)}
   .bar .spacer{flex:1}
@@ -2501,16 +2541,26 @@ $ReportTemplate = @'
 
   /* live status */
   #statusMsg{overflow:hidden;text-overflow:ellipsis}
-  .status{min-width:0;flex-shrink:1;display:flex;align-items:center;gap:8px;height:30px;padding:0 12px;border-radius:var(--r);background:var(--accent);
-          font-size:12px;font-weight:500;color:var(--fg-75);transition:opacity .3s;white-space:nowrap}
-  .status.hidden{opacity:0;pointer-events:none}
+  /* status toast: top-right under the header; done / error leave on their own (the line shows when) */
+  #status{position:fixed;top:var(--toast-top,112px);right:20px;z-index:39;   /* under the header, so its menus open over it */
+          display:flex;align-items:center;gap:10px;max-width:min(420px,calc(100vw - 40px));
+          padding:12px 10px 12px 14px;border-radius:10px;background:var(--card);border:1px solid var(--accent);box-shadow:var(--hl-lg);overflow:hidden;
+          font-size:13.5px;font-weight:500;line-height:19px;color:var(--fg);transition:transform .35s var(--ease),opacity .25s}
+  #status.hidden{transform:translateX(calc(100% + 40px));opacity:0;pointer-events:none}
+  #statusMsg{flex:1;min-width:0}
+  .st-x{flex:none;width:19px;height:19px;margin-left:3px;border:0;border-radius:5px;background:none;color:var(--fg-50);font:inherit;font-size:14.5px;line-height:1;cursor:pointer;transition:color .15s,background .15s}
+  .st-x:hover{color:var(--fg);background:var(--accent)}
+  .st-time{position:absolute;left:0;bottom:0;height:2px;width:100%;background:currentColor;opacity:.6;transform-origin:left;display:none}
+  #status.timed .st-time{display:block;animation:undoTime var(--st-ms,4000ms) linear forwards}
+  #status.ok .st-time{background:var(--good-t)}
+  #status.err .st-time{background:var(--bad-t)}
+  @media (max-width:640px){#status{right:12px;left:12px;max-width:none}}
   .status .spin,.boot .spin,.hm-uping .spin,.hm-wait .spin{width:14px;height:14px;border-radius:50%;border:2px solid color-mix(in oklab,var(--primary) 20%,transparent);border-top-color:var(--primary);
           animation:spin .8s linear infinite;flex:none}
   .status:not(.busy) .spin{display:none}
-  .status.ok{color:var(--good-t)}
-  .status.ok::before{content:"\2713";font-weight:700}
-  .status.err{color:var(--bad-t)}
-  .status.err::before{content:"!";font-weight:800}
+  .status.ok::before,.status.err::before{flex:none;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:800}
+  .status.ok::before{content:"\2713";color:var(--good-t);background:color-mix(in oklab,var(--good-t) 16%,transparent)}
+  .status.err::before{content:"!";color:var(--bad-t);background:color-mix(in oklab,var(--bad-t) 16%,transparent)}
   @keyframes spin{to{transform:rotate(360deg)}}
   #loadbar{position:fixed;top:0;left:0;right:0;height:2px;overflow:hidden;z-index:50;opacity:0;transition:opacity .3s;pointer-events:none}
   #loadbar.on{opacity:1}
@@ -2538,14 +2588,351 @@ $ReportTemplate = @'
     -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M4 21c.8-4 4-6 8-6s7.2 2 8 6'/%3E%3C/svg%3E") center/contain no-repeat;
             mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M4 21c.8-4 4-6 8-6s7.2 2 8 6'/%3E%3C/svg%3E") center/contain no-repeat}
   .prof-dd .dd-menu{min-width:190px}
-  .prof-dd li[data-v="__manage"]{border-top:1px solid var(--accent);margin-top:4px;color:var(--fg-50)}
-  .pf-box{width:min(640px,100%)}
+  .prof-dd li[data-v="__manage"]{border-top:1px solid var(--accent);margin-top:4px}
+  .prof-dd li[data-v="__manage"],.prof-dd li[data-v="__out"]{color:var(--fg-50)}
+  .prof-dd li[data-v^="__"]{display:flex;align-items:center;justify-content:flex-start;gap:9px}
+  .prof-dd li[data-v^="__"]::before{content:"";width:15px;height:15px;flex:none;background:currentColor;-webkit-mask:var(--ic) center/contain no-repeat;mask:var(--ic) center/contain no-repeat}
+  .prof-dd li[data-v="__friends"]{--ic:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='8' r='3.2'/%3E%3Cpath d='M3.5 19.5c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5'/%3E%3Ccircle cx='17' cy='9' r='2.6'/%3E%3Cpath d='M15.8 14.6c2.4-.3 4.3 1.2 4.8 4.4'/%3E%3C/svg%3E")}
+  .prof-dd li[data-v="__manage"]{--ic:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3Cpath d='M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6'/%3E%3C/svg%3E")}
+  .prof-dd li[data-v="__out"]{--ic:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4'/%3E%3Cpath d='m16 17 5-5-5-5'/%3E%3Cpath d='M21 12H9'/%3E%3C/svg%3E")}
+  /* ---------- Settings: a sidebar of sections, the section on the right, Cancel / Save Changes under it */
+  .modal-box.st-box{width:min(896px,100%);height:min(688px,92vh);max-height:none;flex-direction:row;padding:0;overflow:hidden;border-radius:16px}
+  .st-side{width:224px;flex:none;display:flex;flex-direction:column;gap:16px;padding:29px 17.5px 17.5px;border-right:1px solid var(--accent);
+           background:color-mix(in oklab,var(--bg) 45%,var(--card))}
+  .st-brand{display:flex;flex-direction:column;gap:6.5px;padding:0 8px 17.5px;border-bottom:1px solid var(--accent)}
+  .st-gear{width:37px;height:37px;color:var(--primary);margin-bottom:5px}
+  .st-gear svg{width:100%;height:100%}
+  .st-brand b{font-size:21px;font-weight:700;color:var(--fg)}
+  .st-brand small{font-size:12px;line-height:17px;color:var(--fg-50)}
+  .st-nav{display:flex;flex-direction:column;gap:5px}
+  .st-nv{display:flex;align-items:center;gap:13px;height:43px;padding:0 16px;border:1px solid transparent;border-radius:9.5px;background:none;color:var(--fg-75);
+         font:inherit;font-size:13px;font-weight:500;cursor:pointer;text-align:left;transition:background .2s,color .2s,border-color .2s}
+  .st-nv svg{width:19px;height:19px;flex:none}
+  .st-nv:hover{color:var(--fg);background:color-mix(in oklab,var(--accent) 40%,transparent)}
+  .st-nv.on{color:var(--fg);font-weight:700;background:color-mix(in oklab,var(--primary) 22%,transparent);border-color:color-mix(in oklab,var(--primary) 45%,transparent)}
+  #stOut{margin-top:auto}
+  .st-outc{width:100%;display:flex;align-items:flex-start;gap:9.5px;padding:14.5px;border-radius:11px;border:1px solid var(--accent);background:color-mix(in oklab,var(--accent) 25%,transparent);
+           color:var(--fg-75);font:inherit;text-align:left;cursor:pointer;transition:background .2s,color .2s,border-color .2s}
+  .st-outc > svg{width:16px;height:16px;flex:none;margin-top:1px}
+  .st-outc span{flex:1;display:flex;flex-direction:column;gap:3px}
+  .st-outc b{font-size:12px;font-weight:600;color:var(--fg)}
+  .st-outc small{font-size:12px;line-height:13.5px;color:var(--fg-50)}
+  .st-outc:hover{background:color-mix(in oklab,var(--bad-t) 10%,transparent);border-color:color-mix(in oklab,var(--bad-t) 40%,transparent)}
+  .st-outc:hover > svg:first-child,.st-outc:hover b{color:var(--bad-t)}
+  .st-main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
+  .st-x{position:absolute;top:14.5px;right:14.5px;z-index:2;width:33.5px;height:33.5px;border-radius:9.5px;border:1px solid var(--accent)}
+  .st-scroll{flex:1;overflow:auto;padding:32px 32px 22.5px;display:flex;flex-direction:column;gap:17.5px}
+  .st-top h2{margin:0;font-size:25.5px;line-height:32px;font-weight:700;color:var(--fg);text-transform:none;letter-spacing:0}
+  .st-top p{margin:5px 0 0;font-size:13.5px;color:var(--fg-50)}
+  .st-card{padding:19px 21px;border-radius:13px;border:1px solid var(--accent);background:color-mix(in oklab,var(--accent) 22%,transparent)}
+  .st-ch{display:flex;align-items:flex-start;gap:13px;margin-bottom:16px}
+  .st-ch b{display:block;font-size:14.5px;font-weight:700;color:var(--fg)}
+  .st-ch small{display:block;margin-top:3px;font-size:12px;color:var(--fg-50)}
+  .st-ci{width:24px;height:24px;flex:none;color:var(--fg)}
+  .st-ci svg{width:100%;height:100%}
+  .st-hero{display:flex;align-items:center;gap:24px;padding:19px 22.5px;
+           background:radial-gradient(130% 160% at 100% 0%,color-mix(in oklab,var(--primary) 14%,transparent),transparent 55%),color-mix(in oklab,var(--accent) 28%,var(--card))}
+  .st-avw{position:relative;flex:none}
+  .st-avw > .av,.st-hero .st-av0{--s:102.5px;box-shadow:0 0 0 3px color-mix(in oklab,var(--primary) 55%,transparent),0 0 0 5.5px color-mix(in oklab,var(--primary) 12%,transparent)}
+  .st-avw > .av{border-radius:50%;overflow:hidden}
+  .st-av0{--s:102.5px;width:var(--s);height:var(--s);border-radius:50%;display:grid;place-items:center;background:var(--accent);color:var(--fg);font-size:calc(var(--s) * .4);font-weight:700;flex:none}
+  .st-av0.sm{--s:32px;box-shadow:none}
+  .st-avedit{position:absolute;right:-2px;bottom:-2px;width:33.5px;height:33.5px;border-radius:50%;display:grid;place-items:center;padding:0;cursor:pointer;
+             border:3px solid var(--card);background:color-mix(in oklab,var(--accent) 60%,var(--card));color:var(--fg);transition:transform .2s var(--ease),background .2s}
+  .st-avedit svg{width:15px;height:15px}
+  .st-avedit:hover{transform:scale(1.08);background:var(--primary);color:var(--on-primary)}
+  .st-avpop{position:absolute;left:0;top:calc(100% + 9.5px);z-index:6;width:min(297.5px,calc(100vw - 51px));padding:9.5px;border-radius:13px;border:1px solid var(--accent);
+             background:var(--card);box-shadow:var(--hl-lg);opacity:0;transform:translateY(-5px) scale(.97);transform-origin:top left;pointer-events:none;
+             transition:opacity .18s,transform .25s var(--ease)}
+  .st-avpop.open{opacity:1;transform:none;pointer-events:auto}
+  .st-avq{position:relative;margin-bottom:8px}
+  .st-avq svg{position:absolute;left:9.5px;top:50%;width:13.5px;height:13.5px;transform:translateY(-50%);color:var(--fg-50);pointer-events:none}
+  .st-avq .inp{width:100%;height:32px;padding-left:30.5px}
+  .st-avg{display:grid;grid-template-columns:repeat(auto-fill,minmax(41.5px,1fr));gap:6.5px;max-height:195px;overflow:auto;padding:2px;transition:opacity .2s}
+  .st-avg.busy{opacity:.5;pointer-events:none}
+  .st-avo{display:grid;place-items:center;aspect-ratio:1;padding:0;border:2px solid transparent;border-radius:50%;background:none;cursor:pointer;transition:transform .15s var(--ease),border-color .15s}
+  .st-avo .av{--s:35px;border-radius:50%;overflow:hidden}
+  .st-avo:hover{transform:scale(1.1)}
+  .st-avo.on{border-color:var(--primary);box-shadow:0 0 0 3px color-mix(in oklab,var(--primary) 22%,transparent)}
+  .st-avnone{grid-column:1/-1;padding:11px 3px;text-align:center;font-size:12px;color:var(--fg-50)}
+  .st-hn{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:3px}
+  .st-hn > b{font-size:27px;line-height:33.5px;font-weight:700;color:var(--fg);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .st-hn > small{font-size:14.5px;color:var(--fg-50)}
+  .st-pill{display:inline-flex;align-items:center;gap:7px;height:29px;margin-top:9.5px;padding:0 13px;border-radius:8px;background:color-mix(in oklab,var(--accent) 55%,transparent);
+           font-size:12px;font-weight:600;color:var(--fg-50)}
+  .st-pill i{width:9px;height:9px;border-radius:50%;background:var(--fg-50)}
+  .st-pill.on{color:var(--good-t)}
+  .st-pill.on i{background:var(--good-t);box-shadow:0 0 0 3px color-mix(in oklab,var(--good-t) 22%,transparent)}
+  .st-hero > .st-btn,.st-hero > .ol-g{align-self:flex-start;flex:none}
+  .st-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:35px;padding:0 16px;border-radius:9.5px;border:1px solid color-mix(in oklab,var(--fg) 45%,transparent);
+          background:color-mix(in oklab,var(--card) 60%,transparent);color:var(--fg);font:inherit;font-size:12px;font-weight:600;cursor:pointer;text-decoration:none;flex:none;white-space:nowrap;
+          transition:background .2s,border-color .2s,color .2s,transform .2s var(--ease)}
+  .st-btn svg{width:14.5px;height:14.5px}
+  .st-btn:hover{background:color-mix(in oklab,var(--accent) 60%,transparent);border-color:var(--fg)}
+  .st-btn.sm{height:29px;padding:0 11px;font-size:12px}
+  .st-btn.st-del{color:var(--bad-t);border-color:color-mix(in oklab,var(--bad-t) 50%,transparent)}
+  .st-btn.st-del:hover{color:#fff;background:var(--bad);border-color:var(--bad)}
+  .st-ths{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:9.5px}
+  .st-th{position:relative;display:flex;align-items:center;gap:11px;height:46.5px;padding:0 14.5px;border-radius:9.5px;border:1px solid var(--accent);
+         background:color-mix(in oklab,var(--card) 70%,transparent);color:var(--fg-75);font:inherit;font-size:13px;font-weight:500;cursor:pointer;
+         transition:border-color .2s,background .2s,color .2s,transform .2s var(--ease)}
+  .st-th img{width:22.5px;height:22.5px;flex:none}
+  .st-th:hover{color:var(--fg);transform:translateY(-1px);background:color-mix(in oklab,var(--accent) 40%,transparent)}
+  .st-th.on{color:var(--fg);border:2px solid var(--primary);padding:0 13.5px;background:color-mix(in oklab,var(--primary) 10%,transparent);
+            box-shadow:0 0 14.5px color-mix(in oklab,var(--primary) 22%,transparent)}
+  .st-tick{position:absolute;top:-7px;right:-7px;width:21px;height:21px;border-radius:50%;display:grid;place-items:center;background:var(--primary);color:var(--on-primary);
+           border:3px solid var(--card);opacity:0;transform:scale(.4);transition:opacity .2s,transform .25s var(--ease)}
+  .st-tick svg{width:10.5px;height:10.5px;stroke-width:3.2}
+  .st-th.on .st-tick{opacity:1;transform:none}
+  .st-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:19px}
+  .st-f{display:flex;flex-direction:column;gap:8px}
+  .st-f > span:first-child{font-size:12px;font-weight:500;color:var(--fg-75)}
+  .st-inp{position:relative;display:block}
+  .st-inp > svg{position:absolute;left:14.5px;top:50%;width:17.5px;height:17.5px;transform:translateY(-50%);color:var(--fg-50);pointer-events:none}
+  .st-inp .inp{width:100%;height:43px;padding:0 40px 0 45px;font-size:13.5px;border-radius:9.5px}
+  .st-copy{position:absolute;right:6.5px;top:50%;transform:translateY(-50%);width:30.5px;height:30.5px;border-radius:6.5px;border:0;background:none;color:var(--fg-50);
+           display:grid;place-items:center;cursor:pointer;transition:color .15s,background .15s}
+  .st-copy svg{width:16px;height:16px}
+  .st-copy:hover{color:var(--fg);background:var(--accent)}
+  .st-meta{margin-top:11px;font-size:12px;color:var(--fg-50)}
+  .st-meta .bad{color:var(--bad-t)}
+  .st-row{display:flex;align-items:center;gap:14.5px}
+  .st-rt{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+  .st-rt b{font-size:13px;font-weight:700;color:var(--fg)}
+  .st-rt small{font-size:12px;line-height:15px;color:var(--fg-50)}
+  .st-gl{width:24px;height:24px;flex:none}
+  .st-gl svg{width:100%;height:100%}
+  .st-danger{border-color:color-mix(in oklab,var(--bad-t) 30%,transparent);background:color-mix(in oklab,var(--bad-t) 6%,transparent)}
+  .st-danger .st-ci{color:var(--bad-t)}
+  .pf-row.st-pfr{display:flex;align-items:center;gap:11px;padding:11px 0;border-bottom:1px solid var(--accent)}
+  .st-pfr:first-child{padding-top:0}
+  .st-add{margin-top:14.5px;width:100%}
+  .st-foot{display:flex;justify-content:flex-end;gap:11px;padding:14.5px 32px;border-top:1px solid var(--accent)}
+  .st-cancel{height:38.5px;padding:0 27px;border-radius:9.5px;border:1px solid var(--accent);background:none;color:var(--fg);font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:background .2s}
+  .st-cancel:hover{background:var(--accent)}
+  .btn-pri.st-save{height:38.5px;padding:0 21px;border-radius:9.5px;font-size:13px;gap:8px;transition:filter .2s,opacity .2s,transform .2s var(--ease)}
+  .st-save svg{width:15px;height:15px;stroke-width:2.6}
+  .btn-pri.st-save:disabled{opacity:.45;cursor:not-allowed}
+  .btn-pri.st-save:not(:disabled):hover{filter:brightness(1.08);transform:translateY(-1px)}
+  .st-pill{white-space:nowrap}
+  .st-scroll{container-type:inline-size}
+  /* the right side gets narrow (mid-size windows): the profile card puts Edit Profile on its own line */
+  @container (max-width:720px){
+    .st-hero{flex-wrap:wrap;gap:13px 19px}
+    .st-avw > .av,.st-hero .st-av0{--s:83px}
+    .st-hn{flex:1 1 144px}
+    .st-hn > b{font-size:22.5px;line-height:27px}
+    .st-hero > .st-btn,.st-hero > .ol-g{flex:1 1 100%;align-self:stretch}
+    .st-fields{grid-template-columns:minmax(0,1fr)}
+  }
+  @media (max-width:1100px) and (min-width:861px){
+    .st-side{width:189px;padding:22.5px 13px 13px;gap:13px}
+    .st-brand{padding:0 6.5px 14.5px}.st-gear{width:30.5px;height:30.5px}
+    .st-brand b{font-size:17.5px}.st-brand small{font-size:12px;line-height:15px}
+    .st-nv{height:37px;padding:0 11px;gap:9.5px;font-size:12px}.st-nv svg{width:17px;height:17px}
+    .st-outc{padding:11px}
+    .st-scroll{padding:25.5px 22.5px 19px}
+    .st-top h2{font-size:22.5px;line-height:27px}.st-top p{font-size:12.5px}
+    .st-foot{padding:13px 22.5px}
+  }
+  @media (max-width:860px){
+    .modal-box.st-box{flex-direction:column;height:92vh}
+    .st-side{width:auto;padding:11px 11px 0;border-right:0;border-bottom:1px solid var(--accent);gap:0}
+    .st-brand,#stOut{display:none}
+    .st-nav{flex-direction:row;overflow-x:auto;scrollbar-width:none;gap:3px;padding-bottom:9.5px;padding-right:40px}
+    .st-nav::-webkit-scrollbar{display:none}
+    .st-nv{height:32px;padding:0 11px;font-size:12px;gap:6.5px;flex:none}
+    .st-nv svg{width:14.5px;height:14.5px}
+    .st-x{top:8px;right:8px;width:29px;height:29px}
+    .st-scroll{padding:17.5px 14.5px}
+    .st-top h2{font-size:19px;line-height:24px}
+    .st-top p{font-size:12px}
+    .st-hero{flex-wrap:wrap;gap:14.5px}
+    .st-avw > .av,.st-hero .st-av0{--s:70.5px}
+    .st-hn > b{font-size:19px;line-height:24px}
+    .st-hero > .st-btn,.st-hero > .ol-g{width:100%}
+    .st-fields{grid-template-columns:minmax(0,1fr)}
+    .st-pill{height:24px;padding:0 9.5px;font-size:12px;white-space:nowrap;margin-top:6.5px}
+    .st-hn > small{font-size:12px}
+    .st-ths{grid-template-columns:repeat(2,minmax(0,1fr));gap:6.5px}
+    .st-th{height:37px;font-size:12px;gap:8px;padding:0 9.5px}.st-th.on{padding:0 9px}.st-th img{width:17.5px;height:17.5px}
+    .st-card{padding:14.5px}
+    .st-row{flex-wrap:wrap}
+    .st-row > .st-btn{width:100%}
+    .st-foot{padding:11px 14.5px}
+    .st-foot > *{flex:1}
+  }
   .pf-row{display:grid;grid-template-columns:minmax(0,1fr) 150px auto;gap:12px;align-items:end;padding:16px 0;border-bottom:1px solid var(--accent)}
   .pf-row .pf-meta{grid-column:1/-1;margin-top:-4px;font-size:12px;color:var(--fg-50)}
   .pf-row .pf-meta.bad{color:var(--bad-t)}
   .pf-act{display:flex;gap:8px;align-items:center;height:36px}
   .pf-on{font-size:12px;font-weight:600;color:var(--good-t, var(--fg-75));padding:0 6px}
   .pf-add{margin-top:16px}
+  /* Friends window */
+  .modal-box.ol-box{width:min(520px,100%)}
+  #olBody{display:flex;flex-direction:column;gap:18px;padding-bottom:20px}
+  #olBody.busy button,#olBody.busy .dd{opacity:.55;pointer-events:none}
+  .ol-in{display:flex;flex-direction:column;align-items:center;gap:16px;padding:18px 0 8px;text-align:center}
+  .ol-t{font-size:16px;font-weight:600}
+  .ol-art{display:grid;place-items:center;width:64px;height:64px;border-radius:50%;color:var(--primary);
+          background:color-mix(in oklab,var(--primary) 14%,transparent);animation:pop .5s var(--ease) backwards}
+  .ol-art svg{width:30px;height:30px}
+  .ol-g{display:inline-flex;align-items:center;gap:10px;height:40px;padding:0 18px 0 14px;border-radius:99px;border:1px solid var(--input);
+        background:var(--bg);color:var(--fg);font:inherit;font-size:14px;font-weight:600;cursor:pointer;
+        transition:border-color .2s,transform .2s var(--ease),box-shadow .2s}
+  .ol-g:hover{border-color:var(--primary);transform:translateY(-1px);box-shadow:0 4px 14px color-mix(in oklab,var(--primary) 22%,transparent)}
+  .ol-g svg{width:18px;height:18px;flex:none}
+  .ol-wait{display:flex;flex-direction:column;align-items:center;gap:12px;padding:22px 0 8px;text-align:center}
+  .ol-wait .spin{width:30px;height:30px;border-radius:50%;border:3px solid color-mix(in oklab,var(--primary) 20%,transparent);border-top-color:var(--primary);animation:spin .8s linear infinite}
+  .ol-wait b{font-size:15px;font-weight:600}
+  .ol-wait-b{display:flex;gap:16px;align-items:center}
+  .ol-wait-b .lnk{font-size:13px;text-decoration:none}
+  .ol-wait-b .lnk:hover{text-decoration:underline}
+  #olBody[data-v="form"]{overflow:visible}
+  /* Friends: an Add Friends card above the friends list */
+  .modal-box.ol-box.fr-box{width:min(940px,100%);background:none;border:0;box-shadow:none;overflow:visible}
+  .fr-box > .modal-head{display:none}
+  .fr-box #olBody{padding:0;gap:21px;overflow:auto;max-height:min(90vh,720px);scrollbar-width:none}
+  .fr-box #olBody::-webkit-scrollbar{display:none}
+  .fr-card{position:relative;padding:21px 22.5px;border-radius:16px;border:1px solid var(--accent);background:var(--card);box-shadow:var(--hl-lg);display:flex;flex-direction:column;gap:16px}
+  .fr-addc{width:calc(100% - 96px);align-self:center}
+  .fr-x{position:absolute;top:13px;right:13px;width:32px;height:32px;border-radius:9.5px;border:1px solid var(--accent)}
+  .fr-hd{display:flex;align-items:center;gap:17.5px}
+  .fr-hi{width:35px;height:35px;flex:none;color:var(--primary)}
+  .fr-hi svg{width:100%;height:100%}
+  .fr-hd b{display:block;font-size:21px;line-height:25.5px;font-weight:600;color:var(--fg);text-transform:none;letter-spacing:0}
+  .fr-hd small{display:block;margin-top:3px;font-size:12.5px;color:var(--fg-50)}
+  .fr-add{display:flex;gap:9.5px}
+  .fr-inp{position:relative;flex:1;min-width:0}
+  .fr-inp > svg{position:absolute;left:14.5px;top:50%;width:17.5px;height:17.5px;transform:translateY(-50%);color:var(--fg-50);pointer-events:none}
+  .fr-inp .inp{width:100%;height:45px;padding:0 13px 0 45px;font-size:13.5px;border-radius:9.5px}
+  .btn-pri.fr-send{height:45px;padding:0 21px;border-radius:9.5px;font-size:13px;gap:8px;flex:none}
+  .fr-send svg{width:17.5px;height:17.5px}
+  .fr-or{display:flex;align-items:center;gap:13px;font-size:12px;color:var(--fg-50)}
+  .fr-or::before,.fr-or::after{content:"";flex:1;height:1px;background:var(--accent)}
+  .fr-info{display:flex;align-items:center;gap:11px;padding:13px 16px;border-radius:9.5px;border:1px solid var(--accent);background:color-mix(in oklab,var(--accent) 20%,transparent);font-size:12px;color:var(--fg-75)}
+  .fr-info > svg{width:17.5px;height:17.5px;flex:none;color:var(--primary)}
+  .fr-info span{flex:1}
+  .fr-info b{color:var(--primary);font-weight:600}
+  .fr-copy{display:inline-flex;align-items:center;gap:5.5px;height:27px;padding:0 9.5px;border-radius:7px;border:1px solid var(--accent);background:none;color:var(--fg-75);font:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:color .15s,background .15s}
+  .fr-copy svg{width:12px;height:12px}
+  .fr-copy:hover{color:var(--fg);background:var(--accent)}
+  .fr-top{display:flex;align-items:center;justify-content:space-between;gap:13px;flex-wrap:wrap}
+  .fr-tabs{display:flex;border:1px solid var(--accent);border-radius:11px;overflow:hidden}
+  .fr-tab{position:relative;display:flex;align-items:center;gap:8px;height:46.5px;padding:0 21px;border:0;background:none;color:var(--fg-75);font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:color .2s,background .2s}
+  .fr-tab + .fr-tab{border-left:1px solid var(--accent)}
+  .fr-tab svg{width:17.5px;height:17.5px}
+  .fr-tab em{font-style:normal;min-width:22.5px;height:22.5px;padding:0 6.5px;border-radius:79px;display:inline-grid;place-items:center;font-size:12px;font-weight:600;background:var(--accent);color:var(--fg-75)}
+  .fr-tab em.new{background:var(--primary);color:var(--on-primary)}
+  .fr-tab::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--primary);transform:scaleX(0);transition:transform .25s var(--ease)}
+  .fr-tab.on{color:var(--primary);background:color-mix(in oklab,var(--primary) 10%,transparent)}
+  .fr-tab.on em{background:color-mix(in oklab,var(--primary) 25%,transparent);color:var(--fg)}
+  .fr-tab.on::after{transform:none}
+  .fr-list{display:flex;flex-direction:column;border:1px solid var(--accent);border-radius:11px;overflow:visible}
+  .ol-row.fr-row{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,176px) auto;gap:17.5px;padding:14.5px 17.5px;margin:0;border-radius:0;
+                 background:color-mix(in oklab,var(--accent) 12%,transparent)}
+  .fr-row + .fr-row{border-top:1px solid var(--accent)}
+  .fr-row:first-child{border-radius:11px 11px 0 0}
+  .fr-row:last-child{border-radius:0 0 11px 11px}
+  .fr-row:only-child{border-radius:11px}
+  .ol-row.fr-row:hover{background:color-mix(in oklab,var(--accent) 30%,transparent)}
+  .ol-row.fr-row .av{--s:51px;border-radius:50%;overflow:hidden}
+  .ol-row.fr-row .ol-who b{font-size:15px}
+  .ol-row.fr-row .ol-who small{font-size:12.5px}
+  .fr-dot{display:inline-flex;align-items:center;gap:9.5px;font-size:12.5px;font-weight:500;color:var(--fg-50)}
+  .fr-dot i{width:9.5px;height:9.5px;border-radius:50%;background:color-mix(in oklab,var(--fg) 35%,transparent);flex:none}
+  .fr-dot.on{color:var(--good-t)}
+  .fr-dot.on i{background:var(--good-t);box-shadow:0 0 0 3px color-mix(in oklab,var(--good-t) 20%,transparent)}
+  .fr-row .ol-act{gap:9.5px;align-items:center}
+  .fr-ib{display:inline-flex;align-items:center;justify-content:center;gap:6.5px;height:41.5px;padding:0 14.5px;border-radius:9.5px;border:1px solid var(--accent);background:color-mix(in oklab,var(--card) 60%,transparent);
+         color:var(--fg-75);font:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:color .15s,background .15s,border-color .15s}
+  .fr-ib svg{width:17.5px;height:17.5px}
+  .fr-ib.sq{width:46.5px;padding:0}
+  .fr-ib:hover{color:var(--fg);background:var(--accent)}
+  .fr-ib.go{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
+  .fr-ib.go:hover{filter:brightness(1.08);background:var(--primary)}
+  .fr-ib.warn{color:var(--bad-t);border-color:color-mix(in oklab,var(--bad-t) 50%,transparent)}
+  .fr-mw{position:relative;display:inline-flex}
+  .fr-menu{position:absolute;right:0;top:calc(100% + 5px);z-index:5;min-width:152px;padding:5px;border-radius:9.5px;border:1px solid var(--accent);background:var(--card);box-shadow:var(--hl-lg);
+           opacity:0;transform:translateY(-3px) scale(.97);transform-origin:top right;pointer-events:none;transition:opacity .15s,transform .2s var(--ease)}
+  .fr-mw.open .fr-menu{opacity:1;transform:none;pointer-events:auto}
+  .fr-menu button{width:100%;display:flex;align-items:center;gap:8px;height:32px;padding:0 9.5px;border:0;border-radius:6.5px;background:none;color:var(--bad-t);font:inherit;font-size:12px;font-weight:600;cursor:pointer;text-align:left}
+  .fr-menu button svg{width:14.5px;height:14.5px}
+  .fr-menu button:hover{background:color-mix(in oklab,var(--bad-t) 12%,transparent)}
+  .fr-menu button.warn{background:color-mix(in oklab,var(--bad-t) 16%,transparent)}
+  .fr-empty{padding:21px;text-align:center;font-size:12px;color:var(--fg-50)}
+  .fr-box .ol-msg{margin-top:-6.5px}
+  @media (max-width:760px){
+    .fr-addc{width:100%}
+    .fr-card{padding:16px 14.5px;gap:13px}
+    .fr-hd{gap:11px}.fr-hi{width:27px;height:27px}
+    .fr-hd b{font-size:17px;line-height:21px}.fr-hd small{font-size:12px}
+    .fr-add{flex-direction:column}
+    .fr-tabs{width:100%}.fr-tab{flex:1;min-width:0;justify-content:center;height:37px;padding:0 5px;gap:5px;font-size:12px}
+    .fr-tab svg{width:14.5px;height:14.5px}.fr-tab em{min-width:17.5px;height:17.5px;padding:0 5px;font-size:12px}
+    .fr-info span{min-width:0;flex-basis:calc(100% - 32px)}
+    .ol-row.fr-row{grid-template-columns:auto minmax(0,1fr) auto;gap:9.5px;padding:11px}
+    .ol-row.fr-row .av{--s:37px}
+    .fr-st{grid-column:2/-1;grid-row:2;margin-top:-5px}
+    .fr-row:has(.fr-ib:not(.sq)) .ol-act{grid-column:1/-1;grid-row:3;justify-content:flex-end}
+    .fr-row:has(.fr-ib:not(.sq)) .ol-act .fr-ib{flex:1}
+    .fr-ib{height:33.5px}.fr-ib.sq{width:35px}
+    .fr-info{flex-wrap:wrap}
+  }   /* the avatar list can open past the window's edge */
+  .ol-form{display:flex;flex-direction:column;gap:14px}
+  .ol-form .field small.bad{color:var(--bad-t)}
+  .ol-form-b{display:flex;gap:8px;justify-content:flex-end}
+  .ol-form-b .btn-sm{height:32px;padding:0 16px;font-size:13px}
+  .ol-me{display:flex;align-items:center;gap:14px;padding:14px;border:1px solid var(--accent);border-radius:12px;
+         background:color-mix(in oklab,var(--accent) 22%,transparent)}
+  .ol-me .av{--s:48px}
+  .ol-who{display:flex;flex-direction:column;min-width:0;flex:1}
+  .ol-who b{font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ol-who small{font-size:12.5px;color:var(--fg-50);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ol-add{display:flex;gap:8px}
+  .ol-add .btn-sm{height:36px;flex:none}
+  .ol-msg{margin-top:-8px;font-size:13px;color:var(--good-t, var(--fg-75));animation:fadeIn .25s ease both}
+  .ol-msg.bad{color:var(--bad-t)}
+  .ol-sec{display:flex;flex-direction:column;gap:2px}
+  .ol-h{display:flex;align-items:center;gap:6px;margin:0 0 6px;font-size:12px;font-weight:600;color:var(--fg-50)}
+  .ol-h em{font-style:normal;min-width:18px;height:18px;padding:0 5px;border-radius:99px;display:inline-grid;place-items:center;font-size:11px;
+           background:var(--accent);color:var(--fg-75)}
+  .ol-h em.new{background:var(--primary);color:var(--on-primary)}
+  .ol-row{display:flex;align-items:center;gap:12px;padding:8px;margin:0 -8px;border-radius:10px;transition:background .15s}
+  .ol-row:hover{background:color-mix(in oklab,var(--accent) 35%,transparent)}
+  .ol-row .av{--s:36px}
+  .ol-row .ol-who b{font-size:14px}
+  .ol-act{display:flex;gap:6px;flex:none}
+  .ol-empty{font-size:13px;color:var(--fg-50);padding:4px 0}
+  .ol-foot{display:flex;justify-content:space-between;gap:12px;padding-top:14px;border-top:1px solid var(--accent)}
+  .ol-foot .lnk{font-size:12.5px;color:var(--fg-50)}
+  .ol-foot .lnk:hover{color:var(--fg)}
+  .ol-foot .lnk.bad:hover{color:var(--bad-t)}
+  #profBox{position:relative}
+  .prof-dd.has-av .dd-btn::before{display:none}
+  .prof-av{width:20px;height:20px;margin-left:-4px;border-radius:50%;overflow:hidden;flex:none;display:inline-grid;place-items:center;
+           background:var(--accent);color:var(--fg);font-size:10px;font-weight:700;animation:pop .4s var(--ease) backwards}
+  .prof-av img{width:100%;height:100%;object-fit:cover}
+  #profBox .dd-btn > span:last-of-type{max-width:150px}
+  @media (max-width:640px){#profBox .prof-dd .dd-btn > span.prof-av{display:inline-grid;margin:0}}
+  .bd-share:not([hidden]){display:inline-flex;align-items:center;gap:6px}
+  .bd-share svg{width:14px;height:14px;flex:none}
+  .bd-share.on{border-color:color-mix(in oklab,var(--primary) 45%,transparent);color:var(--fg)}
+  .lb-own{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px 0 2px;border-radius:99px;flex:none;white-space:nowrap;max-width:140px;
+          background:color-mix(in oklab,var(--primary) 14%,transparent);color:var(--fg-75);font-size:11.5px;font-weight:600;line-height:1}
+  .lb-own > span{overflow:hidden;text-overflow:ellipsis}
+  .lb-own .av,.bb-pc .lb-own .av,.bb-pc.p1 .lb-own .av,.bb-row .rk-who .lb-own .av,.rk-who .lb-own .av{--s:16px}
+  .lb-own .av .ini{font-size:7.5px}
+  .lb-own.me{padding:0 8px;background:var(--accent)}
+  .bb-pc > .lb-own{margin-top:-4px}
+  .bb-row:not([role]),.rk-row:not([role]),.rk-card:not([role]){cursor:default}
+  .lb-join{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 18px}
+  .lb-join > span{color:var(--fg-75);font-size:14px}
+  @media (max-width:640px){.lb-join{flex-direction:column;align-items:stretch;text-align:center}}
+  /* phones: with Mine / Friends / All the right-hand switches get their own line under the title */
+  @media (max-width:640px){.panel-head.ph3:has([data-lbw]) > .ev-right{grid-row:2;grid-column:1/-1;justify-self:start;justify-content:flex-start}.panel-head.ph3:has([data-lbw]) > .seg{grid-row:3}}
+  #profBox.ol-new::after{content:"";position:absolute;top:4px;right:4px;width:8px;height:8px;border-radius:50%;background:var(--primary);
+                         box-shadow:0 0 0 2px var(--bg);pointer-events:none;animation:pop .4s var(--ease) backwards}
   @media (max-width:560px){.pf-row{grid-template-columns:1fr 1fr}.pf-act{grid-column:1/-1}}
 
   /* ---------- custom controls (never the browser's own) */
@@ -2722,6 +3109,9 @@ $ReportTemplate = @'
   #cfText{margin:6px 0 0;color:var(--fg-75);font-size:14px;line-height:21px}
   .cf-btns{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}
   .cf-btns .btn-sm{height:32px}
+  .cf-type{display:flex;flex-direction:column;gap:8px;margin-top:16px;font-size:13px;color:var(--fg-75)}
+  .cf-type b{color:var(--fg);font-weight:700}
+  .btn-danger:disabled{opacity:.4;cursor:not-allowed;filter:none}
   .btn-pri svg{width:15px;height:15px}
   /* ---------- build page */
   .back{display:inline-flex;align-items:center;gap:4px;margin-bottom:10px;font-size:13px;text-decoration:none}
@@ -3596,22 +3986,15 @@ $ReportTemplate = @'
     .nav{flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
     .nav::-webkit-scrollbar{display:none}
     .nav a{flex:none;padding:0 9px}
-    .bar.main .status{flex:none;padding:0 8px}
-    .bar.main #statusMsg{display:none}
   }
-  /* safety net for long profile names: the status message shortens first (its full text is in the tooltip),
-     then the nav gives way instead of the profile button */
-  .bar.main .status{flex-shrink:1000}
+  /* safety net for long profile names: the nav gives way instead of the profile button */
   .nav{min-width:0;flex-shrink:1;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
   .nav::-webkit-scrollbar{display:none}
   .nav a{flex:none}
   @media (max-width:1100px){
     .bar.sub{gap:16px}
     .reset .lbl-long{display:none}
-    .bar.main .status{flex:none;padding:0 8px}
-    .bar.main #statusMsg{display:none}
   }
-  @media (max-width:1023px){ .nav a svg{display:none} }
   @media (max-width:900px){
     .brand span{display:none}
     .disk span{display:none}
@@ -3621,15 +4004,12 @@ $ReportTemplate = @'
     .brand span{display:none}
     .nav{margin-left:0}
     .nav a{padding:0 7px;font-size:13px}
-    .nav a svg{display:none}
+    .nav a svg:not(.nav-car){display:none}
     .bar.main{gap:8px}
     .bar.main .spacer{display:none}
     .nav{flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
     .nav::-webkit-scrollbar{display:none}
     .nav a{flex:none}
-    .bar.main .status{flex:none;padding:0 8px}
-    .bar.main .status.hidden{display:none}
-    .bar.main #statusMsg{display:none}
     #profBox{margin-left:0}
     #profBox .prof-dd .dd-btn{padding:0 6px}
     #profBox .prof-dd .dd-btn > span,#profBox .prof-dd .dd-btn > svg{display:none}
@@ -3802,6 +4182,7 @@ $ReportTemplate = @'
 </head>
 <body>
 <div id="loadbar"></div>
+<div class="status hidden" id="status" role="status" aria-live="polite"><span class="spin"></span><span id="statusMsg"></span><button class="st-x" type="button" aria-label="Close">&times;</button><i class="st-time"></i></div>
 <header class="topbar">
   <div class="bar main">
     <div class="brand">
@@ -3809,43 +4190,30 @@ $ReportTemplate = @'
       <span>WuWa Companion</span>
     </div>
     <nav class="nav">
-      <a href="#home" data-view="home" class="on">
+      <a href="#home" data-view="home" data-nav="home" class="on" aria-label="Home">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10.5 12 3.5l8.5 7"/><path d="M5.5 9v11.5h13V9"/><path d="M10 20.5v-6h4v6"/></svg>
-        Home<i class="nav-dot"></i>
+        <span class="nav-t">Home</span><i class="nav-dot"></i>
       </a>
-      <a href="#tracker" data-view="tracker">
+      <a href="#tracker" data-nav="convene" data-grp aria-label="Convene">
         <svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor"><path d="M208,144a15.78,15.78,0,0,1-10.42,14.94L146,178l-19,51.62a15.92,15.92,0,0,1-29.88,0L78,178l-51.62-19a15.92,15.92,0,0,1,0-29.88L78,110l19-51.62a15.92,15.92,0,0,1,29.88,0L146,110l51.62,19A15.78,15.78,0,0,1,208,144ZM152,48h16V64a8,8,0,0,0,16,0V48h16a8,8,0,0,0,0-16H184V16a8,8,0,0,0-16,0V32H152a8,8,0,0,0,0,16Zm88,32h-8V72a8,8,0,0,0-16,0v8h-8a8,8,0,0,0,0,16h8v8a8,8,0,0,0,16,0V96h8a8,8,0,0,0,0-16Z"/></svg>
-        Tracker
+        <span class="nav-t">Convene</span><svg class="nav-car" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </a>
-      <a href="#planner" data-view="planner">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2.5" width="16" height="19" rx="2"/><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16.5h.01M12 16.5h.01M16 16.5h.01"/></svg>
-        Planner
-      </a>
-      <a href="#collection" data-view="collection">
+      <a href="#collection" data-nav="res" data-grp aria-label="Resonators">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>
-        Collection
+        <span class="nav-t">Resonators</span><i class="nav-dot"></i><svg class="nav-car" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </a>
-      <a href="#echoes" data-view="echoes">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7Z"/><path d="M12 7.5 16 10v4.5L12 17l-4-2.5V10Z"/></svg>
-        Echoes<svg class="nav-car" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-      </a>
-      <a href="#teams" data-view="teams">
+      <a href="#leaderboard" data-nav="com" data-grp aria-label="Community">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9" r="2.6"/><path d="M15.8 14.6c2.4-.3 4.3 1.2 4.8 4.4"/></svg>
-        Teams
-      </a>
-      <a href="#extras" data-view="extras">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5c.6 3.6 2.9 5.9 6.5 6.5-3.6.6-5.9 2.9-6.5 6.5-.6-3.6-2.9-5.9-6.5-6.5 3.6-.6 5.9-2.9 6.5-6.5Z"/><path d="M19 15.5c.25 1.5 1 2.25 2.5 2.5-1.5.25-2.25 1-2.5 2.5-.25-1.5-1-2.25-2.5-2.5 1.5-.25 2.25-1 2.5-2.5Z"/></svg>
-        Extras<i class="nav-dot"></i><svg class="nav-car" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        <span class="nav-t">Community</span><i class="nav-dot"></i><svg class="nav-car" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </a>
     </nav>
     <div class="spacer"></div>
     <button class="qs-btn" id="qsBtn" type="button" aria-label="Search (Ctrl+K)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><span class="qs-l">Search</span><kbd>Ctrl K</kbd></button>
-    <div class="status hidden" id="status"><span class="spin"></span><span id="statusMsg"></span></div>
     <div id="profBox"></div>
   </div>
   <div class="subbar"><div class="bar sub">
     <div id="diskBox"></div>
-    <div id="themeBox"></div>
+    <div id="themeBox" hidden></div>
     <div id="srvBox"></div>
     <div class="reset">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
@@ -3863,12 +4231,25 @@ $ReportTemplate = @'
     </div>
   </div></div>
 </header>
-<div class="nav-pop" id="ecNavPop" role="menu" aria-label="Echoes"></div>
-<div class="nav-pop" id="exNavPop" role="menu" aria-label="Extras"></div>
+<div class="nav-pop np-rich" id="navPop" role="menu"></div>
   <div class="modal" id="pfModal" hidden>
-    <div class="modal-box pf-box" role="dialog" aria-modal="true" aria-label="Profiles">
-      <div class="modal-head"><h2 class="hq" id="pfHead">Profiles</h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
-      <div class="modal-body" id="pfBody"></div>
+    <div class="modal-box st-box" role="dialog" aria-modal="true" aria-labelledby="stTitle">
+      <aside class="st-side">
+        <div class="st-brand"><span class="st-gear" id="stGear"></span><b>Settings</b><small>Manage your account and preferences</small></div>
+        <nav class="st-nav" id="stNav"></nav>
+        <div id="stOut"></div>
+      </aside>
+      <div class="st-main">
+        <button class="modal-x st-x" type="button" data-close aria-label="Close">&times;</button>
+        <div class="st-scroll" id="pfBody"></div>
+        <div class="st-foot"><button class="st-cancel" type="button" data-st-cancel>Cancel</button><button class="btn-pri st-save" type="button" data-st-save id="stSave"></button></div>
+      </div>
+    </div>
+  </div>
+  <div class="modal" id="olModal" hidden>
+    <div class="modal-box ol-box" role="dialog" aria-modal="true" aria-labelledby="olHead">
+      <div class="modal-head"><h2 class="hq" id="olHead">Friends</h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
+      <div class="modal-body" id="olBody"></div>
     </div>
   </div>
   <div class="modal" id="upModal" hidden>
@@ -3912,6 +4293,7 @@ $ReportTemplate = @'
     <div class="modal-box cf-box" role="alertdialog" aria-modal="true" aria-labelledby="cfHead" aria-describedby="cfText">
       <div class="modal-head"><h2 id="cfHead"></h2><button class="modal-x" type="button" data-cf="0" aria-label="Close">&times;</button></div>
       <div class="modal-body"><p id="cfText"></p>
+        <label class="cf-type" id="cfType" hidden><span id="cfTypeL"></span><input class="inp" type="text" id="cfTypeIn" autocomplete="off" spellcheck="false"></label>
         <div class="cf-btns"><button class="btn-sm" type="button" data-cf="0">Cancel</button><button class="btn-danger" type="button" data-cf="1" id="cfOk"></button></div></div>
     </div>
   </div>
@@ -4083,14 +4465,13 @@ $ReportTemplate = @'
       <h1>Echoes</h1>
       <div class="sub" id="ecSub">Should you swap an echo? Compares the one a character is wearing with another, using their real stats.</div>
     </div>
-    <div class="head-right"><div class="pills" id="ecTabs"><button class="pill" data-t="swap">Swap Checker</button><button class="pill" data-t="find">Swap Finder</button><button class="pill" data-t="rare">Best Echoes</button><button class="pill" data-t="best">Best Builds</button><button class="pill" data-t="td">Transducer</button><button class="pill" data-t="tune">Tuning Simulator</button></div><button class="ec-bag" id="ecBagBtn" type="button"><span class="ec-bag-i"></span>Bag<b class="ec-bag-n"></b></button></div>
+    <div class="head-right"><div class="pills" id="ecTabs"><button class="pill" data-t="swap">Swap Checker</button><button class="pill" data-t="find">Swap Finder</button><button class="pill" data-t="rare">Best Echoes</button><button class="pill" data-t="best">Best Builds</button><button class="pill" data-t="td">Transducer</button></div><button class="ec-bag" id="ecBagBtn" type="button"><span class="ec-bag-i"></span>Bag<b class="ec-bag-n"></b></button></div>
   </div>
   <div class="stack" id="ecFindBox" hidden><div class="panel" id="ecFind"></div></div>
   <div class="stack" id="ecRareBox" hidden><div class="panel" id="ecRare"></div></div>
   <div class="stack" id="ecBestBox" hidden><div class="panel" id="ecBest"></div></div>
   <div class="stack" id="ecTdBox" hidden><div class="panel" id="ecTd"></div></div>
   <div class="stack" id="ecBagBox" hidden><div class="panel" id="ecBag"></div></div>
-  <div class="stack" id="ecSimBox" hidden><div class="panel" id="ecSim"></div><div class="panel" id="ecSimTop"></div></div>
   <div class="stack" id="ecSwap">
     <div class="row2">
       <div class="panel" id="ecKit"></div>
@@ -4116,15 +4497,28 @@ $ReportTemplate = @'
     <div class="panel" id="tmTeams"></div>
   </div>
 </section>
+<section class="view" id="view-leaderboard">
+  <div class="page-head">
+    <div>
+      <h1>Leaderboard</h1>
+      <div class="sub">Your builds and echoes ranked with your friends'.</div>
+    </div>
+    <div class="head-right"><div class="pills" id="lbTabs"><button class="pill" data-t="builds">Builds</button><button class="pill" data-t="echoes">Echoes</button></div></div>
+  </div>
+  <div class="stack" id="lbJoin" hidden></div>
+  <div class="stack" id="lbBestBox"><div class="panel" id="lbBest"></div></div>
+  <div class="stack" id="lbRareBox" hidden><div class="panel" id="lbRare"></div></div>
+</section>
 <section class="view" id="view-extras">
   <div class="page-head">
     <div>
-      <h1>Extras</h1>
-      <div class="sub">Your year in WuWa, a Convene Simulator to try your luck, and achievements.</div>
+      <h1 id="exH">Extras</h1>
+      <div class="sub" id="exSub"></div>
     </div>
-    <div class="head-right"><div class="pills" id="exTabs"><button class="pill" data-t="wrap"><span class="ex-long">WuWa</span>Wrapped</button><button class="pill" data-t="sim"><span class="ex-long">Convene</span>Simulator</button><button class="pill" data-t="ach">Achievements</button></div></div>
+    <div class="head-right"><div class="pills" id="exTabs"><button class="pill" data-t="wrap"><span class="ex-long">WuWa</span>Wrapped</button><button class="pill" data-t="sim"><span class="ex-long">Convene</span>Simulator</button><button class="pill" data-t="tune">Tuning<span class="ex-long">Simulator</span></button><button class="pill" data-t="ach">Achievements</button></div></div>
   </div>
   <div id="exBody"></div>
+  <div class="stack" id="ecSimBox" hidden><div class="panel" id="ecSim"></div><div class="panel" id="ecSimTop"></div></div>
 </section>
 <section class="view" id="view-build">
   <div class="page-head">
@@ -4136,6 +4530,7 @@ $ReportTemplate = @'
     </div>
     <div class="head-right">
       <button class="btn-sm" id="bdVs" data-tip="Put this build next to another one, or next to a setup you saved earlier"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px;margin-right:6px;vertical-align:-3px"><path d="M7 4v16M17 4v16M3 8h8M13 16h8"/></svg>Compare</button>
+      <button class="btn-sm bd-share" id="bdShare" type="button" hidden></button>
       <button class="btn-sm" id="bdReset">Clear build</button>
       <button class="btn-pri" id="bdPng"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>Download PNG</button>
     </div>
@@ -4267,7 +4662,7 @@ function profNew(uid) { const P = profs(), id = "p" + Date.now().toString(36); P
 // swap the profile in use: pack this one's keys away (or, when it's being deleted, drop it), unpack the other's, reload
 function profSwitch(id, drop) {
   const P = profs(); if (id === P.cur || !P.list.some(p => p.id === id)) return;
-  if (drop) P.list = P.list.filter(p => p.id !== P.cur);
+  if (drop) { olForget(P.cur); P.list = P.list.filter(p => p.id !== P.cur); }
   const ls = localStorage, keys = [];
   for (let i = 0; i < ls.length; i++) { const k = ls.key(i); if (/^wuwa\./.test(k) && !PROF_SHARED.test(k)) keys.push(k); }
   if (!drop) { const bag = {}; keys.forEach(k => bag[k] = ls.getItem(k)); ls.setItem("wuwa.prof." + P.cur, JSON.stringify(bag)); }
@@ -4453,6 +4848,11 @@ allRows = pools.flatMap(p => p.rows).sort((a, b) => a.t < b.t ? 1 : a.t > b.t ? 
 // ================================================================== motion
 // Entrance animations run only when something new appears (a page opens, a filter or banner changes), never while typing.
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+// every window closes on a click on the dark backdrop, but only when the press started there too: pressing inside the
+// window and letting go outside it (a slipped finger, selecting text) leaves it open
+let pressAt = null;
+document.addEventListener("pointerdown", e => { pressAt = e.target; }, true);
+document.addEventListener("click", e => { const t = e.target; if (t && t.classList && t.classList.contains("modal") && pressAt && pressAt !== t) e.stopImmediatePropagation(); }, true);
 const motion = { first: false };
 function popIn(els, clip) {   // fresh cards fade and rise in, one after another
   if (REDUCED) return;
@@ -4580,6 +4980,8 @@ playMotion($("chips"), mChips);
     if (!REDUCED) { root.classList.add("theme-fade"); clearTimeout(themes.t); themes.t = setTimeout(() => root.classList.remove("theme-fade"), 450); }
     root.dataset.theme = e.target.value; root.classList.toggle("light", LIGHT.includes(e.target.value)); store.set("wuwa.theme", e.target.value);
     homeWelcomeSync();
+    document.querySelectorAll("#pfBody .st-th").forEach(b => b.classList.toggle("on", b.dataset.theme === e.target.value));
+    stDirty();
   });
 })();
 
@@ -4693,7 +5095,7 @@ function cselPick(li) {
   const el = li.closest(".cs");
   el.classList.remove("open");
   el.dataset.v = li.dataset.v; el.value = li.dataset.v;
-  const sp = el.querySelector(".dd-btn span"), lab = li.querySelector(".li-l");
+  const sp = el.querySelector(".dd-btn > span:last-of-type"), lab = li.querySelector(".li-l");   // the label: a lead picture before it can be a span too
   if (lab) sp.innerHTML = lab.innerHTML; else sp.textContent = li.textContent;
   el.querySelectorAll("li").forEach(x => x.classList.toggle("sel", x === li));
   el.querySelector(".dd-btn").focus();
@@ -6308,22 +6710,21 @@ function renderEchoes() {
   renderEchoKit(); renderEchoStats(); renderEchoCard("A"); renderEchoCard("B"); renderEchoOut();
 }
 // ---------- Echoes page tabs: the Swap Checker, the Rarest Echoes and Best Builds leaderboards, the Tuning Simulator
-const ecTab = { t: ["find", "rare", "best", "td", "bag", "tune"].includes(store.get("wuwa.ecTab")) ? store.get("wuwa.ecTab") : "swap" };
+const ecTab = { t: ["find", "rare", "best", "td", "bag"].includes(store.get("wuwa.ecTab")) ? store.get("wuwa.ecTab") : "swap" };
 const EC_SUB = { swap: "Should you swap an echo? Compares the one a character is wearing with another, using their real stats.",
   find: "Echoes worth trading between your resonators: who gains, who gives up, and how much.",
   rare: "Your echoes ranked: how useful they are to whoever wears them, and how lucky.",
   best: "Your resonators ranked by their five echoes: how useful they are, and how lucky.",
   td: "Which echo to use a Transducer on, the odds it pays off, and what the Coral would buy in pulls instead.",
-  bag: "Echoes you own but aren't wearing: add them here and the Swap Finder and Transducer check them too.",
-  tune: "Tune echoes for fun with the game's real odds, and see how lucky each one comes out." };
-const EC_POP = { swap: "#ecSwap > *", find: "#ecFind .sf-card, #ecFind .empty", rare: "#ecRare .rk-card, #ecRare .rk-row", best: "#ecBest .rk-card, #ecBest .bb-row", td: "#ecTd .rk-st, #ecTd .td-row", bag: "#ecBag .bd-slotw, #ecBag .bd-edit, #ecBag .empty", tune: "#ecSimBox > *" };
+  bag: "Echoes you own but aren't wearing: add them here and the Swap Finder and Transducer check them too." };
+const EC_POP = { swap: "#ecSwap > *", find: "#ecFind .sf-card, #ecFind .empty", rare: "#ecRare .rk-card, #ecRare .rk-row", best: "#ecBest .rk-card, #ecBest .bb-row", td: "#ecTd .rk-st, #ecTd .td-row", bag: "#ecBag .bd-slotw, #ecBag .bd-edit, #ecBag .empty" };
 function renderEchoPage() {
   const T = ecTab.t, mT = snapMotion($("ecTabs"));
   $("ecTabs").querySelectorAll(".pill").forEach(x => x.classList.toggle("on", x.dataset.t === T));
   playMotion($("ecTabs"), mT);
   $("ecBagBtn").classList.toggle("on", T === "bag"); $("ecBagBtn").querySelector(".ec-bag-n").textContent = BAG.length || "";
-  $("ecSwap").hidden = T !== "swap"; $("ecFindBox").hidden = T !== "find"; $("ecRareBox").hidden = T !== "rare"; $("ecBestBox").hidden = T !== "best"; $("ecTdBox").hidden = T !== "td"; $("ecBagBox").hidden = T !== "bag"; $("ecSimBox").hidden = T !== "tune"; $("ecSub").textContent = EC_SUB[T];
-  if (T === "find") renderFind(); else if (T === "rare") renderRare(); else if (T === "best") renderBest(); else if (T === "td") renderTd(); else if (T === "bag") renderBag(); else if (T === "tune") renderSim(); else renderEchoes();
+  $("ecSwap").hidden = T !== "swap"; $("ecFindBox").hidden = T !== "find"; $("ecRareBox").hidden = T !== "rare"; $("ecBestBox").hidden = T !== "best"; $("ecTdBox").hidden = T !== "td"; $("ecBagBox").hidden = T !== "bag"; $("ecSub").textContent = EC_SUB[T];
+  if (T === "find") renderFind(); else if (T === "rare") renderRare(); else if (T === "best") renderBest(); else if (T === "td") renderTd(); else if (T === "bag") renderBag(); else renderEchoes();
 }
 function ecGo(t) {
   if (ecTab.t === t) return;
@@ -6634,49 +7035,6 @@ const bag = { sel: 0 };
 // the game's echo bag icon: a backpack with side pockets, a strap and three sparkles
 const BAG_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M4 8.9V3.1Q4 1.7 5.4 1.7H9.6V8.9ZM20 8.9V3.1Q20 1.7 18.6 1.7H14.4V8.9ZM10.2 8.9V1.5Q10.2 .6 11.1 .6H12.9Q13.8 .6 13.8 1.5V8.9ZM12 2.6Q12.42 6.6 12 8.3Q11.58 6.6 12 2.6ZM4 9.6H20V21.2Q20 22.6 18.6 22.6H5.4Q4 22.6 4 21.2ZM12 10.2Q12.45 12.75 13.9 13.2Q12.45 13.65 12 21.8Q11.55 13.65 10.1 13.2Q11.55 12.75 12 10.2ZM8 10.3Q8.36 12.84 9.85 13.2Q8.36 13.56 8 17.3Q7.64 13.56 6.15 13.2Q7.64 12.84 8 10.3ZM16 10.3Q16.36 12.84 17.85 13.2Q16.36 13.56 16 17.3Q15.64 13.56 14.15 13.2Q15.64 12.84 16 10.3ZM3.4 4.6L1.7 5.6Q1 6 1 6.8V17.5Q1 18.3 1.7 18.7L3.4 19.8ZM20.6 4.6L22.3 5.6Q23 6 23 6.8V17.5Q23 18.3 22.3 18.7L20.6 19.8Z"/></svg>';
 $("ecBagBtn").querySelector(".ec-bag-i").innerHTML = BAG_SVG;
-// ---------- the Echoes link in the top bar: hovering it (or focusing it) opens a menu of the Echoes page's tabs. The menu
-// lives outside the nav, which scrolls sideways on narrow windows, and is placed under the link when it opens.
-(() => {
-  const a = document.querySelector('.nav a[data-view="echoes"]'), pop = $("ecNavPop");
-  if (!a || !pop) return;
-  pop.innerHTML = [...$("ecTabs").querySelectorAll(".pill")].map(b => `<button type="button" class="np-it" role="menuitem" data-et="${b.dataset.t}">${esc(b.textContent)}</button>`).join("")
-    + `<div class="np-sep"></div><button type="button" class="np-it np-bag" role="menuitem" data-et="bag"><span class="np-bi">${BAG_SVG}</span>Bag<b class="np-n"></b></button>`;
-  let t = 0;
-  const isOpen = () => pop.classList.contains("open");
-  const open = () => {
-    clearTimeout(t);
-    const T = state.view === "echoes" ? ecTab.t : "";
-    pop.querySelectorAll(".np-it").forEach(b => b.classList.toggle("on", b.dataset.et === T));
-    pop.querySelector(".np-n").textContent = BAG.length || "";
-    const r = a.getBoundingClientRect();
-    pop.style.top = Math.round(r.bottom + 4) + "px";
-    pop.style.left = Math.round(Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, r.left))) + "px";
-    pop.classList.add("open"); a.classList.add("dd-open"); a.setAttribute("aria-expanded", "true");
-  };
-  const close = (d = 140) => { clearTimeout(t); t = setTimeout(() => { pop.classList.remove("open"); a.classList.remove("dd-open"); a.setAttribute("aria-expanded", "false"); }, d); };
-  a.setAttribute("aria-haspopup", "menu"); a.setAttribute("aria-expanded", "false");
-  a.addEventListener("mouseenter", open); a.addEventListener("mouseleave", () => close());
-  pop.addEventListener("mouseenter", () => clearTimeout(t)); pop.addEventListener("mouseleave", () => close());
-  a.addEventListener("click", () => close(0));
-  a.addEventListener("keydown", e => {
-    if (e.key === "ArrowDown") { e.preventDefault(); open(); pop.querySelector(".np-it").focus(); }
-    else if (e.key === "Escape") close(0);
-  });
-  pop.addEventListener("keydown", e => {
-    const L = [...pop.querySelectorAll(".np-it")], i = L.indexOf(document.activeElement);
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); L[(i + (e.key === "ArrowDown" ? 1 : L.length - 1)) % L.length].focus(); }
-    else if (e.key === "Escape" || e.key === "Tab") { close(0); a.focus(); if (e.key === "Tab") e.preventDefault(); }
-  });
-  pop.addEventListener("focusout", e => { if (!pop.contains(e.relatedTarget)) close(0); });
-  pop.addEventListener("click", e => {
-    const b = e.target.closest("[data-et]"); if (!b) return;
-    close(0);
-    if (state.view === "echoes") { ecGo(b.dataset.et); scrollTo({ top: 0, behavior: REDUCED ? "auto" : "smooth" }); }
-    else location.hash = "#echoes/" + b.dataset.et;
-  });
-  addEventListener("scroll", () => { if (isOpen()) close(0); }, { passive: true });
-  addEventListener("resize", () => { if (isOpen()) close(0); });
-})();
 const bagBlank = q => !q || (!q.echo && !(q.subs || []).some(s => s.k));
 const gradeOf = s => { const g = ECHO_GRADES.find(t => s >= t[0] - 1e-9); return [g[1], g[2], s]; };
 const gradeCut = n => ECHO_GRADES.find(t => t[1] === n)[0];
@@ -6998,15 +7356,14 @@ const segSw = (id, items, val, attr, cls) => {
 const segGo = root => root.querySelectorAll(".seg[data-to]").forEach(el => { void el.offsetWidth; el.style.setProperty("--i", el.dataset.to); el.removeAttribute("data-to"); });
 // off (the usefulness view): still there but invisible, so nothing beside it moves; it fades in when rarity is picked
 const SC_OFF = {};
-const scope = (p, v, off) => { const id = p + "Scope", was = SC_OFF[id]; SC_OFF[id] = !!off;
+const scope = (p, v, off, px = "") => { const id = px + p + "Scope", was = SC_OFF[id]; SC_OFF[id] = !!off;
   return segSw(id, [["all", "Overall"], ["for", "For them"]], v === "for" ? "for" : "all", "data-" + p + "sc", "sm sc-pills" + (off ? " off" : was ? " in" : "")); };
-function buildScores() {
+function buildScores(fr) {   // fr: friends' builds too (who = their profile; I = who wears it, as their PC sent it)
   const out = [];
-  Object.keys(BUILDS).forEach(key => {
-    const b = BUILDS[key];
+  Object.keys(BUILDS).map(key => ({ key, b: BUILDS[key] })).concat(fr ? olFriendBuilds() : []).forEach(({ key, b, I: I0, who }) => {
     if (!b || !Array.isArray(b.echoes) || !b.echoes.some(q => (q.subs || []).some(x => x.k && parseFloat(x.v) > 0))) return;
     let I, want, GR = [];
-    try { I = buildInfoFor(key, b); want = echoWants(I, b); } catch (e) { return; }
+    try { I = I0 || buildInfoFor(key, b); want = echoWants(I, b); } catch (e) { return; }
     try { GR = echoGrades(I, b); } catch (e) { }
     const per = b.echoes.map((q, i) => ({ q, g: GR[i], r: echoRarity(q, want), rf: echoForOdds(q, want, I.name) }));
     const use = per.reduce((a, x) => a + (x.g ? x.g[2] : 0), 0) / 5;
@@ -7017,16 +7374,18 @@ function buildScores() {
     const ty = b.stats || {}, typed = k => ty[k] !== "" && ty[k] != null && isFinite(parseFloat(ty[k]));
     let C = {}; try { C = calcStats(I.name, b, I.wr, I.el); } catch (e) { }
     const st = {}; ["hp", "atk", "def", "er", "cr", "cd"].forEach(k => { st[k] = typed(k) ? { v: parseFloat(ty[k]), t: true } : C[k] !== "" && C[k] != null ? { v: parseFloat(C[k]), t: false } : null; });
-    out.push({ key, b, I, want, per, use, st, grade: [g[1], g[2], use], n: Math.pow(10, L), nf: Math.pow(10, Lf), done: per.filter(x => x.g).length,
+    out.push({ key, who, b, I, want, per, use, st, grade: [g[1], g[2], use], n: Math.pow(10, L), nf: Math.pow(10, Lf), done: per.filter(x => x.g).length,
       cv: b.echoes.reduce((a, q) => a + echoCV(q), 0) });
   });
   return out;
 }
 let bbEcp = [];   // the hover cards of the echo rings drawn last
-function renderBest() {
-  const all = buildScores(), box = $("ecBest");
+function renderBest(id = "ecBest") {   // ecBest: your builds (Echoes page); lbBest: everyone's (Leaderboard)
+  const LB = id !== "ecBest", px = LB ? "lb" : "", lw = LB ? lb.w : "mine";
+  olFbWant(lw);
+  const all = buildScores(lw !== "mine").filter(x => lw === "all" || (lw === "friends") === !!x.who), box = $(id);
   bbEcp = [];
-  if (!all.length) { box.innerHTML = `<div class="panel-head"><h2>Best builds</h2></div><div class="empty" style="text-align:center">No builds with echo substats yet. Open a character from Collection and fill in their echoes: they show up here.</div>`; return; }
+  if (!all.length) { box.innerHTML = `<div class="panel-head ph3"><h2>Best builds</h2><span></span><div class="ev-right">${LB ? lbSw(px + "bb") : ""}</div></div><div class="empty" style="text-align:center">${lw === "friends" ? olLbEmpty() : "No builds with echo substats yet. Open a character from Collection and fill in their echoes: they show up here."}</div>`; segGo(box); return; }
   const FT = best.by === "rare" && best.sc === "for", NN = x => FT ? x.nf : x.n;
   const byUse = all.slice().sort((a, b) => b.use - a.use || b.n - a.n), byRare = all.slice().sort((a, b) => NN(b) - NN(a) || b.use - a.use);
   const l = best.by === "rare" ? byRare : byUse;
@@ -7061,37 +7420,41 @@ function renderBest() {
   const big = x => U ? `<span class="rk-odds" style="color:${x.grade[1]}">${gPct(x.use)}<small style="margin:0 0 0 1px">%</small></span>`
     : `<span class="rk-odds"><small>1 in</small> ${fmtOdds(NN(x))}<small style="margin:0 0 0 3px">per echo</small></span>`;
   const pod = l.length >= 3 ? l.slice(0, 3) : [];
-  const podium = pod.length ? `<div class="rk-pod">${pod.map((x, j) => `<div class="rk-card bb-pc p${j + 1}" role="button" tabindex="0" data-bb="${esc(x.key)}" style="--m:${MED[j]}" title="Open ${esc(x.I.name)}'s build">
+  const podium = pod.length ? `<div class="rk-pod">${pod.map((x, j) => `<div class="rk-card bb-pc p${j + 1}" ${lbAct(x, `data-bb="${esc(x.key)}"`)} style="--m:${MED[j]}">
       <span class="rk-medal">${j + 1}</span>${avatar(avName(x.I), x.I.q)}
-      <span class="bb-nm">${esc(x.I.name)}${elIc(x.I)}</span>
+      <span class="bb-nm">${esc(x.I.name)}${elIc(x.I)}</span>${lbTag(x, lw)}
       ${big(x)}<span class="rk-tags">${U ? pill(x) : chip(x)}</span>
       <span class="bb-ecs">${x.per.map(p => ring(p, x)).join("")}</span>${stats(x)}</div>`).join("")}</div>` : "";
-  const rows = l.slice(pod.length).map((x, j) => `<div class="bb-row" role="button" tabindex="0" data-bb="${esc(x.key)}" title="Open ${esc(x.I.name)}'s build">
+  const rows = l.slice(pod.length).map((x, j) => `<div class="bb-row" ${lbAct(x, `data-bb="${esc(x.key)}"`)}>
       <span class="rk-n">${j + pod.length + 1}</span>
-      <span class="rk-who">${avatar(avName(x.I), x.I.q)}<span>${esc(x.I.name)}</span>${elIc(x.I)}</span>
+      <span class="rk-who">${avatar(avName(x.I), x.I.q)}<span>${esc(x.I.name)}</span>${elIc(x.I)}${lbTag(x, lw)}</span>
       <span class="bb-ecs">${x.per.map(p => ring(p, x)).join("")}</span>
       ${U ? `<span class="bb-use"><b>${gPct(x.use)}%</b>${pill(x)}</span>` : `<span class="bb-rar">${chip(x)}<span class="rk-odds"><small>1 in</small> ${fmtOdds(NN(x))}</span></span>`}
       <span class="bb-cv" data-tip="Crit Value of the five echoes">CV <b>${x.cv.toFixed(1)}</b></span></div>`).join("");
   const help = "Each resonator's five echoes.\n\nUsefulness is judged for that resonator: the average of their five echo grades (Divine 80%+, Godly 65%+, Great 55%+, Good 42%+, Usable 30%+, below that Fodder). An empty slot or one without substats counts as 0%, so a full build ranks above a half-done one.\n\nRarity is how lucky the echoes are: the odds of a typical echo of the build (the geometric mean of the five), with the same tiers and gems as single echoes. Overall counts how good all their substat rolls are, the same whoever wears them. For them counts only the substats that resonator wants: getting those exact ones, rolled this well.\n\nClick a resonator to open their build.";
-  box.innerHTML = `<div class="panel-head ph3"><h2 class="hq">Best builds${qi(help)}</h2>${segSw("bbSort", [["use", "By usefulness"], ["rare", "By rarity"]], best.by, "data-by")}<div class="ev-right">${scope("bb", best.sc, best.by !== "rare")}</div></div>
+  box.innerHTML = `<div class="panel-head ph3"><h2 class="hq">Best builds${qi(help)}</h2>${segSw(px + "bbSort", [["use", "By usefulness"], ["rare", "By rarity"]], best.by, "data-by")}<div class="ev-right">${LB ? lbSw(px + "bb") : ""}${scope("bb", best.sc, best.by !== "rare", px)}</div></div>
     ${podium}${rows ? `<div class="bb-list">${rows}</div>` : ""}`;
   segGo(box);
 }
-$("ecBest").addEventListener("click", e => {
-  const sc = e.target.closest("[data-bbsc]");
-  if (sc) { if (best.sc !== sc.dataset.bbsc) { best.sc = sc.dataset.bbsc; store.set("wuwa.bbScope", best.sc); renderBest(); popIn($("ecBest").querySelectorAll(".rk-card, .bb-row")); } return; }
-  const s = e.target.closest("[data-by]");
-  if (s) { if (best.by !== s.dataset.by) { best.by = s.dataset.by; store.set("wuwa.bbSort", best.by); renderBest(); popIn($("ecBest").querySelectorAll(".rk-card, .bb-row")); } return; }
-  const c = e.target.closest("[data-bb]"); if (!c) return;
-  bld.key = c.dataset.bb; bld.b = null; bld.slot = 0;
-  location.hash = "#build/" + c.dataset.bb;
+["ecBest", "lbBest"].forEach(id => {
+  $(id).addEventListener("click", e => {
+    if (lbGo(e, () => renderBest(id), id, ".rk-card, .bb-row")) return;
+    const sc = e.target.closest("[data-bbsc]");
+    if (sc) { if (best.sc !== sc.dataset.bbsc) { best.sc = sc.dataset.bbsc; store.set("wuwa.bbScope", best.sc); renderBest(id); popIn($(id).querySelectorAll(".rk-card, .bb-row")); } return; }
+    const s = e.target.closest("[data-by]");
+    if (s) { if (best.by !== s.dataset.by) { best.by = s.dataset.by; store.set("wuwa.bbSort", best.by); renderBest(id); popIn($(id).querySelectorAll(".rk-card, .bb-row")); } return; }
+    const c = e.target.closest("[data-bb]"); if (!c) return;
+    bld.key = c.dataset.bb; bld.b = null; bld.slot = 0;
+    location.hash = "#build/" + c.dataset.bb;
+  });
+  $(id).addEventListener("mouseover", e => {
+    const a = e.target.closest("[data-ecp]"), f = a && bbEcp[+a.dataset.ecp];
+    if (f) ecPop.show(a, f()); else if (ecPop.cur) ecPop.hide();
+  });
+  $(id).addEventListener("mouseleave", () => ecPop.hide());
+  $(id).addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-bb]")) { e.preventDefault(); e.target.click(); } });
+
 });
-$("ecBest").addEventListener("mouseover", e => {
-  const a = e.target.closest("[data-ecp]"), f = a && bbEcp[+a.dataset.ecp];
-  if (f) ecPop.show(a, f()); else if (ecPop.cur) ecPop.hide();
-});
-$("ecBest").addEventListener("mouseleave", () => ecPop.hide());
-$("ecBest").addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-bb]")) { e.preventDefault(); e.target.click(); } });
 
 // ---------- rarest echoes: every echo on every build, ranked by how lucky its substat rolls are (the same whoever wears it)
 const rare = { who: "", all: false, by: store.get("wuwa.rkSort") === "rare" ? "rare" : "use", sc: store.get("wuwa.rkScope") === "for" ? "for" : "all" };
@@ -7100,24 +7463,25 @@ function buildInfoFor(key, b) {   // buildInfo() for any build, not only the ope
   bld.key = key; bld.b = b;
   try { return buildInfo(); } finally { bld.key = k0; bld.b = b0; }
 }
-function rareEchoes() {
+function rareEchoes(fr) {
   const out = [];
-  Object.keys(BUILDS).forEach(key => {
-    const b = BUILDS[key];
+  Object.keys(BUILDS).map(key => ({ key, b: BUILDS[key] })).concat(fr ? olFriendBuilds() : []).forEach(({ key, b, I: I0, who }) => {
     if (!b || !Array.isArray(b.echoes) || !b.echoes.some(q => (q.subs || []).some(x => x.k && parseFloat(x.v) > 0))) return;
     let I, want, GR = [];
-    try { I = buildInfoFor(key, b); want = echoWants(I, b); } catch (e) { return; }
+    try { I = I0 || buildInfoFor(key, b); want = echoWants(I, b); } catch (e) { return; }
     try { GR = echoGrades(I, b); } catch (e) { }
     b.echoes.forEach((q, i) => {
       const r = echoRarity(q, want);
       const rf = echoForOdds(q, want, I.name);
-      if (r && isFinite(r.n)) out.push({ key, i, q, I, want, r, t: rarTier(r), g: GR[i], rf, tf: rarTier(rf) });
+      if (r && isFinite(r.n)) out.push({ key, who, i, q, I, want, r, t: rarTier(r), g: GR[i], rf, tf: rarTier(rf) });
     });
   });
   return out.sort((a, b) => b.r.n - a.r.n);
 }
-function renderRare() {
-  const all = rareEchoes(), box = $("ecRare");
+function renderRare(id = "ecRare") {   // ecRare: your echoes (Echoes page); lbRare: everyone's (Leaderboard)
+  const LB = id !== "ecRare", px = LB ? "lb" : "", lw = LB ? lb.w : "mine";
+  olFbWant(lw);
+  const all = rareEchoes(lw !== "mine").filter(x => lw === "all" || (lw === "friends") === !!x.who), box = $(id);
   const owners = [...new Map(all.map(x => [x.key, x.I])).entries()].sort((a, b) => a[1].name.localeCompare(b[1].name));
   if (rare.who && !owners.some(([k]) => k === rare.who)) rare.who = "";
   const U = rare.by === "use", FT = !U && rare.sc === "for", gs = x => x.g ? x.g[2] : -1;
@@ -7125,7 +7489,7 @@ function renderRare() {
   const R = x => FT ? x.rf || { n: 1, k: 0, who: x.I.name } : x.r, T = x => FT ? x.tf : x.t;
   const l = (rare.who ? all.filter(x => x.key === rare.who) : all).slice().sort(U ? (a, b) => gs(b) - gs(a) || b.r.n - a.r.n : (a, b) => R(b).n - R(a).n || gs(b) - gs(a));
   const pic = I => /^Rover \(/.test(I.name) ? "Rover" : I.name;
-  const help = "Every echo on your builds that has substats. Sort them two ways:\n\nBy usefulness: the grade it gets for whoever wears it (Divine 80%+, Godly 65%+, Great 55%+, Good 42%+, Usable 30%+, below that Fodder), from how close its substats come to the best five for them.\n\nBy rarity: how lucky it is, about 1 in how many echoes is this lucky (from the game's published odds). Two ways:\nOverall: how good its substat rolls are, whichever stats they are, so it's the same whoever wears it.\nFor them: only the substats the one wearing it wants count: getting those exact ones, rolled this well. Stats they don't use are dimmed.\n\nA rare echo isn't always the best one: the grade badge is what it's worth to them. Click an echo to open that build.";
+  const help = (LB ? "Every echo on your and your friends' builds that has substats." : "Every echo on your builds that has substats.") + " Sort them two ways:\n\nBy usefulness: the grade it gets for whoever wears it (Divine 80%+, Godly 65%+, Great 55%+, Good 42%+, Usable 30%+, below that Fodder), from how close its substats come to the best five for them.\n\nBy rarity: how lucky it is, about 1 in how many echoes is this lucky (from the game's published odds). Two ways:\nOverall: how good its substat rolls are, whichever stats they are, so it's the same whoever wears it.\nFor them: only the substats the one wearing it wants count: getting those exact ones, rolled this well. Stats they don't use are dimmed.\n\nA rare echo isn't always the best one: the grade badge is what it's worth to them. Click an echo to open that build.";
   const tally = {}; l.forEach(x => { const t = T(x); if (t) tally[t.lvl] = (tally[t.lvl] || 0) + 1; });
   const gTally = {}; l.forEach(x => { if (x.g) gTally[x.g[0]] = (gTally[x.g[0]] || 0) + 1; });
   // how many of each grade (usefulness) or rarity tier (rarity), as tiles under the head
@@ -7134,7 +7498,7 @@ function renderRare() {
        [l.filter(x => !T(x)).length, `<span class="ev-rar r0" style="--g:var(--fg-50)"><span class="w">Common</span></span>`, "Common", "var(--fg-50)"]];
   const sum = l.length ? `<span class="rk-tot"><b>${l.length}</b>${l.length === 1 ? "echo" : "echoes"}</span>${sumL.filter(([n]) => n).map(([n, chip, name, col], j) =>
     `<span class="rk-st" style="--d:${j * 40}ms;--gc:${col}" data-tip="${n} of ${l.length} (${Math.round(n / l.length * 100)}%) ${n === 1 ? "is" : "are"} ${name}${name === "Common" ? " (under 1 in 100)" : ""}${U || FT ? " for whoever wears them" : ""}">${chip}<b>${n}</b><i style="--w:${(n / l.length * 100).toFixed(1)}%"></i></span>`).join("")}` : "";
-  const filter = owners.length > 1 ? csel('id="rkWho"', [["", "All resonators"], ...owners.map(([k, I]) => [k, I.name])], rare.who,
+  const filter = owners.length > 1 ? csel(`id="${px}rkWho"`, [["", "All resonators"], ...owners.map(([k, I]) => { const w = (all.find(x => x.key === k) || {}).who; return [k, I.name + (w ? DOT + olName(w) : "")]; })], rare.who,
     { icon: k => k ? ICONS[pic(owners.find(o => o[0] === k)[1])] || "" : "", cls: "rk-who-sel" }) : "";
   const fvS = (k, v) => /F$/.test(k) ? fmt(Math.round(num(v))) : (+num(v).toFixed(1)) + "%";
   const tierOf = (k, v) => { const R = ROLLS[k]; if (!R || !(v > 0)) return 0; let bi = 0; R.forEach((x, j) => { if (Math.abs(x - v) < Math.abs(R[bi] - v)) bi = j; }); return simTier({ k, i: bi, L: R.length }); };
@@ -7143,42 +7507,45 @@ function renderRare() {
   const slot = x => { const xi = echoByName(x.q.echo), si = setIconSrc(x.q.set);
     return `<span class="bd-slot ${xi ? "has" : ""}"${echoTip(x.q)}>${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">?</span>`}<span class="cost">${x.q.cost}</span>${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</span>`; };
   const ename = x => { const xi = echoByName(x.q.echo); return esc(xi ? xi.n : "Cost " + x.q.cost + " echo"); };
-  const who = x => `<span class="rk-who">${avatar(pic(x.I), x.I.q)}<span>${esc(x.I.name)}</span></span>`;
+  const who = x => `<span class="rk-who">${avatar(pic(x.I), x.I.q)}<span>${esc(x.I.name)}</span>${lbTag(x, lw)}</span>`;
   const odds = x => `<span class="rk-odds"><small>1 in</small> ${fmtOdds(R(x).n)}</span>`;
   const pct = x => `<span class="rk-odds" style="color:${x.g ? x.g[1] : "var(--fg-50)"}">${x.g ? gPct(x.g[2]) : 0}<small style="margin:0 0 0 1px">%</small></span>`;
   const big = x => U ? pct(x) : odds(x);
   const glow = x => { if (U) return !x.g ? "" : x.g[0] === "Divine" ? " my" : x.g[0] === "Godly" ? " ur" : ""; const t = T(x); return t && t.lvl >= 5 ? " my" : t && t.lvl >= 4 ? " ur" : ""; };
   const MED = ["var(--five)", "var(--four)", "var(--three)"];
   const pod = l.length >= 3 ? l.slice(0, 3) : [];
-  const podium = pod.length ? `<div class="rk-pod">${pod.map((x, j) => `<div class="rk-card p${j + 1}${glow(x)}" role="button" tabindex="0" data-rk="${esc(x.key)}|${x.i}" style="--m:${MED[j]}" title="Open ${esc(x.I.name)}'s build">
+  const podium = pod.length ? `<div class="rk-pod">${pod.map((x, j) => `<div class="rk-card p${j + 1}${glow(x)}" ${lbAct(x, `data-rk="${esc(x.key)}|${x.i}"`)} style="--m:${MED[j]}">
       <span class="rk-medal">${j + 1}</span>${slot(x)}
       <span class="rk-name"><b>${ename(x)}</b><span>${esc(x.q.set || "No Sonata set")}</span></span>${who(x)}
       ${big(x)}<span class="rk-tags">${U ? gradePill(x.g) : rarChip(R(x)) || `<span class="rk-none">Common</span>`}</span>${subs(x)}</div>`).join("")}</div>` : "";
   const rest = l.slice(pod.length), shown = rare.all ? rest : rest.slice(0, 17);
-  const rows = shown.map((x, j) => `<div class="rk-row${glow(x)}" role="button" tabindex="0" data-rk="${esc(x.key)}|${x.i}" title="Open ${esc(x.I.name)}'s build">
+  const rows = shown.map((x, j) => `<div class="rk-row${glow(x)}" ${lbAct(x, `data-rk="${esc(x.key)}|${x.i}"`)}>
       <span class="rk-n">${j + pod.length + 1}</span>${slot(x)}
       <span class="rk-name"><b>${ename(x)}</b><span>${esc(x.q.set || "No Sonata set")}</span></span>${who(x)}${subs(x)}
       ${U ? `<span class="rk-g">${gradePill(x.g)}${x.g ? `<span class="rk-pct">${gPct(x.g[2])}%</span>` : ""}</span>`
         : `<span class="rk-rar">${rarChip(R(x)) || `<span class="rk-none">Common</span>`}${odds(x)}</span>`}</div>`).join("");
   const more = rest.length > shown.length ? `<button class="btn-sm rk-more" data-rkall>Show all ${l.length}</button>` : rare.all && rest.length > 17 ? `<button class="btn-sm rk-more" data-rkall>Show top 20</button>` : "";
-  box.innerHTML = `<div class="panel-head ph3"><h2 class="hq">Best echoes${qi(help)}</h2>${segSw("rkSort", [["use", "By usefulness"], ["rare", "By rarity"]], rare.by, "data-rkby")}<div class="ev-right">${scope("rk", rare.sc, U)}</div></div>
+  box.innerHTML = `<div class="panel-head ph3"><h2 class="hq">Best echoes${qi(help)}</h2>${segSw(px + "rkSort", [["use", "By usefulness"], ["rare", "By rarity"]], rare.by, "data-rkby")}<div class="ev-right">${LB ? lbSw(px + "rk") : ""}${scope("rk", rare.sc, U, px)}</div></div>
     ${sum || filter ? `<div class="rk-sum">${sum}${filter ? `<span class="rk-fl">${filter}</span>` : ""}</div>` : ""}${l.length ? podium + (rows ? `<div class="rk-list">${rows}</div>` : "") + more
-      : `<div class="empty" style="text-align:center">No echoes with substats yet. Open a character from Collection and fill in their echoes: they show up here.</div>`}`;
+      : `<div class="empty" style="text-align:center">${lw === "friends" ? olLbEmpty() : "No echoes with substats yet. Open a character from Collection and fill in their echoes: they show up here."}</div>`}`;
   segGo(box);
 }
-$("ecRare").addEventListener("change", e => { if (e.target.id === "rkWho") { rare.who = e.target.value; rare.all = false; renderRare(); popIn($("ecRare").querySelectorAll(".rk-card, .rk-row")); } });
-$("ecRare").addEventListener("click", e => {
-  const sc = e.target.closest("[data-rksc]");
-  if (sc) { if (rare.sc !== sc.dataset.rksc) { rare.sc = sc.dataset.rksc; store.set("wuwa.rkScope", rare.sc); renderRare(); popIn($("ecRare").querySelectorAll(".rk-card, .rk-row")); } return; }
-  const sb = e.target.closest("[data-rkby]");
-  if (sb) { if (rare.by !== sb.dataset.rkby) { rare.by = sb.dataset.rkby; store.set("wuwa.rkSort", rare.by); renderRare(); popIn($("ecRare").querySelectorAll(".rk-card, .rk-row")); } return; }
-  if (e.target.closest("[data-rkall]")) { rare.all = !rare.all; renderRare(); if (rare.all) popIn($("ecRare").querySelectorAll(".rk-row")); return; }
-  const c = e.target.closest("[data-rk]"); if (!c) return;
-  const [key, i] = c.dataset.rk.split("|");
-  bld.key = key; bld.b = null; bld.slot = +i; bld.flash = +i;
-  location.hash = "#build/" + key;
+["ecRare", "lbRare"].forEach(id => {
+  $(id).addEventListener("change", e => { if (/rkWho$/.test(e.target.id)) { rare.who = e.target.value; rare.all = false; renderRare(id); popIn($(id).querySelectorAll(".rk-card, .rk-row")); } });
+  $(id).addEventListener("click", e => {
+    if (lbGo(e, () => renderRare(id), id, ".rk-card, .rk-row")) return;
+    const sc = e.target.closest("[data-rksc]");
+    if (sc) { if (rare.sc !== sc.dataset.rksc) { rare.sc = sc.dataset.rksc; store.set("wuwa.rkScope", rare.sc); renderRare(id); popIn($(id).querySelectorAll(".rk-card, .rk-row")); } return; }
+    const sb = e.target.closest("[data-rkby]");
+    if (sb) { if (rare.by !== sb.dataset.rkby) { rare.by = sb.dataset.rkby; store.set("wuwa.rkSort", rare.by); renderRare(id); popIn($(id).querySelectorAll(".rk-card, .rk-row")); } return; }
+    if (e.target.closest("[data-rkall]")) { rare.all = !rare.all; renderRare(id); if (rare.all) popIn($(id).querySelectorAll(".rk-row")); return; }
+    const c = e.target.closest("[data-rk]"); if (!c) return;
+    const [key, i] = c.dataset.rk.split("|");
+    bld.key = key; bld.b = null; bld.slot = +i; bld.flash = +i;
+    location.hash = "#build/" + key;
+  });
+  $(id).addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-rk]")) { e.preventDefault(); e.target.click(); } });
 });
-$("ecRare").addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-rk]")) { e.preventDefault(); e.target.click(); } });
 function setPath(obj, path, val) {
   const p = path.split(".");
   let o = obj;
@@ -7216,10 +7583,8 @@ function onEchoInput(e) {
   ecSave();
   if (t.dataset.re) renderEchoes(); else renderEchoOut();
 }
-$("view-echoes").addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-simtop]")) { e.preventDefault(); e.target.click(); } });
-$("view-echoes").addEventListener("input", e => { if (e.target.tagName === "INPUT") onEchoInput(e); });
-$("view-echoes").addEventListener("change", e => { if (e.target.classList && e.target.classList.contains("cs")) onEchoInput(e); });
-$("view-echoes").addEventListener("click", e => {
+$("ecSimBox").addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-simtop]")) { e.preventDefault(); e.target.click(); } });
+$("ecSimBox").addEventListener("click", e => {
   if (e.target.closest("[data-tune]")) { simTune(); return; }
   const stp = e.target.closest("[data-simtop]");
   if (stp) {
@@ -7230,7 +7595,11 @@ $("view-echoes").addEventListener("click", e => {
     return;
   }
   const sr = e.target.closest("[data-simreset]");
-  if (sr) { if (armed(sr, "Click again to reset")) { SIM.stats = { n: 0, dc: 0, best: 0, top: 0 }; simSave(); renderSim(); } return; }
+  if (sr) { if (armed(sr, "Click again to reset")) { SIM.stats = { n: 0, dc: 0, best: 0, top: 0 }; simSave(); renderSim(); } }
+});
+$("view-echoes").addEventListener("input", e => { if (e.target.tagName === "INPUT") onEchoInput(e); });
+$("view-echoes").addEventListener("change", e => { if (e.target.classList && e.target.classList.contains("cs")) onEchoInput(e); });
+$("view-echoes").addEventListener("click", e => {
   const cl = e.target.closest("[data-clear]");
   if (cl) {   // clears at once; the bar at the bottom can bring it back
     const c = ecChar(), w = cl.dataset.clear, key = ecKey(), old = JSON.stringify(c[w]);
@@ -7346,7 +7715,7 @@ const BUILDS = (() => { try { return JSON.parse(store.get("wuwa.builds") || "{}"
 const BAG = (() => { try { const a = JSON.parse(store.get("wuwa.bag") || "[]"); return Array.isArray(a) ? a.filter(q => q && SECOND[q.cost] && Array.isArray(q.subs)).map(fixVals) : []; } catch (e) { return []; } })();
 const bagSave = () => store.set("wuwa.bag", JSON.stringify(BAG));
 Object.values(BUILDS).forEach(b => ((b && b.echoes) || []).forEach(fixVals));
-const buildSave = () => store.set("wuwa.builds", JSON.stringify(BUILDS));
+const buildSave = () => { store.set("wuwa.builds", JSON.stringify(BUILDS)); olQueue(); };
 if (Object.values(BUILDS).map(b => ((b && b.echoes) || []).map(dedupeSubs).some(Boolean)).some(Boolean)) buildSave();
 const bld = { key: "", b: null, safe: true, flash: null, edit: false };
 function newBuild(name) {
@@ -8367,6 +8736,7 @@ function renderBuild() {
   }
   const b = bld.b, I = buildInfo();
   $("bdTitle").textContent = I.name;
+  olShareBtn();
   // Rover: which element this build is for, and the look used on the card
   const rv = roverName(bld.key), mR = snapMotion($("bdRover"));
   $("bdRover").innerHTML = rv ? `<div class="pills">${roverEls().map(e => `<button class="pill${roverKey(e) === bld.key ? " on" : ""}" data-rel="${roverKey(e)}">${typeIcon(e) ? `<img class="el-ico" src="${esc(typeIcon(e))}" alt="">` : `<i class="el-dot" style="background:${EL_COLOR[e] || "var(--fg-50)"}"></i>`}${e}</button>`).join("")}</div>
@@ -9493,8 +9863,8 @@ function homeWelcome() {
       ${step(diskOk, 3, "Save to this PC", "Your builds, Collection edits and settings are also written to saved.js in the wuwa-data folder, so clearing the browser's data loses nothing. Works in any browser.\n\nIt starts on its own when you open the app with run-wuwa.bat. Opened the page another way? Click Save to PC: your browser asks whether to open WuWa Companion the first time.",
         diskOk ? `<p>Saving to the wuwa-data folder.</p>` : `<p>Starts on its own with run-wuwa.bat.</p><button class="btn-sm" type="button" data-hm-disk>Save to PC</button>`)}
       ${step(!!store.get("wuwa.theme"), 4, "Pick a theme", "", TS ? `<div class="hm-sws">${TS.T.map(t => `<button type="button" class="hm-sw${t[0] === th ? " on" : ""}" data-theme="${esc(t[0])}" title="${esc(t[1])}" aria-label="${esc(t[1])}"><img src="${TS.swatch(t[0])}" alt=""></button>`).join("")}</div>` : "")}
-      ${step(false, 5, "From another PC?", "A backup is one file with every profile's builds, Collection edits, plans, Inventory and settings. Make it on the PC you used before: open your profile menu (top right), then Manage profiles, then Download backup. Copy that file over, then restore it here. Your pulls don't need it: they come from the game.",
-        `<p>On your old PC: your profile menu &rsaquo; <b>Manage profiles</b> &rsaquo; <b>Download backup</b>. Then restore that file here.</p><button class="btn-sm" type="button" data-bk-in>Restore a backup</button>`)}
+      ${step(false, 5, "From another PC?", "A backup is one file with every profile's builds, Collection edits, plans, Inventory and settings. Make it on the PC you used before: open your profile menu (top right), then Settings, then Download backup. Copy that file over, then restore it here. Your pulls don't need it: they come from the game.",
+        `<p>On your old PC: your profile menu &rsaquo; <b>Settings</b> &rsaquo; <b>Download backup</b>. Then restore that file here.</p><button class="btn-sm" type="button" data-bk-in>Restore a backup</button>`)}
     </div></div>`;
 }
 function homeWelcomeSync() {
@@ -9617,7 +9987,7 @@ function debugInfo() {
     "Browser: " + navigator.userAgent,
     "Opened from: " + (location.protocol === "file:" ? "file on the PC" : location.protocol),
     "Page: " + state.view + " | theme " + (document.documentElement.dataset.theme || "?") + " | server " + (store.get("wuwa.server") || "?"),
-    "Profiles: " + P.list.length + " | pulls shown: " + pulls + " | Save to PC: " + (disk.state || "off") + (hp.ok ? " (helper)" : disk.h ? " (folder)" : "") + (upd.on ? " | updating" : ""),
+    "Profiles: " + P.list.length + " | pulls shown: " + pulls + " | Save to PC: " + (disk.state || "off") + (hp.ok ? " (helper)" : disk.h ? " (folder)" : "") + " | Friends: " + (ol.s ? (ol.me ? "signed in" : "signed in, no profile") : ol.wait ? "signing in" : "signed out") + (upd.on ? " | updating" : ""),
     "Stored: " + (keys.sort().join(", ") || "nothing"),
     "Recent page errors:" + (L.length ? "" : " none"),
     ...L.slice(-20).map(x => "  " + when(x.t) + " [" + x.k + "]" + (x.n > 1 ? " x" + x.n : "") + " " + x.m)
@@ -9638,7 +10008,7 @@ document.addEventListener("click", e => {
 
 // ================================================================== page tabs
 // ================================================================== Extras: WuWa Wrapped, Convene Simulator, Achievements
-const EX_TABS = [["wrap", "WuWa Wrapped"], ["sim", "Convene Simulator"], ["ach", "Achievements"]];
+const EX_TABS = [["wrap", "WuWa Wrapped"], ["sim", "Convene Simulator"], ["tune", "Tuning Simulator"], ["ach", "Achievements"]];
 const ex = { t: EX_TABS.some(x => x[0] === store.get("wuwa.exTab")) ? store.get("wuwa.exTab") : "wrap", y: "", sig: "" };
 const pickOne = l => l[Math.floor(Math.random() * l.length)];
 const byTime = (a, b) => a.t < b.t ? -1 : a.t > b.t ? 1 : a.type - b.type || a.idx - b.idx;
@@ -9647,15 +10017,20 @@ const portrait = n => { const a = ART[n] || ICONS[n]; return a ? (DATA && DATA.t
 const ex3 = n => n.length > 1 ? n.slice(0, -1).join(", ") + " and " + n[n.length - 1] : n[0] || "";
 function exGo(t) {
   if (ex.t === t) return;
-  ex.t = t; store.set("wuwa.exTab", t); renderExtras(true);
+  ex.t = t; store.set("wuwa.exTab", t); renderExtras(true); navMark(); moveInk();
 }
 function renderExtras(fresh) {
   const box = $("exBody"); if (!box) return;
   $("exTabs").querySelectorAll(".pill").forEach(b => b.classList.toggle("on", b.dataset.t === ex.t));
+  const EXH = { wrap: ["WuWa Wrapped", "Your year in WuWa: pulls, luck and favourites."], sim: ["Convene Simulator", "Pull on any banner for free, with the real odds."],
+    tune: ["Tuning Simulator", "Tune echoes for free and see how the rolls land."], ach: ["Achievements", "Milestones from your pulls, builds and collection."] }[ex.t] || ["Extras", ""];
+  $("exH").textContent = EXH[0]; $("exSub").textContent = EXH[1];
   const sig = ex.t + "|" + ex.y + "|" + allRows.length;
   fresh = fresh || ex.sig !== sig; ex.sig = sig;
   if (ex.t !== "ach") ach.fresh = null;
-  if (ex.t === "sim") renderConv(fresh); else if (ex.t === "ach") renderAch(fresh); else renderWrap(fresh);
+  $("exBody").hidden = ex.t === "tune"; $("ecSimBox").hidden = ex.t !== "tune";
+  if (ex.t === "tune") { renderSim(); if (fresh) popIn(document.querySelectorAll("#ecSimBox > *")); }
+  else if (ex.t === "sim") renderConv(fresh); else if (ex.t === "ach") renderAch(fresh); else renderWrap(fresh);
   achDot();
 }
 
@@ -10035,49 +10410,151 @@ function achDot() {
   _achT = setTimeout(() => {
     let n = 0; try { const s = new Set(achSeen()); n = achList().filter(a => a.on && !s.has(a.id)).length; } catch (e) { }
     if (state.view === "extras" && ex.t === "ach") n = 0;
-    const a = document.querySelector('.nav a[data-view="extras"]'); if (a) a.classList.toggle("upd", n > 0);
+    navDot.ach = n > 0; navDots();
     const p = $("exTabs") && $("exTabs").querySelector('[data-t="ach"]'); if (p) p.classList.toggle("dot", n > 0);
   }, 400);
 }
 $("exTabs").querySelectorAll(".pill").forEach(b => b.onclick = () => exGo(b.dataset.t));
-// the Extras link in the top bar opens a menu of its tabs, like Echoes
-(() => {
-  const a = document.querySelector('.nav a[data-view="extras"]'), pop = $("exNavPop");
-  if (!a || !pop) return;
-  pop.innerHTML = EX_TABS.map(([t, l]) => `<button type="button" class="np-it" role="menuitem" data-xt="${t}">${esc(l)}</button>`).join("");
-  let t = 0;
-  const isOpen = () => pop.classList.contains("open");
-  const open = () => {
-    clearTimeout(t);
-    pop.querySelectorAll(".np-it").forEach(b => b.classList.toggle("on", state.view === "extras" && b.dataset.xt === ex.t));
-    const r = a.getBoundingClientRect();
-    pop.style.top = Math.round(r.bottom + 4) + "px";
-    pop.style.left = Math.round(Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, r.left))) + "px";
-    pop.classList.add("open"); a.classList.add("dd-open"); a.setAttribute("aria-expanded", "true");
+// ---------- the top bar: Home and three groups (Convene, Resonators, Community). Each group opens a menu of its pages,
+// so new pages go into a menu and the bar never grows. Pages keep their own addresses (#tracker, #echoes/best...).
+const NI = p => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const NAV_IC = {
+  tracker: '<path d="M4 19.5V5M4 19.5h16"/><path d="m7.5 15 3.5-4 3 2.5 5-6"/>',
+  planner: '<rect x="4" y="2.5" width="16" height="19" rx="2"/><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16.5h.01M12 16.5h.01M16 16.5h.01"/>',
+  sim: '<path d="M12 3.5c.6 3.6 2.9 5.9 6.5 6.5-3.6.6-5.9 2.9-6.5 6.5-.6-3.6-2.9-5.9-6.5-6.5 3.6-.6 5.9-2.9 6.5-6.5Z"/><path d="M19 15.5c.25 1.5 1 2.25 2.5 2.5-1.5.25-2.25 1-2.5 2.5-.25-1.5-1-2.25-2.5-2.5 1.5-.25 2.25-1 2.5-2.5Z"/>',
+  wrap: '<rect x="3.5" y="8.5" width="17" height="12" rx="1.5"/><path d="M2.5 8.5h19M12 8.5v12"/><path d="M12 8.5C10 4 6 4 6.5 6.5S12 8.5 12 8.5ZM12 8.5c2-4.5 6-4.5 5.5-2S12 8.5 12 8.5Z"/>',
+  collection: '<rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/>',
+  teams: '<circle cx="8" cy="9" r="4"/><circle cx="16" cy="9" r="4"/><circle cx="12" cy="15.5" r="4"/>',
+  ach: '<circle cx="12" cy="9" r="5.5"/><path d="m8.5 13.5-1.5 7.5 5-2.5 5 2.5-1.5-7.5"/>',
+  best: '<path d="M8 21h8M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0Z"/><path d="M7 6H4.5v1.5A3.5 3.5 0 0 0 8 11M17 6h2.5v1.5A3.5 3.5 0 0 1 16 11"/>',
+  rare: '<path d="M6.5 3.5h11l3.5 5-9 12-9-12Z"/><path d="M3 8.5h18M9.5 3.5 8 8.5l4 12 4-12-1.5-5"/>',
+  swap: '<path d="M4 8h13.5M14 4.5 17.5 8 14 11.5M20 16H6.5M10 12.5 6.5 16l3.5 3.5"/>',
+  find: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+  td: '<path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7Z"/><path d="M12 7.5 16 10v4.5L12 17l-4-2.5V10Z"/>',
+  tune: '<path d="M5 3.5v17M12 3.5v17M19 3.5v17"/><circle cx="5" cy="14" r="2.2" fill="var(--card)"/><circle cx="12" cy="8" r="2.2" fill="var(--card)"/><circle cx="19" cy="15.5" r="2.2" fill="var(--card)"/>',
+  lb: '<path d="M8 21h8M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0Z"/><path d="M7 6H4.5v1.5A3.5 3.5 0 0 0 8 11M17 6h2.5v1.5A3.5 3.5 0 0 1 16 11"/>',
+  lbx: '<path d="M4 20.5h16"/><rect x="4.5" y="12" width="4" height="8.5" rx="1"/><rect x="10" y="7" width="4" height="13.5" rx="1"/><rect x="15.5" y="14.5" width="4" height="6" rx="1"/>',
+  friends: '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9" r="2.6"/><path d="M15.8 14.6c2.4-.3 4.3 1.2 4.8 4.4"/>'
+};
+const ecLbl = t => { const b = $("ecTabs") && $("ecTabs").querySelector(`[data-t="${t}"]`); return b ? b.textContent : t; };
+const exOn = t => () => state.view === "extras" && ex.t === t;
+const ecOn = t => () => state.view === "echoes" && ecTab.t === t;
+const NAV_GROUPS = {
+  convene: { label: "Convene", cols: [["", [
+    { go: "#tracker", t: "Pull Tracker", d: "Pity, luck and every pull", ic: "tracker", on: () => state.view === "tracker" },
+    { go: "#planner", t: "Pull Planner", d: "Plan your Astrites, see your odds", ic: "planner", on: () => state.view === "planner" },
+    { go: "#extras/sim", t: "Convene Simulator", d: "Pull for free with the real odds", ic: "sim", on: exOn("sim") },
+    { go: "#extras/wrap", t: "WuWa Wrapped", d: "Your year of pulls and luck", ic: "wrap", on: exOn("wrap") }]]] },
+  res: { label: "Resonators", wide: true, cols: [
+    ["Roster", [
+      { go: "#collection", t: "Collection", d: "Your resonators and weapons", ic: "collection", on: () => state.view === "collection" || state.view === "build" },
+      { go: "#teams", t: "Teams", d: "Who to build next, and your teams", ic: "teams", on: () => state.view === "teams" },
+      { go: "#extras/ach", t: "Achievements", d: "Milestones you've unlocked", ic: "ach", on: exOn("ach"), dot: () => navDot.ach }]],
+    ["Builds", [
+      { go: "#echoes/best", t: () => ecLbl("best"), d: "Every build graded", ic: "best", on: ecOn("best") },
+      { go: "#echoes/rare", t: () => ecLbl("rare"), d: "Your rarest echo rolls", ic: "rare", on: ecOn("rare") },
+      { go: "#echoes/swap", t: () => ecLbl("swap"), d: "Is that echo an upgrade?", ic: "swap", on: ecOn("swap") },
+      { go: "#echoes/find", t: () => ecLbl("find"), d: "Better echoes you already own", ic: "find", on: ecOn("find") },
+      { go: "#echoes/td", t: () => ecLbl("td"), d: "What to feed the Transducer", ic: "td", on: ecOn("td") },
+      { go: "#echoes/bag", t: "Bag", d: "Echoes you aren't wearing", ic: "bag", on: ecOn("bag"), n: () => BAG.length },
+      { go: "#extras/tune", t: "Tuning Simulator", d: "Tune echoes for free", ic: "tune", on: exOn("tune") }]]] },
+  com: { label: "Community", cols: [["", [
+    { go: "#leaderboard", t: "Leaderboard", d: "Builds and echoes, ranked", ic: "lbx", on: () => state.view === "leaderboard" },
+    { act: () => openOl(), t: "Friends", d: "Add friends and answer requests", ic: "friends", on: () => false, n: () => navDot.fr, hot: true }]]] }
+};
+// which group the page you're on belongs to (its link is underlined)
+function navGroupOf() {
+  const v = state.view;
+  if (v === "tracker" || v === "planner") return "convene";
+  if (v === "extras") return ex.t === "sim" || ex.t === "wrap" ? "convene" : "res";
+  if (v === "collection" || v === "build" || v === "teams" || v === "echoes") return "res";
+  if (v === "leaderboard") return "com";
+  return "home";
+}
+function navMark() {
+  const g = navGroupOf();
+  document.querySelectorAll(".nav a[data-nav]").forEach(a => a.classList.toggle("on", a.dataset.nav === g));
+}
+// little dots on a group while something inside is new (an achievement, a friend request)
+var navDot = { ach: false, fr: 0 };   // var: the profile button sets it before this line runs
+function navDots() {
+  const set = (g, on) => { const a = document.querySelector(`.nav a[data-nav="${g}"]`); if (a) a.classList.toggle("upd", !!on); };
+  set("res", navDot.ach); set("com", navDot.fr > 0);
+}
+var navPop = { g: "", by: "", t: 0 };
+function navMenuHtml(g) {
+  const G = NAV_GROUPS[g]; let i = 0;
+  const val = v => typeof v === "function" ? v() : v;
+  const item = x => {
+    const n = x.n ? val(x.n) : 0, on = x.on();
+    return `<button type="button" class="np-r${on ? " on" : ""}" role="menuitem" style="--i:${i++}" ${x.go ? `data-go="${x.go}"` : `data-act="${g}:${esc(val(x.t))}"`}${on ? ' aria-current="page"' : ""}>
+      <span class="np-ic">${x.ic === "bag" ? BAG_SVG : NI(NAV_IC[x.ic])}</span>
+      <span class="np-tx"><b>${esc(val(x.t))}${x.dot && x.dot() ? '<i class="np-d"></i>' : ""}</b><small>${esc(x.d)}</small></span>
+      ${n ? `<em class="np-n${x.hot ? " hot" : ""}">${n}</em>` : ""}</button>`;
   };
-  const close = (d = 140) => { clearTimeout(t); t = setTimeout(() => { pop.classList.remove("open"); a.classList.remove("dd-open"); a.setAttribute("aria-expanded", "false"); }, d); };
-  a.setAttribute("aria-haspopup", "menu"); a.setAttribute("aria-expanded", "false");
-  a.addEventListener("mouseenter", open); a.addEventListener("mouseleave", () => close());
-  pop.addEventListener("mouseenter", () => clearTimeout(t)); pop.addEventListener("mouseleave", () => close());
-  a.addEventListener("click", () => close(0));
-  a.addEventListener("keydown", e => {
-    if (e.key === "ArrowDown") { e.preventDefault(); open(); pop.querySelector(".np-it").focus(); }
-    else if (e.key === "Escape") close(0);
+  return `<div class="np-cols${G.cols.length > 1 ? " two" : ""}">${G.cols.map(([h, L]) => `<div class="np-col">${h ? `<div class="np-h">${h}</div>` : ""}${L.map(item).join("")}</div>`).join("")}</div>`;
+}
+function navOpen(a, by) {
+  const pop = $("navPop"), g = a.dataset.nav; clearTimeout(navPop.t);
+  if (navPop.g && navPop.g !== g) { const o = document.querySelector(`.nav a[data-nav="${navPop.g}"]`); if (o) { o.classList.remove("dd-open"); o.setAttribute("aria-expanded", "false"); } }
+  const same = navPop.g === g && pop.classList.contains("open");
+  navPop.g = g; navPop.by = by === "hover" && same ? navPop.by : by;
+  if (!same) {
+    pop.innerHTML = navMenuHtml(g); pop.classList.toggle("wide", !!NAV_GROUPS[g].wide); pop.setAttribute("aria-label", NAV_GROUPS[g].label);
+    if (!REDUCED) replayClass(pop, "fresh");
+  }
+  const r = a.getBoundingClientRect();
+  pop.style.top = Math.round(r.bottom + 6) + "px";
+  pop.style.maxHeight = Math.max(200, innerHeight - r.bottom - 18) + "px";
+  pop.style.left = Math.round(Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, r.left + r.width / 2 - pop.offsetWidth / 2))) + "px";
+  pop.classList.add("open"); a.classList.add("dd-open"); a.setAttribute("aria-expanded", "true");
+}
+function navClose(d = 140) {
+  clearTimeout(navPop.t);
+  navPop.t = setTimeout(() => {
+    $("navPop").classList.remove("open");
+    document.querySelectorAll(".nav a.dd-open").forEach(a => { a.classList.remove("dd-open"); a.setAttribute("aria-expanded", "false"); });
+    navPop.g = ""; navPop.by = "";
+  }, d);
+}
+(() => {
+  const pop = $("navPop"), FINE = matchMedia("(hover:hover) and (pointer:fine)");
+  document.querySelectorAll(".nav a[data-grp]").forEach(a => {
+    a.setAttribute("aria-haspopup", "menu"); a.setAttribute("aria-expanded", "false"); a.setAttribute("role", "button");
+    a.addEventListener("mouseenter", () => { if (FINE.matches) navOpen(a, "hover"); });
+    a.addEventListener("mouseleave", () => { if (navPop.by === "hover") navClose(); });
+    a.addEventListener("click", e => {
+      e.preventDefault();
+      const open = pop.classList.contains("open") && navPop.g === a.dataset.nav;
+      if (open && navPop.by === "click") { navClose(0); return; }
+      navOpen(a, "click");
+      if (e.detail === 0) { const f = pop.querySelector(".np-r"); if (f) f.focus(); }   // opened from the keyboard
+    });
+    a.addEventListener("keydown", e => {
+      if (e.key === "ArrowDown") { e.preventDefault(); navOpen(a, "click"); const f = pop.querySelector(".np-r"); if (f) f.focus(); }
+      else if (e.key === "Escape") navClose(0);
+    });
   });
+  pop.addEventListener("mouseenter", () => clearTimeout(navPop.t));
+  pop.addEventListener("mouseleave", () => { if (navPop.by === "hover") navClose(); });
   pop.addEventListener("keydown", e => {
-    const L = [...pop.querySelectorAll(".np-it")], i = L.indexOf(document.activeElement);
+    const L = [...pop.querySelectorAll(".np-r")], i = L.indexOf(document.activeElement);
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); L[(i + (e.key === "ArrowDown" ? 1 : L.length - 1)) % L.length].focus(); }
-    else if (e.key === "Escape" || e.key === "Tab") { close(0); a.focus(); if (e.key === "Tab") e.preventDefault(); }
+    else if (e.key === "Escape" || e.key === "Tab") {
+      const a = document.querySelector(`.nav a[data-nav="${navPop.g}"]`); navClose(0); if (a) a.focus(); if (e.key === "Tab") e.preventDefault();
+    }
   });
-  pop.addEventListener("focusout", e => { if (!pop.contains(e.relatedTarget)) close(0); });
+  pop.addEventListener("focusout", e => { if (e.relatedTarget && !pop.contains(e.relatedTarget) && !e.relatedTarget.closest(".nav a[data-grp]")) navClose(0); });
   pop.addEventListener("click", e => {
-    const b = e.target.closest("[data-xt]"); if (!b) return;
-    close(0);
-    if (state.view === "extras") { exGo(b.dataset.xt); scrollTo({ top: 0, behavior: REDUCED ? "auto" : "smooth" }); }
-    else location.hash = "#extras/" + b.dataset.xt;
+    const b = e.target.closest(".np-r"); if (!b) return;
+    navClose(0);
+    if (b.dataset.act) { const [g, t] = b.dataset.act.split(":"); const x = NAV_GROUPS[g].cols.flatMap(c => c[1]).find(y => (typeof y.t === "function" ? y.t() : y.t) === t); if (x) x.act(); return; }
+    if (location.hash === b.dataset.go) { scrollTo({ top: 0, behavior: REDUCED ? "auto" : "smooth" }); return; }
+    location.hash = b.dataset.go;
   });
-  addEventListener("scroll", () => { if (isOpen()) close(0); }, { passive: true });
-  addEventListener("resize", () => { if (isOpen()) close(0); });
+  document.addEventListener("pointerdown", e => { if (pop.classList.contains("open") && !pop.contains(e.target) && !e.target.closest(".nav a[data-grp]")) navClose(0); });
+  addEventListener("scroll", () => { if (pop.classList.contains("open") && navPop.by === "hover") navClose(0); }, { passive: true });
+  addEventListener("resize", () => { if (pop.classList.contains("open")) navClose(0); });
 })();
 // ================================================================== Quick search (Ctrl+K or /): jump to any page, tab, resonator or weapon
 const QS_SVG = {
@@ -10099,8 +10576,9 @@ function qsIndex() {
   page("Inventory", "Collection: Astrites, Lunite, Tides and Corals", hash("#collection/inv"), "astrite lunite coral tides currency");
   $("ecTabs").querySelectorAll(".pill").forEach(b => page(b.textContent, "Echoes", hash("#echoes/" + b.dataset.t), "echoes"));
   page("Bag", "Echoes you own but aren't wearing", hash("#echoes/bag"), "echoes bag spare");
+  page("Leaderboard", "Your builds and echoes ranked with your friends'", hash("#leaderboard"), "leaderboard friends ranking best builds echoes");
   page("Teams", "Focus next and your teams", hash("#teams"), "team comps");
-  EX_TABS.forEach(([t, l]) => page(l, "Extras", hash("#extras/" + t), "extras fun"));
+  EX_TABS.forEach(([t, l]) => page(l, t === "sim" || t === "wrap" ? "Convene" : "Resonators", hash("#extras/" + t), "extras fun"));
   L.push({ t: "Convene \u00d710", s: "Convene Simulator", k: "Action", ic: "act", kw: "simulator pull gacha ten", go: () => { location.hash = "#extras/sim"; setTimeout(() => simPull(10), 120); } });
   L.push({ t: "Compare builds", s: "Two builds side by side", k: "Action", ic: "act", kw: "compare versus vs side by side setup snapshot", go: () => vsOpen(state.view === "build" ? bld.key : "") });
   L.push({ t: "Echoes from screenshots", s: "Paste, drop or pick them", k: "Action", ic: "act", kw: "import ocr screenshot picture echo bag", go: () => eiOpen(null, state.view === "build" && bld.edit ? "build" : "bag") });
@@ -10192,6 +10670,13 @@ const WN_ICON = {
   fix: wnSvg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>')
 };
 const WHATS_NEW = [
+  { v: "1.5.0", items: [
+    ["Friends", "Sign in with Google (it's optional) and add friends by their username. Only the builds you choose are shared, and only with friends you've accepted. Find it under Community \u203a Friends.", "", "new"],
+    ["Leaderboard", "Your best builds and rarest echoes ranked together with your friends'. Switch between Everyone and Friends. The Echoes page still shows only yours.", "#leaderboard", "new"],
+    ["Settings", "Profile menu \u203a Settings: your avatar, name and theme, your Google account, what you share, the profiles on this PC and backups, all in one window. The pen on your avatar picks a new one.", "", "new"],
+    ["A tidier top bar", "Four links instead of eight: Home, Convene, Resonators and Community. Each opens a menu of its pages with a line about each, and the search box has more room.", "", "imp"],
+    ["Messages that get out of the way", "Status messages appear in the top-right corner and leave by themselves, with a line showing when. Point at one to keep it.", "", "imp"],
+  ] },
   { v: "1.4.6", items: [
     ["Save to PC in every browser", "Your builds, Collection edits, plans and settings are saved to the wuwa-data folder in Firefox too, and Chrome and Edge no longer ask you to pick the folder. A small helper does it: run-wuwa.bat starts it hidden, and it stops by itself a few minutes after you close the page.", "", "new"],
     ["Rarity pill lined up", "In Best Builds, the hover card's rarity pill starts at the left edge like the stats under it.", "#echoes", "fix"],
@@ -10862,12 +11347,13 @@ $("vsModal").addEventListener("change", e => {
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("vsModal").hidden && !document.querySelector(".dd.open")) vsClose(); });
 $("bdVs").addEventListener("click", () => vsOpen(bld.key));
-const VIEWS = ["home", "tracker", "planner", "collection", "echoes", "teams", "extras", "build"];
+const VIEWS = ["home", "tracker", "planner", "collection", "echoes", "leaderboard", "teams", "extras", "build"];
 function renderView() {
   if (state.view === "home") renderHome();
   else if (state.view === "planner") renderPlanner();
   else if (state.view === "collection") renderCollection();
   else if (state.view === "echoes") renderEchoPage();
+  else if (state.view === "leaderboard") renderLb();
   else if (state.view === "teams") renderTeams();
   else if (state.view === "extras") renderExtras();
   else if (state.view === "build") renderBuild();
@@ -10875,6 +11361,7 @@ function renderView() {
 function showView(v) {
   scrollSave();
   let [base, arg, sub] = String(v || "").split("/");
+  if (base === "echoes" && arg === "tune") base = "extras";   // the Tuning Simulator moved to Extras
   if (base === "build") {
     if (arg === "rover") arg = roverKey(roverEls().find(e => BUILDS[roverKey(e)]) || roverEls()[0]);
     if (!arg) base = "collection";
@@ -10885,14 +11372,15 @@ function showView(v) {
   if (state.view !== "extras") ach.fresh = null;
   if (state.view !== "collection" && coll.edit && !collChanged()) { coll.edit = false; coll.snap = null; }
   if (state.view === "collection" && arg === "inv") { coll.kind = "inv"; history.replaceState(null, "", "#collection"); }
-  if (state.view === "echoes" && ["swap", "find", "rare", "best", "td", "bag", "tune"].includes(arg)) {
+  if (state.view === "echoes" && ["swap", "find", "rare", "best", "td", "bag"].includes(arg)) {
     ecTab.t = arg; store.set("wuwa.ecTab", arg); history.replaceState(null, "", "#echoes");
     if (arg === "bag" && sub != null && sub !== "" && !isNaN(+sub)) bag.sel = +sub;
     if (arg === "find" && sub) { sf.hl = decodeURIComponent(sub); sf.who = ""; }
   }
+  if (state.view === "leaderboard" && (arg === "builds" || arg === "echoes")) { lbPage.t = arg; store.set("wuwa.lbTab", arg); history.replaceState(null, "", "#leaderboard"); }
   if (state.view === "extras" && EX_TABS.some(x => x[0] === arg)) { ex.t = arg; store.set("wuwa.exTab", arg); history.replaceState(null, "", "#extras"); }
   document.querySelectorAll(".view").forEach(s => s.classList.toggle("on", s.id === "view-" + state.view));
-  document.querySelectorAll(".nav a").forEach(a => a.classList.toggle("on", a.dataset.view === (state.view === "build" ? "collection" : state.view)));
+  navMark(); navClose(0);
   moveInk(!navInk || !navInk.dataset.ready); if (navInk) navInk.dataset.ready = "1";
   renderView();
   enterView();
@@ -10911,7 +11399,7 @@ function renderAll() {
     $("bootEmpty").innerHTML = `<b>No pulls for ${esc(profLabel(me))} yet${qi(me.uid
       ? `Pulls show up once the tracker has fetched them for UID ${me.uid}: open Convene > History in game on that account, then run the tracker.`
       : "Add this profile's UID (shown in game at the bottom of the screen), then open Convene > History in game on that account and run the tracker. The Collection, Echoes and Teams pages work without pulls: add the resonators you own in Collection > Edit.")}</b>
-      <button class="btn-sm" type="button" data-pf-open>Manage profiles</button>`;
+      <button class="btn-sm" type="button" data-pf-open>Settings</button>`;
   }
   renderHeader(); renderBanners(); renderPanels(); renderRecent(); renderHistPool(); renderHist();
   homeChrome();
@@ -11076,36 +11564,191 @@ $("diskBox").addEventListener("click", e => { if (e.target.closest("#diskBtn")) 
 
 // ---------- profile switcher (top bar) and the Profiles window
 function renderProfBox() {
-  const P = profs(), opts = P.list.map(p => [p.id, profLabel(p)]).concat([["__manage", "Manage profiles"]]);
-  const html = csel('id="prof" title="Profile"', opts, P.cur, { cls: "srv-dd prof-dd" });
+  const P = profs(), nNew = olNew(), me = olMeNow();
+  // signed in: the profile in use shows your username and avatar
+  const opts = P.list.map(p => [p.id, p.id === P.cur && me ? me.username : profLabel(p)]).concat([["__manage", "Settings"]], me ? [["__out", "Sign out"]] : []);
+  const html = csel('id="prof" title="Profile"', opts, P.cur, { cls: "srv-dd prof-dd" + (me ? " has-av" : ""), lead: me ? olBadge(me) : "" });
   if ($("profBox").innerHTML !== html && !$("profBox").querySelector(".dd.open")) $("profBox").innerHTML = html;
+  navDot.fr = nNew; navDots();
 }
 $("profBox").addEventListener("change", e => {
   if (e.target.id !== "prof") return;
   if (e.target.value === "__manage") { $("profBox").innerHTML = ""; renderProfBox(); openProfiles(); }
+  else if (e.target.value === "__friends") { $("profBox").innerHTML = ""; renderProfBox(); openOl(); }
+  else if (e.target.value === "__out") { $("profBox").innerHTML = ""; renderProfBox(); olSignOut(); }
   else profSwitch(e.target.value);
 });
-function renderProfiles() {
-  const P = profs(), many = P.list.length > 1;
-  $("pfHead").innerHTML = "Profiles" + qi("For more than one player on this PC. Each profile shows the pulls of the game account with its UID, and keeps its own settings, Collection edits, builds and plans. When the tracker fetches an account that has no profile yet, one is made for it.");
-  $("pfBody").innerHTML = P.list.map(p => {
-    const n = acctPulls(p.uid), a = acctOf(p.uid), on = p.id === P.cur;
-    return `<div class="pf-row" data-id="${esc(p.id)}">
-      <div class="field"><span>Name</span><input class="inp" type="text" data-pf="name" value="${esc(p.name)}" placeholder="${esc(p.uid ? "UID " + p.uid : "Name")}" maxlength="24" autocomplete="off"></div>
-      <div class="field"><span>UID</span><input class="inp" type="text" data-pf="uid" value="${esc(p.uid)}" placeholder="9 digits" inputmode="numeric" maxlength="12" autocomplete="off"></div>
-      <div class="pf-act">${on ? `<span class="pf-on">In use</span>` : `<button class="btn-sm" type="button" data-pf-use>Use</button>`}${many ? `<button class="btn-sm" type="button" data-pf-del>Delete</button>` : ""}</div>
-      <div class="pf-meta">${a ? fmt(n) + " pulls \u00b7 updated " + esc(a.updated) : p.uid ? "No pulls fetched for this UID yet" : "No UID yet"}</div>
-    </div>`;
-  }).join("") + `<button class="btn-sm pf-add" type="button" id="pfAdd">+ Add profile</button>`
-    + `<div class="pf-bk"><b class="hq">Backup${qi("One file with every profile's settings, builds, Collection edits and plans. Use it to move to another PC, or keep it somewhere safe.\n\nPulls aren't in it: they come from the game, and are kept in the <uid>.json files in wuwa-data.")}</b>
-      <div class="pf-bk-b"><button class="btn-sm" type="button" data-bk-out>Download backup</button><button class="btn-sm" type="button" data-bk-in>Restore backup</button></div></div>`;
+// ================================================================== Settings: your profile, sign-in, privacy, profiles on this PC, backup
+const OUT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>';
+const stI = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ST_IC = {
+  gear: stI('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>'),
+  user: stI('<circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4 4-6 8-6s7.2 2 8 6"/>'),
+  shield: stI('<path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.3 7.5 9.5 4.3-1.2 7.5-4.9 7.5-9.5V6Z"/><path d="m9 12 2 2 4-4"/>'),
+  lock: stI('<rect x="4.5" y="10.5" width="15" height="10.5" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/><path d="M12 15v2"/>'),
+  users: stI('<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9" r="2.6"/><path d="M15.8 14.6c2.4-.3 4.3 1.2 4.8 4.4"/>'),
+  cloud: stI('<path d="M7 18.5a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 8.5a4 4 0 0 1-.5 10Z"/>'),
+  palette: stI('<path d="M12 3a9 9 0 0 0 0 18c1.1 0 1.7-.8 1.7-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.7-1.7H16a5 5 0 0 0 5-5c0-4-4-7.2-9-7.2Z"/><circle cx="7.5" cy="11" r="1.1" fill="currentColor"/><circle cx="10" cy="7.3" r="1.1" fill="currentColor"/><circle cx="14.5" cy="7.3" r="1.1" fill="currentColor"/><circle cx="17" cy="11" r="1.1" fill="currentColor"/>'),
+  pen: stI('<path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17Z"/><path d="m14.5 7.5 3 3"/>'),
+  hash: stI('<path d="M5 9h15M4 15h15M10 3 8 21M16 3l-2 18"/>'),
+  copy: stI('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/>'),
+  check: stI('<path d="m5 12.5 4.5 4.5L19 7.5"/>'),
+  chev: stI('<path d="m9 6 6 6-6 6"/>'),
+  share: stI('<circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.8 7.6-4.4M8.2 13.2l7.6 4.4"/>'),
+  doc: stI('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>'),
+  trash: stI('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>'),
+  down: stI('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'),
+  up: stI('<path d="M12 20V9M7 14l5-5 5 5M5 4h14"/>')
+};
+const ST_TABS = [["profile", "Profile", "user", "Profile Settings", "Update your profile information and preferences"],
+  ["account", "Account Security", "shield", "Account Security", "How you sign in to compare builds with friends"],
+  ["privacy", "Privacy & Data", "lock", "Privacy & Data", "What your friends can see, and your online data"],
+  ["profiles", "Profiles", "users", "Profiles", "Everyone who uses the app on this PC"],
+  ["backup", "Backup", "cloud", "Backup", "Move your data to another PC, or keep a copy safe"]];
+const st = { tab: "profile", d: null, th0: "", err: "", avOpen: false, avQ: "", avBusy: false };
+// the pen on your avatar: pick another one right here (your resonators, like the profile form offers)
+function stAvList() {
+  let cur = ""; try { cur = (ol.me && ol.me.avatar) || ""; } catch (e) { }
+  const own = [...ownedRes().values()].map(x => x.name).filter(n => ICONS[n] || resPic(n)).sort((a, b) => a.localeCompare(b));
+  if (cur && !own.includes(cur)) own.unshift(cur);
+  return { cur, own };
 }
-// confirm window for big, hard-to-undo actions: confirmBox({ title, text, ok }) -> Promise<true | false>
-function confirmBox({ title, text, ok }) {
+function stAvGrid() {
+  const { cur, own } = stAvList(), q = st.avQ.trim().toLowerCase(), l = q ? own.filter(n => n.toLowerCase().includes(q)) : own;
+  const me = ol.me || {};
+  return (q ? "" : `<button type="button" class="st-avo${!cur ? " on" : ""}" data-av-pick="" data-tip="Your initials">${avatar(olName(me), "", { nohc: true })}</button>`)
+    + l.map(n => `<button type="button" class="st-avo${n === cur ? " on" : ""}" data-av-pick="${esc(n)}" data-tip="${esc(n)}">${avatar(n, "", { nohc: true })}</button>`).join("")
+    + (l.length ? "" : `<div class="st-avnone">No resonator called "${esc(st.avQ.trim())}"</div>`);
+}
+function stAvHtml() {
+  return `<div class="st-avq">${ST_IC_SEARCH}<input class="inp" type="text" data-st-avq value="${esc(st.avQ)}" placeholder="Search resonators" autocomplete="off" spellcheck="false" aria-label="Search avatars"></div>
+    <div class="st-avg${st.avBusy ? " busy" : ""}" id="stAvG">${stAvGrid()}</div>`;
+}
+const ST_IC_SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>';
+function stAvToggle(on) {
+  st.avOpen = on; if (on) st.avQ = "";
+  const p = $("stAvPop"), b = document.querySelector("[data-st-av]"); if (!p) return;
+  if (on) { p.innerHTML = stAvHtml(); p.classList.add("open"); setTimeout(() => { const i = p.querySelector("[data-st-avq]"); if (i) i.focus(); }, 30); }
+  else p.classList.remove("open");
+  if (b) b.setAttribute("aria-expanded", on ? "true" : "false");
+}
+async function stAvPick(n) {
+  if (st.avBusy || !ol.s || !ol.me) return;
+  if ((ol.me.avatar || "") === n) { stAvToggle(false); return; }
+  st.avBusy = true; const g = $("stAvG"); if (g) g.classList.add("busy");
+  try {
+    await olFetch("/rest/v1/profiles?id=eq." + encodeURIComponent(ol.s.id), { method: "PATCH", body: { avatar: n || null }, prefer: "return=minimal" });
+    ol.me = Object.assign({}, ol.me, { avatar: n || null }); olPut("olme", ol.me);
+    st.avBusy = false; st.avOpen = false; renderProfiles(); renderProfBox();
+    const a = document.querySelector(".st-avw > .av"); if (a) replayClass(a, "pop");
+    undoBar("Avatar updated", null);
+  } catch (e) {
+    st.avBusy = false; if (g) g.classList.remove("busy");
+    undoBar("Couldn't save your avatar. Check your connection and try again.", null);
+  }
+}
+const stTheme = () => document.documentElement.dataset.theme || "discord";
+function stOnline() { try { return { s: ol.s, me: ol.s ? ol.me : null }; } catch (e) { return { s: null, me: null }; } }
+const stHead = (ic, t, sub) => `<div class="st-ch"><span class="st-ci">${ST_IC[ic]}</span><div><b>${t}</b>${sub ? `<small>${sub}</small>` : ""}</div></div>`;
+function stProfileHtml() {
+  const P = profs(), cur = profCur(P), { s, me } = stOnline(), TS = window.THEME_SW, th = stTheme(), d = st.d;
+  const a = acctOf(d.uid);
+  const av = me ? olAv(me) : `<span class="st-av0">${esc((profLabel(cur)[0] || "?").toUpperCase())}</span>`;
+  const hero = `<div class="st-card st-hero">
+      <div class="st-avw">${av}${me ? `<button class="st-avedit" type="button" data-st-av aria-label="Change your avatar" aria-expanded="${st.avOpen ? "true" : "false"}">${ST_IC.pen}</button>
+        <div class="st-avpop${st.avOpen ? " open" : ""}" id="stAvPop">${st.avOpen ? stAvHtml() : ""}</div>` : ""}</div>
+      <div class="st-hn"><b>${esc(me ? olName(me) : profLabel(cur))}</b><small>${esc(me ? olAt(me) : cur.uid ? "UID " + cur.uid : "This PC")}</small>
+        <span class="st-pill${s ? " on" : ""}"><i></i>${s ? (me ? "Signed in with Google" : "Signed in, no username yet") : "Not signed in"}</span></div>
+      ${me ? `<button class="st-btn" type="button" data-pf-ol="edit">${ST_IC.pen}Edit Profile</button>`
+        : s ? `<button class="st-btn" type="button" data-pf-ol="setup">${ST_IC.pen}Pick a username</button>`
+        : `<button class="ol-g" type="button" data-pf-ol="in">${OL_G}Sign in with Google</button>`}
+    </div>`;
+  const theme = TS ? `<div class="st-card">${stHead("palette", "Theme", "Choose your preferred theme")}
+      <div class="st-ths">${TS.T.map(t => `<button type="button" class="st-th${t[0] === th ? " on" : ""}" data-theme="${esc(t[0])}"><img src="${TS.swatch(t[0])}" alt="">${esc(t[1])}<span class="st-tick">${ST_IC.check}</span></button>`).join("")}</div></div>` : "";
+  const meta = st.err ? `<span class="bad">${esc(st.err)}</span>` : a ? fmt(acctPulls(d.uid)) + " pulls \u00b7 updated " + esc(a.updated) : d.uid ? "No pulls fetched for this UID yet" : "No UID yet";
+  const det = `<div class="st-card">${stHead("user", "Profile Details", "Your name on this PC, and the game account it shows")}
+      <div class="st-fields">
+        <label class="st-f"><span>Name</span><span class="st-inp">${ST_IC.user}<input class="inp" type="text" data-stf="name" value="${esc(d.name)}" placeholder="${esc(d.uid ? "UID " + d.uid : "Name")}" maxlength="24" autocomplete="off"></span></label>
+        <label class="st-f"><span>UID</span><span class="st-inp">${ST_IC.hash}<input class="inp" type="text" data-stf="uid" value="${esc(d.uid)}" placeholder="9 digits" inputmode="numeric" maxlength="12" autocomplete="off">
+          <button class="st-copy" type="button" data-st-copy aria-label="Copy UID" data-tip="Copy UID">${ST_IC.copy}</button></span></label>
+      </div><div class="st-meta" id="stMeta">${meta}</div></div>`;
+  return hero + theme + det;
+}
+function stAccountHtml() {
+  const { s, me } = stOnline();
+  return `<div class="st-card st-row"><span class="st-gl">${OL_G}</span><div class="st-rt"><b>Google</b><small>${s ? (me ? "Signed in as " + esc(olAt(me)) : "Signed in") : "Not signed in"}</small></div>
+      ${s ? `<button class="st-btn" type="button" data-pf-ol="out">${OUT_SVG}Sign out</button>` : `<button class="ol-g" type="button" data-pf-ol="in">${OL_G}Sign in with Google</button>`}</div>
+    <div class="st-card st-row"><span class="st-ci">${ST_IC.lock}</span><div class="st-rt"><b>Your password stays with Google</b><small>The app only keeps a sign-in key on this PC. Signing out removes it.</small></div></div>`;
+}
+function stPrivacyHtml() {
+  const { s, me } = stOnline(), H = olHidden(), ks = Object.keys(BUILDS).filter(k => olHasSubs(BUILDS[k])), n = ks.filter(k => !H.has(k)).length;
+  return `<div class="st-card st-row"><span class="st-ci">${ST_IC.share}</span><div class="st-rt"><b>Builds shared with friends</b>
+      <small>${s && me ? `${n} of ${ks.length} build${ks.length === 1 ? "" : "s"}. Turn it off for one on its build page.` : "Nothing is shared while you're signed out."}</small></div></div>
+    <div class="st-card st-row"><span class="st-ci">${ST_IC.doc}</span><div class="st-rt"><b>Privacy policy</b><small>What's kept online and who can see it</small></div>
+      <a class="st-btn" href="${esc(OL.site)}/privacy" target="_blank" rel="noopener">Read it</a></div>
+    ${s ? `<div class="st-card st-row st-danger"><span class="st-ci">${ST_IC.trash}</span><div class="st-rt"><b>Delete my online data</b><small>Your online profile, friend links and shared builds, for good. Everything on this PC stays.</small></div>
+      <button class="st-btn st-del" type="button" data-pf-ol="del">Delete</button></div>` : ""}`;
+}
+function stProfilesHtml() {
+  const P = profs(), many = P.list.length > 1;
+  return `<div class="st-card">${P.list.map(p => {
+      const a = acctOf(p.uid), on = p.id === P.cur;
+      return `<div class="pf-row st-pfr" data-id="${esc(p.id)}"><span class="st-av0 sm">${esc((profLabel(p)[0] || "?").toUpperCase())}</span>
+        <div class="st-rt"><b>${esc(profLabel(p))}</b><small>${p.uid ? "UID " + esc(p.uid) + " \u00b7 " : ""}${a ? fmt(acctPulls(p.uid)) + " pulls" : "No pulls yet"}</small></div>
+        ${on ? `<span class="pf-on">In use</span>` : `<button class="st-btn sm" type="button" data-pf-use>Use</button>`}${many ? `<button class="st-btn sm" type="button" data-pf-del>Delete</button>` : ""}</div>`;
+    }).join("")}<button class="st-btn st-add" type="button" id="pfAdd">+ Add profile</button></div>`;
+}
+function stBackupHtml() {
+  return `<div class="st-card st-row"><span class="st-ci">${ST_IC.down}</span><div class="st-rt"><b>Download backup</b><small>One file with every profile's settings, builds, Collection edits and plans</small></div>
+      <button class="st-btn" type="button" data-bk-out>Download</button></div>
+    <div class="st-card st-row"><span class="st-ci">${ST_IC.up}</span><div class="st-rt"><b>Restore backup</b><small>Pulls aren't in it: they come from the game, kept in the &lt;uid&gt;.json files in wuwa-data</small></div>
+      <button class="st-btn" type="button" data-bk-in>Restore</button></div>`;
+}
+function renderProfiles() {
+  const P = profs(), cur = profCur(P), { s } = stOnline();
+  if (!st.d) st.d = { name: cur.name || "", uid: cur.uid || "" };
+  const T = ST_TABS.find(t => t[0] === st.tab) || ST_TABS[0];
+  $("stGear").innerHTML = ST_IC.gear;
+  $("stNav").innerHTML = ST_TABS.map(t => `<button type="button" class="st-nv${t[0] === T[0] ? " on" : ""}" data-st="${t[0]}">${ST_IC[t[2]]}<span>${t[1]}</span></button>`).join("");
+  $("stOut").innerHTML = s ? `<button class="st-outc" type="button" data-pf-ol="out">${OUT_SVG}<span><b>Sign out</b><small>Leave your account on this device</small></span>${ST_IC.chev}</button>` : "";
+  const body = T[0] === "account" ? stAccountHtml() : T[0] === "privacy" ? stPrivacyHtml() : T[0] === "profiles" ? stProfilesHtml() : T[0] === "backup" ? stBackupHtml() : stProfileHtml();
+  $("pfBody").innerHTML = `<div class="st-top"><h2 id="stTitle">${T[3]}</h2><p>${T[4]}</p></div>${body}`;
+  $("stSave").innerHTML = ST_IC.check + "Save Changes";
+  stDirty();
+}
+function stDirty() {
+  try {
+    if (!st.d) return;
+    const p = profCur(), dirty = st.d.name.trim() !== String(p.name || "") || st.d.uid !== String(p.uid || "") || stTheme() !== st.th0;
+    $("stSave").disabled = !dirty || !!st.err;
+  } catch (e) { }
+}
+function stGo(t) {
+  if (st.tab === t) return;
+  st.tab = t; renderProfiles();
+  popIn($("pfBody").children); $("pfBody").scrollTop = 0;
+}
+function stSave() {
+  const P = profs(), p = profCur(P), d = st.d;
+  const twin = d.uid && P.list.find(x => x.id !== p.id && x.uid === d.uid);
+  if (twin) { st.err = "Profile " + profLabel(twin) + " already has this UID"; renderProfiles(); return; }
+  const uidCh = (p.uid || "") !== d.uid;
+  p.name = d.name.trim().slice(0, 24); p.uid = d.uid; profSave(P);
+  st.th0 = stTheme();
+  renderProfBox(); renderHeader(); if (uidCh && DATA) setData(DATA);   // the pulls shown follow the UID
+  closeProfiles(); undoBar("Settings saved", null);
+}
+function pfOlRedraw() { if (!$("pfModal").hidden) renderProfiles(); }
+// confirm window for big, hard-to-undo actions: confirmBox({ title, text, ok, type }) -> Promise<true | false>
+// type: a word you have to type before the button works (for the ones that can't be undone at all)
+function confirmBox({ title, text, ok, type }) {
   const m = $("cfModal");
   $("cfHead").textContent = title; $("cfText").textContent = text; $("cfOk").textContent = ok;
+  confirmBox.type = type ? String(type).toLowerCase() : "";
+  $("cfType").hidden = !type; $("cfTypeIn").value = ""; $("cfOk").disabled = !!type;
+  if (type) $("cfTypeL").innerHTML = `Type <b>${esc(type)}</b> to confirm`;
   m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
-  setTimeout(() => m.querySelector('.cf-btns [data-cf="0"]').focus(), 0);   // Cancel has focus, so Enter can't clear by accident
+  setTimeout(() => (type ? $("cfTypeIn") : m.querySelector('.cf-btns [data-cf="0"]')).focus(), 0);   // Cancel has focus, so Enter can't clear by accident
   return new Promise(res => { confirmBox.done = res; });
 }
 function confirmEnd(yes) {
@@ -11117,6 +11760,8 @@ function confirmEnd(yes) {
   m.classList.add("closing");
   setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
 }
+$("cfTypeIn").addEventListener("input", e => { $("cfOk").disabled = e.target.value.trim().toLowerCase() !== confirmBox.type; });
+$("cfTypeIn").addEventListener("keydown", e => { if (e.key === "Enter" && !$("cfOk").disabled) { e.preventDefault(); confirmEnd(true); } });
 $("cfModal").addEventListener("click", e => {
   const b = e.target.closest("[data-cf]");
   if (b) confirmEnd(b.dataset.cf === "1"); else if (e.target === $("cfModal")) confirmEnd(false);
@@ -11156,26 +11801,533 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("upModa
 // the echo cards act as buttons from the keyboard too
 document.addEventListener("keydown", e => { const c = (e.key === "Enter" || e.key === " ") && e.target.closest && e.target.closest("[data-eedit]"); if (c) { e.preventDefault(); c.click(); } });
 $("upModal").addEventListener("click", e => { if (e.target === $("upModal") || e.target.closest("[data-close]")) closeUpcoming(); });
+// ---------- Friends: sign in with Google to compare builds with friends. Accounts, friend links and shared builds live in
+// an online database (Supabase); its rules let only accepted friends read your builds. The key below is the public one:
+// those rules decide what it can do. Each profile on this PC signs in on its own. The sign-in stays in this browser only
+// (wuwa._ol.<profile>): it's never in saved.js or a backup.
+// Signing in: the page opened from a file can't receive Google's answer, so it makes a random pair id and a secret, and
+// opens the sign-in with the secret's hash. After Google, the website stores a one-time code under the pair id; the page
+// picks it up and swaps it for a login with the secret, which never leaves this page.
+const OL = { url: "https://dgdgwxmttlajyrsvmjsb.supabase.co", key: "sb_publishable_GETE3qWi5joNsnw0bJUaBg_Pm82fJhe",
+             site: "https://wuwa-companion-web.vercel.app" };
+// s: the login { at, rt, exp, id, name }; me: your profile (null = not made yet, undefined = not checked); fr: friend lists
+const ol = { s: null, me: undefined, fr: null, wait: null, busy: false, msg: "", bad: false, view: "", form: null };
+const olK = (k, id) => "wuwa._" + k + "." + (id || profs().cur);
+const olGet = k => { try { return JSON.parse(store.get(olK(k)) || "null"); } catch (e) { return null; } };
+const olPut = (k, v) => { try { if (v == null) localStorage.removeItem(olK(k)); else localStorage.setItem(olK(k), JSON.stringify(v)); } catch (e) { } };
+function olForget(id) { ["ol", "olme", "olfr", "olw", "olsync", "olfb"].forEach(k => { try { localStorage.removeItem(olK(k, id)); } catch (e) { } }); }
+function olMeNow() { try { return ol.s && ol.me ? ol.me : null; } catch (e) { return null; } }
+const olBadge = p => { const src = p.avatar && (ICONS[p.avatar] || resPic(p.avatar));
+  return `<span class="prof-av">${src ? `<img src="${esc(src)}" alt="">` : esc(olName(p).slice(0, 1).toUpperCase())}</span>`; };
+function olNew() { try { return ol.s && ol.fr ? ol.fr.inc.length : 0; } catch (e) { return 0; } }   // a function: the profile menu asks before this part has run
+const b64u = a => btoa(String.fromCharCode.apply(null, new Uint8Array(a))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const rndHex = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, "0")).join("");
+const olOutErr = () => Object.assign(new Error("signed out"), { out: true });
+const OL_U = /^[a-z0-9_]{3,20}$/;
+
+// one call to the database or the sign-in service; auth: send the login (refreshed first when it's about to run out)
+async function olFetch(path, opt = {}, auth = true) {
+  const h = { apikey: OL.key };
+  if (opt.body !== undefined) h["Content-Type"] = "application/json";
+  if (opt.prefer) h.Prefer = opt.prefer;
+  if (auth) h.Authorization = "Bearer " + await olToken();
+  let r;
+  try { r = await fetch(OL.url + path, { method: opt.method || (opt.body !== undefined ? "POST" : "GET"), headers: h, cache: "no-store",
+                                        body: opt.body !== undefined ? JSON.stringify(opt.body) : undefined }); }
+  catch (e) { throw Object.assign(new Error("Couldn't reach the server. Check your internet connection."), { net: true }); }
+  const t = await r.text(); let j = null; try { j = t ? JSON.parse(t) : null; } catch (e) { }
+  if (!r.ok) throw Object.assign(new Error((j && (j.message || j.msg || j.error_description)) || "The server said " + r.status), { status: r.status, code: j && (j.code || j.error_code) });
+  return j;
+}
+function olSetSession(j) {
+  const u = j.user || {}, md = u.user_metadata || {};
+  ol.s = { at: j.access_token, rt: j.refresh_token, exp: Date.now() + (+j.expires_in || 3600) * 1000,
+           id: u.id || (ol.s && ol.s.id), name: md.full_name || md.name || (ol.s && ol.s.name) || "" };
+  olPut("ol", ol.s);
+}
+async function olToken() {
+  if (!ol.s) throw olOutErr();
+  const x = olGet("ol"); if (x && x.rt && x.exp > ol.s.exp) ol.s = x;   // another tab refreshed it already
+  if (ol.s.exp - Date.now() > 60e3) return ol.s.at;
+  if (!olToken.p) olToken.p = (async () => {
+    let r = null, j = null;
+    try { r = await fetch(OL.url + "/auth/v1/token?grant_type=refresh_token", { method: "POST", cache: "no-store",
+            headers: { apikey: OL.key, "Content-Type": "application/json" }, body: JSON.stringify({ refresh_token: ol.s.rt }) }); j = await r.json(); }
+    catch (e) { if (!r) throw Object.assign(new Error("Couldn't reach the server. Check your internet connection."), { net: true }); }
+    if (r.ok && j && j.access_token) { olSetSession(j); return; }
+    if (r.status >= 400 && r.status < 500) { olDrop("You were signed out. Sign in again to see your friends.", true); throw olOutErr(); }
+    throw new Error("The server said " + r.status);
+  })().finally(() => { olToken.p = null; });
+  await olToken.p;
+  return ol.s.at;
+}
+// forget the login on this PC (your online data stays)
+function olDrop(msg, bad) {
+  ol.s = null; ol.me = undefined; ol.fr = null; ol.view = ""; ol.form = null;
+  ["ol", "olme", "olfr", "olsync", "olfb"].forEach(k => olPut(k, null));
+  olFb.rows = []; olFb.at = 0; olFb.ver++;
+  olSay(msg || "", bad); renderOl(); renderProfBox(); olShareBtn(); olLbRedraw(); pfOlRedraw();
+}
+const olSay = (msg, bad) => { ol.msg = msg; ol.bad = !!bad; };
+// sign out (from the Friends window or the profile menu): your online profile and friends stay for next time
+async function olSignOut() {
+  try { await olFetch("/auth/v1/logout?scope=local", { body: {} }); } catch (e) { }
+  olDrop("Signed out. Your online profile and friends are still there when you sign in again.");
+  if ($("olModal").hidden) undoBar("Signed out", null);
+}
+
+// ---- signing in
+async function olSignIn() {
+  const pair = rndHex(16), ver = b64u(crypto.getRandomValues(new Uint8Array(32)));
+  let ch = ver, how = "plain";
+  try { ch = b64u(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ver))); how = "s256"; } catch (e) { }
+  const url = OL.url + "/auth/v1/authorize?provider=google&redirect_to=" + encodeURIComponent(OL.site + "/signed-in?pair=" + pair)
+    + "&code_challenge=" + encodeURIComponent(ch) + "&code_challenge_method=" + how;
+  ol.wait = { pair, ver, url, t: Date.now() }; olPut("olw", ol.wait);
+  olSay(""); renderOl();
+  window.open(url, "_blank");
+  olPoll();
+}
+function olCancel() { clearTimeout(olPoll.t); ol.wait = null; olPut("olw", null); olSay(""); renderOl(); }
+function olPoll() {
+  clearTimeout(olPoll.t);
+  const w = ol.wait; if (!w) return;
+  if (Date.now() - w.t > 10 * 60e3) { olCancel(); olSay("Sign-in took too long. Try again.", true); renderOl(); return; }
+  olFetch("/rest/v1/rpc/take_login_code", { body: { p_pair: w.pair } }, false).then(async code => {
+    if (ol.wait !== w) return;
+    if (!code) { olPoll.t = setTimeout(olPoll, document.hidden ? 4000 : 2000); return; }
+    ol.wait = null; olPut("olw", null);
+    try { olSetSession(await olFetch("/auth/v1/token?grant_type=pkce", { body: { auth_code: code, code_verifier: w.ver } }, false)); }
+    catch (e) { olSay("Sign-in didn't finish. Try again.", true); renderOl(); return; }
+    olSay(""); ol.me = undefined; renderOl();
+    await olRefresh();
+    if ($("olModal").hidden) undoBar(ol.me ? "Signed in as @" + ol.me.username : "Signed in: pick a username in Friends", null);
+  }).catch(() => { if (ol.wait === w) olPoll.t = setTimeout(olPoll, 5000); });
+}
+
+// ---- your profile and friends
+async function olLoadMe() {
+  const r = await olFetch("/rest/v1/profiles?select=id,username,display_name,avatar&id=eq." + encodeURIComponent(ol.s.id));
+  ol.me = r && r[0] || null; olPut("olme", ol.me);
+}
+async function olLoadFriends() {
+  const L = await olFetch("/rest/v1/friendships?select=requester,addressee,status,created_at") || [];
+  const me = ol.s.id, ids = [...new Set(L.flatMap(f => [f.requester, f.addressee]).filter(x => x !== me))];
+  const P = ids.length ? await olFetch("/rest/v1/profiles?select=id,username,display_name,avatar&id=in.(" + ids.map(encodeURIComponent).join(",") + ")") || [] : [];
+  const pm = new Map(P.map(p => [p.id, p])), who = id => pm.get(id) || { id, username: "", display_name: "Someone" };
+  const by = (a, b) => String(a.display_name).localeCompare(String(b.display_name));
+  ol.fr = { friends: L.filter(f => f.status === "accepted").map(f => who(f.requester === me ? f.addressee : f.requester)).sort(by),
+            inc: L.filter(f => f.status === "pending" && f.addressee === me).map(f => who(f.requester)).sort(by),
+            out: L.filter(f => f.status === "pending" && f.requester === me).map(f => who(f.addressee)).sort(by) };
+  olPut("olfr", ol.fr);
+  olFb.at = 0;   // someone added or removed: fetch their builds again when a leaderboard shows
+}
+// fetch your profile and friends again; quiet: no message if it fails (offline: the copy from last time stays)
+async function olRefresh(quiet) {
+  if (!ol.s) return;
+  try { await olLoadMe(); if (ol.me) await olLoadFriends(); }
+  catch (e) { if (!e.out && !quiet) olSay(e.message, true); }
+  renderOl(); renderProfBox(); olShareBtn();
+  if (ol.me) { olQueue(2500); olFb.at = 0; olLbRedraw(); }   // your builds up, friends' builds fresh
+  pfOlRedraw();
+}
+// run a change, then show what happened; busy greys the window's buttons meanwhile
+async function olDo(fn) {
+  if (ol.busy) return;
+  ol.busy = true; $("olBody").classList.add("busy");
+  try { await fn(); } catch (e) { if (!e.out) olSay(e.message, true); }
+  ol.busy = false; $("olBody").classList.remove("busy");
+  renderOl(); renderProfBox();
+}
+const olName = p => p.display_name || p.username || "Someone";
+const olAv = p => avatar(p && p.avatar && ICONS[p.avatar] ? p.avatar : olName(p || {}), "", { nohc: true, title: olName(p || {}) });
+const olAt = p => p.username ? "@" + p.username : "";
+function olSuggest() {
+  const n = String((ol.s && ol.s.name) || "").split(/\s+/)[0];
+  const u = n.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9_]+/g, "").slice(0, 20);
+  return { u: u.length >= 3 ? u : "", d: n.slice(0, 30), a: "" };
+}
+function olFormCheck() {
+  const f = ol.form, bad = f.u && !OL_U.test(f.u) ? (f.u.length < 3 ? "At least 3 characters" : "Only a-z, 0-9 and _") : f.taken === f.u && f.u ? "Someone already has this username" : "";
+  return { bad, ok: !bad && OL_U.test(f.u) && f.d.trim().length > 0 };
+}
+async function olSaveProfile() {
+  const f = ol.form, chk = olFormCheck(); if (!chk.ok) return;
+  const row = { username: f.u, display_name: f.d.trim().slice(0, 30), avatar: f.a || null };
+  try {
+    if (ol.me) await olFetch("/rest/v1/profiles?id=eq." + encodeURIComponent(ol.s.id), { method: "PATCH", body: row, prefer: "return=minimal" });
+    else await olFetch("/rest/v1/profiles", { body: Object.assign({ id: ol.s.id }, row), prefer: "return=minimal" });
+  } catch (e) {
+    if (e.code === "23505" || e.status === 409) { f.taken = f.u; return; }
+    throw e;
+  }
+  const first = !ol.me;
+  ol.me = Object.assign({ id: ol.s.id }, row); olPut("olme", ol.me); ol.view = ""; ol.form = null;
+  olSay(first ? "You're all set. Friends add you with @" + row.username + "." : "Saved.");
+  if (first) { await olLoadFriends().catch(() => { }); olQueue(500); olShareBtn(); }
+}
+const OL_SEND = { sent: "Request sent to @%. You'll be friends once they accept.", accepted: "You're now friends with @%: they had asked you too.",
+  already_sent: "You already asked @%. Waiting for them to accept.", already_friends: "You're already friends with @%.",
+  not_found: "No one has the username @%. Check the spelling.", self: "That's you!", no_profile: "Make your profile first.",
+  too_many: "You have too many requests waiting. Cancel some first." };
+async function olAdd() {
+  const inp = $("olBody").querySelector('[data-olf="add"]'), u = String(inp ? inp.value : "").trim().replace(/^@/, "").toLowerCase();
+  if (!u) return;
+  if (!OL_U.test(u)) { olSay("Usernames are 3 to 20 characters: a-z, 0-9 and _.", true); return; }
+  const r = await olFetch("/rest/v1/rpc/send_friend_request", { body: { p_username: u } });
+  olSay((OL_SEND[r] || "Done.").replace("%", u), !/^(sent|accepted)$/.test(r));
+  if (/^(sent|accepted)$/.test(r)) { ol.addVal = ""; await olLoadFriends(); } else ol.addVal = u;
+}
+
+// ---- the window
+const OL_HELP = "Sign in with Google to compare builds with friends: theirs show up next to yours in Best Builds and Best Echoes.\n\nWhat's shared: your builds (echoes, stats and weapon), only with friends you've accepted. Your UID, pulls, Collection, plans and settings stay on this PC.\n\nFriends add you by your username. Your Google email is never shown to anyone.\n\nEach profile on this PC signs in on its own.";
+const OL_G = '<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
+const OL_PPL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9" r="2.6"/><path d="M15.8 14.6c2.4-.3 4.3 1.2 4.8 4.4"/></svg>';
+function olFormHtml() {
+  const f = ol.form, chk = olFormCheck(), own = [...ownedRes().values()].map(x => x.name).filter(n => ICONS[n] || resPic(n)).sort((a, b) => a.localeCompare(b));
+  if (f.a && !own.includes(f.a)) own.unshift(f.a);
+  return `<div class="ol-form">
+    <div class="field"><span class="hq">Username${qi("Friends add you with it. 3 to 20 characters: a-z, 0-9 and _. You can change it later.")}</span>
+      <input class="inp" type="text" data-olf="u" value="${esc(f.u)}" maxlength="20" placeholder="e.g. rover_main" autocomplete="off" spellcheck="false">
+      <small class="bad" id="olUBad"${chk.bad ? "" : " hidden"}>${esc(chk.bad)}</small></div>
+    <div class="field"><span class="hq">Display name${qi("Shown to your friends next to your builds.")}</span>
+      <input class="inp" type="text" data-olf="d" value="${esc(f.d)}" maxlength="30" placeholder="Your name" autocomplete="off"></div>
+    <div class="field"><span>Avatar</span>${csel('data-olf="a" aria-label="Avatar"', [["", "None: your initials"], ...own.map(n => [n, n])], f.a, { search: true, icon: v => v ? ICONS[v] || resPic(v) : "" })}</div>
+    <div class="ol-form-b">${ol.me ? `<button class="btn-sm" type="button" data-ol="edit-x">Cancel</button>` : ""}<button class="btn-pri" type="button" data-ol="save"${chk.ok ? "" : " disabled"}>${ol.me ? "Save" : "Create profile"}</button></div>
+  </div>`;
+}
+const frI = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const FR_IC = {
+  ppl: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="8.5" cy="7.5" r="3.6"/><circle cx="17" cy="8.5" r="2.9"/><path d="M1.8 19.2c0-3.9 3-6.3 6.7-6.3s6.7 2.4 6.7 6.3c0 .7-.5 1.1-1.1 1.1H2.9c-.6 0-1.1-.4-1.1-1.1Z"/><path d="M16.2 20.3c.2-.3.3-.7.3-1.1 0-2.2-.8-4-2.2-5.2.8-.4 1.7-.6 2.7-.6 3 0 5.2 1.9 5.2 5 0 1.1-.6 1.9-1.6 1.9Z"/></svg>',
+  search: frI('<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>'),
+  add: frI('<circle cx="9" cy="8" r="3.5"/><path d="M3 20c.6-3.5 3-5.5 6-5.5s5.4 2 6 5.5"/><path d="M19 8v6M16 11h6"/>'),
+  info: frI('<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/>'),
+  copy: frI('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/>'),
+  clock: frI('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+  trophy: frI('<path d="M8 21h8M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0Z"/><path d="M7 6H4.5v1.5A3.5 3.5 0 0 0 8 11M17 6h2.5v1.5A3.5 3.5 0 0 1 16 11"/>'),
+  more: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="18.5" cy="12" r="1.9"/></svg>',
+  rm: frI('<circle cx="9" cy="8" r="3.5"/><path d="M3 20c.6-3.5 3-5.5 6-5.5s5.4 2 6 5.5"/><path d="M16 11h6"/>'),
+  ok: frI('<path d="m5 12.5 4.5 4.5L19 7.5"/>')
+};
+function olRow(p, act) {
+  return `<div class="ol-row" data-id="${esc(p.id)}">${olAv(p)}<div class="ol-who"><b>${esc(olName(p))}</b><small>${esc(olAt(p))}</small></div><div class="ol-act">${act}</div></div>`;
+}
+function renderOl() {
+  const box = $("olBody"); if (!box || $("olModal").hidden) return;
+  $("olHead").innerHTML = ol.s && ol.me && ol.view === "edit" ? "Online profile" : "Friends" + qi(OL_HELP);
+  const msg = ol.msg ? `<div class="ol-msg${ol.bad ? " bad" : ""}" role="status">${esc(ol.msg)}</div>` : "";
+  let h;
+  if (ol.wait) h = `<div class="ol-wait"><span class="spin"></span><b>Finish signing in on the Google tab</b>
+      <div class="ol-wait-b"><a class="lnk" href="${esc(ol.wait.url)}" target="_blank" rel="noopener">Open it again</a><button class="lnk" type="button" data-ol="cancel">Cancel</button></div></div>`;
+  else if (!ol.s) h = `<div class="ol-in"><div class="ol-art">${OL_PPL}</div><b class="ol-t">Compare builds with friends</b>
+      <button class="ol-g" type="button" data-ol="in">${OL_G}Sign in with Google</button></div>${msg}`;
+  else if (ol.me === undefined) h = `<div class="ol-wait"><span class="spin"></span><b>Loading your profile</b></div>${msg}`;
+  else if (!ol.me || ol.view === "edit") {
+    if (!ol.form) ol.form = ol.me ? { u: ol.me.username, d: ol.me.display_name, a: ol.me.avatar || "" } : olSuggest();
+    h = (ol.me ? "" : `<div class="ol-h">Pick how friends see you</div>`) + olFormHtml() + msg
+      + (ol.me ? "" : `<div class="ol-foot"><button class="lnk" type="button" data-ol="out">Sign out</button></div>`);
+  } else {
+    const F = ol.fr || { friends: [], inc: [], out: [] }, me = ol.me, nReq = F.inc.length + F.out.length;
+    const tab = ol.ftab || (F.inc.length ? "requests" : "friends");
+    const cnt = {}; olFb.rows.forEach(r => { if (r && r.owner) cnt[r.owner] = (cnt[r.owner] || 0) + 1; });
+    const row = (p, stat, act) => `<div class="ol-row fr-row" data-id="${esc(p.id)}">${olAv(p)}<div class="ol-who"><b>${esc(olName(p))}</b><small>${esc(olAt(p))}</small></div>
+      <div class="fr-st">${stat}</div><div class="ol-act">${act}</div></div>`;
+    const dot = (on, t) => `<span class="fr-dot${on ? " on" : ""}"><i></i>${t}</span>`;
+    const builds = p => cnt[p.id] ? dot(true, `${cnt[p.id]} build${cnt[p.id] === 1 ? "" : "s"} shared`) : dot(false, olFb.at ? "No builds shared yet" : "Builds load on the Leaderboard");
+    const list = tab === "requests"
+      ? (nReq ? F.inc.map(p => row(p, dot(true, "Wants to be friends"), `<button class="fr-ib go" type="button" data-ol="yes">${FR_IC.ok}<span>Accept</span></button><button class="fr-ib" type="button" data-ol="no">Decline</button>`)).join("")
+          + F.out.map(p => row(p, dot(false, "Waiting for them"), `<button class="fr-ib" type="button" data-ol="rm">Cancel</button>`)).join("")
+        : `<div class="fr-empty">No requests right now.</div>`)
+      : (F.friends.length ? F.friends.map(p => row(p, builds(p), `<button class="fr-ib sq" type="button" data-ol="lb" aria-label="See on the Leaderboard" data-tip="See on the Leaderboard">${FR_IC.trophy}</button>
+          <span class="fr-mw"><button class="fr-ib sq" type="button" data-ol="menu" aria-label="More">${FR_IC.more}</button>
+          <span class="fr-menu"><button type="button" data-ol="rm">${FR_IC.rm}Remove friend</button></span></span>`)).join("")
+        : `<div class="fr-empty">No friends yet. Ask for their username and add them above.</div>`);
+    h = `<div class="fr-card fr-addc"><button class="modal-x fr-x" type="button" data-close aria-label="Close">&times;</button>
+        <div class="fr-hd"><span class="fr-hi">${FR_IC.ppl}</span><div><b>Add Friends</b><small>Search for users by their username</small></div></div>
+        <div class="fr-add"><span class="fr-inp">${FR_IC.search}<input class="inp" type="text" data-olf="add" value="${esc(ol.addVal || "")}" placeholder="Enter username..." maxlength="21" autocomplete="off" spellcheck="false" aria-label="Friend's username"></span>
+          <button class="btn-pri fr-send" type="button" data-ol="add">${FR_IC.add}Send Request</button></div>${msg}
+        <div class="fr-or"><span>or</span></div>
+        <div class="fr-info">${FR_IC.info}<span>Friends can add you too: your username is <b>${esc(olAt(me))}</b></span><button class="fr-copy" type="button" data-ol="copyme">${FR_IC.copy}Copy</button></div></div>
+      <div class="fr-card"><div class="fr-top"><div class="fr-hd"><span class="fr-hi">${FR_IC.ppl}</span><div><b class="hq">Friends${qi(OL_HELP)}</b><small>Your friends and friend requests</small></div></div>
+        <div class="fr-tabs"><button type="button" class="fr-tab${tab === "friends" ? " on" : ""}" data-ol="tab" data-t="friends">${FR_IC.ppl}Friends<em>${F.friends.length}</em></button>
+          <button type="button" class="fr-tab${tab === "requests" ? " on" : ""}" data-ol="tab" data-t="requests">${FR_IC.clock}Requests<em${F.inc.length ? ' class="new"' : ""}>${nReq}</em></button></div></div>
+        <div class="fr-list">${list}</div></div>`;
+  }
+  // a new screen fades in as a whole; on the same screen only rows that weren't there before do
+  const view = ol.wait ? "wait" : !ol.s ? "in" : ol.me === undefined ? "load" : !ol.me || ol.view === "edit" ? "form" : "main";
+  const rk = r => r.dataset.id + r.querySelector(".ol-act").textContent, had = new Set([...box.querySelectorAll(".ol-row")].map(rk));
+  box.innerHTML = h; box.dataset.v = view; $("olModal").querySelector(".modal-box").classList.toggle("fr-box", view === "main");
+  if (view !== renderOl.view) popIn(box.children);
+  else popIn([...box.querySelectorAll(".ol-row")].filter(r => !had.has(rk(r))));
+  renderOl.view = view;
+}
+function openOl() {
+  const m = $("olModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  olSay(""); ol.view = ""; ol.form = null; ol.from = ""; ol.ftab = "";
+  olFbWant("all");   // shared-build counts on the friends list
+  renderOl.view = ""; renderOl();
+  if (ol.s) olRefresh(true);
+}
+function closeOl() {
+  const m = $("olModal");
+  if (m.hidden || m.classList.contains("closing")) return;
+  ol.from = ""; pfOlRedraw();
+  document.body.classList.remove("noscroll");
+  if (REDUCED) { m.hidden = true; return; }
+  m.classList.add("closing");
+  setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
+}
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("olModal").hidden && $("cfModal").hidden && !document.querySelector("#olModal .dd.open")) closeOl(); });
+$("olModal").addEventListener("click", e => {
+  if (e.target === $("olModal") || e.target.closest("[data-close]")) { closeOl(); return; }
+  const b = e.target.closest("[data-ol]");
+  if (!b || b.dataset.ol !== "menu") $("olBody").querySelectorAll(".fr-mw.open").forEach(x => x.classList.remove("open"));
+  if (!b || ol.busy) return;
+  const a = b.dataset.ol, row = b.closest(".ol-row"), id = row && row.dataset.id;
+  if (a === "menu") { const w = b.closest(".fr-mw"), was = w.classList.contains("open"); $("olBody").querySelectorAll(".fr-mw.open").forEach(x => x.classList.remove("open")); w.classList.toggle("open", !was); return; }
+  if (a === "tab") { if ((ol.ftab || "") !== b.dataset.t) { ol.ftab = b.dataset.t; renderOl(); popIn($("olBody").querySelectorAll(".fr-row, .fr-empty")); } return; }
+  if (a === "lb") { lb.w = "friends"; store.set("wuwa.lbWho", "friends"); closeOl(); location.hash = "#leaderboard"; return; }
+  if (a === "copyme") { const u = ol.me && ol.me.username; if (u && navigator.clipboard) navigator.clipboard.writeText("@" + u).then(() => { b.lastChild.textContent = "Copied"; setTimeout(() => { if (b.isConnected) b.lastChild.textContent = "Copy"; }, 1500); }, () => { }); return; }
+  olSay("");
+  if (a === "in") olSignIn();
+  else if (a === "cancel") olCancel();
+  else if (a === "save") olDo(async () => { await olSaveProfile(); if (ol.from === "pf" && !ol.form) closeOl(); });   // opened from Settings: back there
+  else if (a === "edit") { ol.view = "edit"; ol.form = null; renderOl(); }
+  else if (a === "edit-x") { ol.view = ""; ol.form = null; if (ol.from === "pf") closeOl(); else renderOl(); }
+  else if (a === "add") olDo(olAdd);
+  else if (a === "yes" || a === "no") olDo(async () => {
+    const r = await olFetch("/rest/v1/rpc/answer_friend_request", { body: { p_from: id, p_accept: a === "yes" } });
+    if (r === "too_many") olSay("You have too many friends to add more.", true);
+    await olLoadFriends();
+  });
+  else if (a === "rm") { if (armed(b, b.textContent === "Cancel" ? "Sure?" : "Click again to remove")) olDo(async () => { await olFetch("/rest/v1/rpc/remove_friend", { body: { p_other: id } }); await olLoadFriends(); }); }
+  else if (a === "out") olDo(olSignOut);
+  else if (a === "del") olDelete();
+});
+function olDelete() {
+  olDo(async () => {
+    const yes = await confirmBox({ title: "Delete your online data?", ok: "Delete", type: "delete",
+      text: "Your online profile, your friend links and the builds you've shared are deleted for good, and your friends stop seeing them. Everything on this PC stays, and you can sign in again later to start fresh." });
+    if (!yes) return;
+    await olFetch("/rest/v1/rpc/delete_my_account", { body: {} });
+    olDrop("Your online data is deleted.");
+    if ($("olModal").hidden) undoBar("Your online data is deleted", null);
+  });
+}
+$("olModal").addEventListener("input", e => {
+  const t = e.target.closest("[data-olf]"); if (!t || !ol.form) return;
+  const k = t.dataset.olf;
+  if (k === "u") { const v = t.value.toLowerCase().replace(/[^a-z0-9_]/g, ""); if (v !== t.value) t.value = v; ol.form.u = v; }
+  else if (k === "d") ol.form.d = t.value;
+  else return;
+  const chk = olFormCheck(), bad = $("olUBad");
+  bad.textContent = chk.bad; bad.hidden = !chk.bad;
+  $("olBody").querySelector('[data-ol="save"]').disabled = !chk.ok;
+});
+$("olModal").addEventListener("change", e => { const t = e.target.closest('.cs[data-olf="a"]'); if (t && ol.form) ol.form.a = t.dataset.v; });
+$("olModal").addEventListener("keydown", e => {
+  if (e.key !== "Enter") return;
+  const t = e.target.closest("[data-olf]"); if (!t) return;
+  if (t.dataset.olf === "add") { e.preventDefault(); olDo(olAdd); }
+  else if (t.dataset.olf === "u" || t.dataset.olf === "d") { e.preventDefault(); const s = $("olBody").querySelector('[data-ol="save"]'); if (s && !s.disabled) s.click(); }
+});
+// on open: the login and lists from last time, then fresh ones; a sign-in that was waiting (page reloaded) carries on
+(function olInit() {
+  ol.s = olGet("ol"); ol.me = ol.s ? olGet("olme") || undefined : undefined; ol.fr = ol.s ? olGet("olfr") : null;
+  const w = olGet("olw");
+  if (!ol.s && w && w.pair && Date.now() - w.t < 10 * 60e3) { ol.wait = w; olPoll(); } else olPut("olw", null);
+  if (ol.s) { olRefresh(true); setInterval(() => { if (!document.hidden) olRefresh(true); }, 5 * 60e3); }
+})();
+// ---- sharing builds: every build with echo substats goes up a few seconds after it changes, unless it's set to Not shared
+// (wuwa.olHide). What goes up: the build as saved, plus who wears it as this PC sees them (element, sequence, weapon rank),
+// so a friend's app grades it the same way. wuwa._olsync remembers what's up there, so only changes are sent.
+const olSync = { t: 0, busy: false, again: false };
+const olHash = t => { let h = 5381; for (let i = 0; i < t.length; i++) h = (h * 33 + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36) + t.length.toString(36); };
+function olHidden() { try { return new Set(JSON.parse(store.get("wuwa.olHide") || "[]")); } catch (e) { return new Set(); } }
+const olHasSubs = b => b && Array.isArray(b.echoes) && b.echoes.some(q => (q.subs || []).some(x => x.k && parseFloat(x.v) > 0));
+function olQueue(ms) { try { if (!ol.s || !ol.me) return; clearTimeout(olSync.t); olSync.t = setTimeout(olPush, ms == null ? 4000 : ms); } catch (e) { } }
+async function olPush() {
+  if (!ol.s || !ol.me) return;
+  if (olSync.busy) { olSync.again = true; return; }
+  olSync.busy = true;
+  try {
+    const hide = olHidden(), want = {};
+    Object.keys(BUILDS).forEach(k => {
+      const b = BUILDS[k]; if (hide.has(k) || !olHasSubs(b)) return;
+      let I; try { I = buildInfoFor(k, b); } catch (e) { return; }
+      want[k] = JSON.stringify({ b: Object.assign({}, b, { locked: undefined }), I: { name: I.name, el: I.el, seq: I.seq, wr: I.wr, q: I.q, wq: I.wq, lv: I.lv, wlv: I.wlv } });
+    });
+    let done = olGet("olsync");
+    if (!done || done.id !== ol.s.id || !done.h) {   // first time on this PC: ask what's up there already
+      const L = await olFetch("/rest/v1/shared_builds?select=char_key&owner=eq." + encodeURIComponent(ol.s.id)) || [];
+      done = { id: ol.s.id, h: {} }; L.forEach(r => { done.h[r.char_key] = "?"; });
+    }
+    const up = Object.keys(want).filter(k => done.h[k] !== olHash(want[k])), gone = Object.keys(done.h).filter(k => !want[k]);
+    const ver = (DATA && DATA.app && DATA.app.version) || null;
+    if (up.length) await olFetch("/rest/v1/shared_builds?on_conflict=owner,char_key", { prefer: "resolution=merge-duplicates,return=minimal",
+      body: up.map(k => ({ owner: ol.s.id, char_key: k, data: JSON.parse(want[k]), app_version: ver })) });
+    if (gone.length) await olFetch("/rest/v1/shared_builds?owner=eq." + encodeURIComponent(ol.s.id) + "&char_key=in." + encodeURIComponent("(" + gone.map(k => '"' + k.replace(/["\\]/g, "") + '"').join(",") + ")"), { method: "DELETE" });
+    up.forEach(k => { done.h[k] = olHash(want[k]); }); gone.forEach(k => { delete done.h[k]; });
+    olPut("olsync", done);
+  } catch (e) { if (!e.out) { olSync.busy = false; olQueue(60e3); return; } }   // offline: try again in a minute
+  olSync.busy = false;
+  if (olSync.again) { olSync.again = false; olQueue(1000); }
+}
+// the Share button on a build: shared by default
+const OL_SH_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5"/><path d="m15.5 11 2 2 4-4.5"/></svg>';
+const OL_SH_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3"/></svg>';
+function olShareBtn() {
+  const btn = $("bdShare"); if (!btn) return;
+  let on = false; try { on = !!(ol.s && ol.me); } catch (e) { }
+  btn.hidden = !on; if (!on) return;
+  const sh = !olHidden().has(bld.key);
+  btn.classList.toggle("on", sh);
+  btn.innerHTML = (sh ? OL_SH_ON : OL_SH_OFF) + (sh ? "Shared with friends" : "Not shared");
+  btn.dataset.tip = sh ? "Your friends see this build in their Best Builds and Best Echoes once it has echo substats. Click to keep it to yourself."
+    : "Only you see this build. Click to share it with your friends.";
+}
+$("bdShare").onclick = () => {
+  const H = olHidden(), k = bld.key; if (!k) return;
+  if (H.has(k)) H.delete(k); else H.add(k);
+  store.set("wuwa.olHide", JSON.stringify([...H])); olShareBtn(); olQueue(800);
+  undoBar(H.has(k) ? "Not shared: your friends stop seeing this build" : "Shared with your friends", null);
+};
+
+// ---- friends' builds: downloaded when a leaderboard shows them (at most every 90 seconds), kept for when you're offline.
+// Each one is checked field by field before use: only known echoes, sets, stats and numbers in range get through.
+const olFb = { at: 0, busy: false, rows: [], ver: 0 };
+(() => { const c = olGet("olfb"); if (c && Array.isArray(c.rows)) olFb.rows = c.rows; })();
+function olClean(d) {
+  if (!d || typeof d !== "object" || !d.b || typeof d.b !== "object" || !d.I || typeof d.I !== "object" || !Array.isArray(d.b.echoes) || d.b.echoes.length !== 5) return null;
+  const s = (v, n) => typeof v === "string" ? v.slice(0, n) : "", int = (v, lo, hi, def) => { const n = parseInt(v, 10); return isNaN(n) ? def : Math.max(lo, Math.min(hi, n)); };
+  const raw = d.b, name = s(d.I.name, 60);
+  if (!name || !(KITS[name] || ICONS[name] || resPic(name))) return null;   // someone this version of the app doesn't know yet
+  const el = EL_COLOR[d.I.el] ? d.I.el : "Spectro", wr = int(d.I.wr, 1, 5, 1);
+  const I = { name, el, seq: int(d.I.seq, -1, 6, -1), autoR: wr, fromPulls: false, wr, lv: s(d.I.lv, 12), wlv: s(d.I.wlv, 12), q: int(d.I.q, 4, 5, 5), wq: int(d.I.wq, 1, 5, 5), color: EL_COLOR[el] };
+  const sk = raw.skills && typeof raw.skills === "object" ? raw.skills : {}, st = raw.stats && typeof raw.stats === "object" ? raw.stats : {};
+  const b = { name, wpn: s(raw.wpn, 80), wr: String(wr), el, lv: s(raw.lv, 12), wlv: s(raw.wlv, 12), skills: {}, stats: {} };
+  ["na", "skill", "forte", "lib", "intro"].forEach(k => { b.skills[k] = int(sk[k], 1, 10, 10); });
+  ["hp", "atk", "def", "er", "cr", "cd", "elem", "heal"].forEach(k => { const v = parseFloat(st[k]); if (isFinite(v) && v >= 0 && v < 1e6) b.stats[k] = String(v); });
+  b.echoes = raw.echoes.map((q, i) => {
+    q = q && typeof q === "object" ? q : {};
+    const cost = SECOND[q.cost] ? +q.cost : BUILD_COSTS[i], e = newEcho(cost);
+    e.echo = typeof q.echo === "string" && echoByName(q.echo) ? q.echo : "";
+    e.set = typeof q.set === "string" && SONATAS.some(x => x[0] === q.set) ? q.set : "";
+    if (MAINS[cost].some(m => m[0] === q.main)) e.main = q.main;
+    if (q.lv != null) e.lv = echoLv(q);
+    e.subs = [0, 1, 2, 3, 4].map(j => { const x = Array.isArray(q.subs) ? q.subs[j] : null, v = x ? parseFloat(x.v) : NaN;
+      return x && typeof x.k === "string" && ROLLS[x.k] && isFinite(v) && v > 0 && v < 1e5 ? { k: x.k, v: String(v) } : { k: "", v: "" }; });
+    dedupeSubs(e);
+    return fixVals(e);
+  });
+  return { b, I };
+}
+async function olPull() {
+  if (!ol.s || !ol.me || olFb.busy) return;
+  olFb.busy = true;
+  try {
+    const r = await olFetch("/rest/v1/shared_builds?select=owner,char_key,data,updated_at&owner=neq." + encodeURIComponent(ol.s.id));
+    olFb.rows = Array.isArray(r) ? r : []; olFb.ver++; olPut("olfb", { rows: olFb.rows });
+  } catch (e) { }
+  olFb.at = Date.now(); olFb.busy = false;
+}
+function olFriendBuilds() {
+  try {
+    const fr = (ol.fr && ol.fr.friends) || [], F = new Map(fr.map(p => [p.id, p])), sig = olFb.ver + JSON.stringify(fr);
+    if (olFriendBuilds.sig === sig) return olFriendBuilds.l;
+    const l = [];
+    olFb.rows.forEach(r => { const who = r && F.get(r.owner); if (!who) return; const c = olClean(r.data); if (c) l.push({ key: "f:" + r.owner + ":" + r.char_key, b: c.b, I: c.I, who }); });
+    olFriendBuilds.sig = sig; olFriendBuilds.l = l;
+    return l;
+  } catch (e) { return []; }
+}
+
+// ---- the Leaderboard page: Best Builds and Best Echoes with your friends' (Everyone / Friends once you have a friend)
+const lb = { w: store.get("wuwa.lbWho") === "friends" ? "friends" : "all" };
+function olLbOn() { try { return !!(ol.s && ol.me && ol.fr && ol.fr.friends.length); } catch (e) { return false; } }
+function lbSw(p) { return olLbOn() ? segSw("lbw" + p, [["all", "Everyone"], ["friends", "Friends"]], lb.w, "data-lbw", "sm") : ""; }
+const lbTag = (x, lw) => x.who ? `<span class="lb-own" data-tip="${esc(olName(x.who))}'s build${x.who.username ? " (@" + esc(x.who.username) + ")" : ""}">${olAv(x.who)}<span>${esc(olName(x.who))}</span></span>`
+  : lw === "all" ? `<span class="lb-own me">You</span>` : "";
+const lbAct = (x, attr) => x.who ? "" : `role="button" tabindex="0" ${attr} title="Open ${esc(x.I.name)}'s build"`;
+const olLbEmpty = () => olFb.busy && !olFb.rows.length ? "Loading your friends' builds\u2026"
+  : "None of your friends have shared builds yet. They show up here once they sign in and fill in echoes on their builds.";
+function olFbWant(lw) {
+  if (lw === "mine" || !olLbOn() || olFb.busy || Date.now() - olFb.at < 90e3) return;
+  olPull().then(() => { olLbRedraw(); renderOl(); });
+}
+function olLbRedraw() {
+  const v = $("view-leaderboard"); if (v && v.classList.contains("on")) renderLb();
+}
+const lbPage = { t: store.get("wuwa.lbTab") === "echoes" ? "echoes" : "builds" };
+function renderLb() {
+  const T = lbPage.t, mT = snapMotion($("lbTabs"));
+  $("lbTabs").querySelectorAll(".pill").forEach(b => b.classList.toggle("on", b.dataset.t === T));
+  playMotion($("lbTabs"), mT);
+  $("lbBestBox").hidden = T !== "builds"; $("lbRareBox").hidden = T !== "echoes";
+  const j = $("lbJoin"), me = olMeNow(), on = olLbOn();
+  j.hidden = on;
+  if (!on) j.innerHTML = `<div class="panel lb-join"><span>${me ? "Add friends to see their builds ranked with yours." : "Sign in and add friends to see their builds ranked with yours."}</span>
+    <button class="btn-pri" type="button" data-lbjoin>${me ? "Add friends" : "Sign in"}</button></div>`;
+  if (T === "echoes") renderRare("lbRare"); else renderBest("lbBest");
+}
+function lbGoTab(t) {
+  if (lbPage.t === t) return;
+  lbPage.t = t; store.set("wuwa.lbTab", t); renderLb();
+  popIn(document.querySelectorAll(t === "echoes" ? "#lbRare .rk-card, #lbRare .rk-row" : "#lbBest .rk-card, #lbBest .bb-row"));
+}
+$("lbTabs").querySelectorAll(".pill").forEach(b => b.onclick = () => lbGoTab(b.dataset.t));
+$("lbJoin").addEventListener("click", e => { if (e.target.closest("[data-lbjoin]")) openOl(); });
+function lbGo(e, render, box, sel) {
+  const w = e.target.closest("[data-lbw]"); if (!w) return false;
+  if (lb.w !== w.dataset.lbw) { lb.w = w.dataset.lbw; store.set("wuwa.lbWho", lb.w); render(); popIn($(box).querySelectorAll(sel)); }
+  return true;
+}
 function openProfiles() {
+  st.tab = "profile"; st.d = null; st.err = ""; st.th0 = stTheme(); st.avOpen = false;
   renderProfiles();
   const m = $("pfModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
 }
 function closeProfiles() {
   const m = $("pfModal");
   if (m.hidden || m.classList.contains("closing")) return;
+  if (st.th0 && stTheme() !== st.th0 && window.themePick) themePick(st.th0);   // not saved: the theme goes back
+  st.d = null;
   document.body.classList.remove("noscroll");
   if (REDUCED) { m.hidden = true; return; }
   m.classList.add("closing");
   setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
 }
 document.addEventListener("click", e => { if (e.target.closest("[data-pf-open]")) openProfiles(); });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("pfModal").hidden) closeProfiles(); });
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || $("pfModal").hidden || !$("olModal").hidden || !$("cfModal").hidden) return;
+  if (st.avOpen) { stAvToggle(false); const b = document.querySelector("[data-st-av]"); if (b) b.focus(); return; }   // the avatar list closes first
+  closeProfiles();
+});
 $("pfModal").addEventListener("click", e => {
-  if (e.target === $("pfModal") || e.target.closest("[data-close]")) { closeProfiles(); return; }
-  if (e.target.closest("#pfAdd")) {
-    profNew(""); renderProfiles(); renderProfBox();
-    const rows = $("pfBody").querySelectorAll(".pf-row"), r = rows[rows.length - 1];
-    popIn([r], $("pfBody")); r.querySelector('[data-pf="name"]').focus();
+  if (e.target === $("pfModal") || e.target.closest("[data-close]") || e.target.closest("[data-st-cancel]")) { closeProfiles(); return; }
+  if (e.target.closest("[data-st-save]")) { stSave(); return; }
+  if (e.target.closest("[data-st-av]")) { stAvToggle(!st.avOpen); return; }
+  const pk = e.target.closest("[data-av-pick]"); if (pk) { stAvPick(pk.dataset.avPick); return; }
+  if (st.avOpen && !e.target.closest("#stAvPop")) stAvToggle(false);
+  const nv = e.target.closest("[data-st]"); if (nv) { stGo(nv.dataset.st); return; }
+  if (e.target.closest("[data-st-copy]")) {
+    const u = st.d && st.d.uid; if (!u) return;
+    (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(() => undoBar("UID copied", null), () => { });
+    return;
+  }
+  const th = e.target.closest(".st-th"); if (th) { if (window.themePick) themePick(th.dataset.theme); return; }
+  const o = e.target.closest("[data-pf-ol]");
+  if (o) {
+    const a = o.dataset.pfOl;
+    if (a === "in") { openOl(); olSignIn(); }
+    else if (a === "setup") openOl();
+    else if (a === "edit") { openOl(); ol.from = "pf"; ol.view = "edit"; ol.form = null; renderOl(); }
+    else if (a === "out") olSignOut();
+    else if (a === "del") olDelete();
+    return;
+  }
+  if (e.target.closest("#pfAdd")) {   // a new profile is switched to, and Settings opens again on it to fill in
+    const id = profNew(""); sessionStorage.setItem("wuwa.stOpen", "1"); profSwitch(id);
     return;
   }
   const row = e.target.closest(".pf-row"); if (!row) return;
@@ -11185,11 +12337,21 @@ $("pfModal").addEventListener("click", e => {
   if (del && armed(del, "Click again to delete")) {
     const P = profs();
     if (id === P.cur) { profSwitch(P.list.find(p => p.id !== id).id, true); return; }
-    P.list = P.list.filter(p => p.id !== id); profSave(P); localStorage.removeItem("wuwa.prof." + id);
+    P.list = P.list.filter(p => p.id !== id); profSave(P); localStorage.removeItem("wuwa.prof." + id); olForget(id);
     renderProfiles(); renderProfBox();
   }
 });
 $("pfModal").addEventListener("input", e => {
+  if (e.target.matches("[data-st-avq]")) { st.avQ = e.target.value; const g = $("stAvG"); if (g) g.innerHTML = stAvGrid(); return; }
+  const f = e.target.closest("[data-stf]");
+  if (f && st.d) {
+    if (f.dataset.stf === "uid") { const v = f.value.replace(/D/g, ""); if (v !== f.value) f.value = v; st.d.uid = v; }
+    else st.d.name = f.value;
+    const P = profs(), p = profCur(P), twin = st.d.uid && P.list.find(x => x.id !== p.id && x.uid === st.d.uid), a = acctOf(st.d.uid);
+    st.err = twin ? "Profile " + profLabel(twin) + " already has this UID" : "";
+    const m = $("stMeta"); if (m) m.innerHTML = st.err ? `<span class="bad">${esc(st.err)}</span>` : a ? fmt(acctPulls(st.d.uid)) + " pulls \u00b7 updated " + esc(a.updated) : st.d.uid ? "No pulls fetched for this UID yet" : "No UID yet";
+    stDirty(); return;
+  }
   const inp = e.target.closest("[data-pf]"), row = inp && inp.closest(".pf-row"); if (!row) return;
   const P = profs(), p = P.list.find(x => x.id === row.dataset.id); if (!p) return;
   const meta = row.querySelector(".pf-meta");
@@ -11238,6 +12400,8 @@ window.__wuwaStatus = s => {
   if (key === lastStatus) return;
   lastStatus = key;
   const el = $("status"), msg = $("statusMsg");
+  const tb = document.querySelector(".topbar"); if (tb) el.style.setProperty("--toast-top", tb.offsetHeight + 12 + "px");   // just under the header
+  clearTimeout(toastTimer);
   el.className = "status";
   $("loadbar").classList.toggle("on", s.state === "loading");
   $("bootMsg").textContent = s.msg || "";
@@ -11246,19 +12410,29 @@ window.__wuwaStatus = s => {
   } else if (s.state === "error") {
     if (s.t && (!DATA || DATA.t !== s.t)) loadScript("data.js");
     el.classList.add("err"); msg.textContent = s.msg || "Something went wrong";
+    stTimed(el, key, 9000);   // errors stay longer, so there's time to read them
   } else if (s.state === "done") {
     if (!DATA || DATA.t !== s.t) loadScript("data.js");   // new data is ready
     el.classList.add("ok"); msg.textContent = s.msg || "Up to date";
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { if (lastStatus === key) el.className = "status hidden"; }, 4000);
+    stTimed(el, key, 5000);
   }
-  el.dataset.tip = msg.textContent;   // narrow windows show only the icon; the message is its tooltip
 };
+// the toast leaves after ms (paused while the mouse is on it); the line at the bottom shows how long is left
+function stTimed(el, key, ms) {
+  el.style.setProperty("--st-ms", ms + "ms"); el.classList.remove("timed"); void el.offsetWidth; el.classList.add("timed");
+  let left = ms, start = Date.now();
+  const go = () => { start = Date.now(); toastTimer = setTimeout(() => { if (lastStatus === key) el.classList.add("hidden"); }, left); };
+  el.onmouseenter = () => { clearTimeout(toastTimer); left -= Date.now() - start; el.querySelector(".st-time").style.animationPlayState = "paused"; };
+  el.onmouseleave = () => { el.querySelector(".st-time").style.animationPlayState = ""; go(); };
+  go();
+}
+$("status").querySelector(".st-x").onclick = () => { clearTimeout(toastTimer); $("status").classList.add("hidden"); };
 loadScript("data.js");
 setInterval(() => loadScript("status.js"), 1000);
 loadScript("status.js");
 showView(location.hash.slice(1));
 renderAll();
+if (sessionStorage.getItem("wuwa.stOpen")) { sessionStorage.removeItem("wuwa.stOpen"); openProfiles(); }   // just added a profile
 </script>
 </body>
 </html>
