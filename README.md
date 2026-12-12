@@ -7,7 +7,7 @@ A free companion app for **Wuthering Waves** that runs on your own PC. It reads 
 - **Pull Planner**: your chance to get the featured 5-star with what you've saved (including Tides bought with Coral), your resonators ranked by how much more damage their next copy does, plus redemption codes
 - **Collection**: the resonators and weapons you own, with resonance chains and ranks, and an Inventory for your Astrites, Lunite, Tides and Coral
 - **Build editor**: echoes, weapon and skill tree for each character, with tips and a shareable build card picture. Compare two builds side by side, or a build now against a setup you saved before changing its echoes
-- **Echoes**: a Swap Checker that compares two echoes and equips the better one, a Swap Finder for echoes worth trading between resonators, a Bag for echoes nobody is wearing, echoes read from screenshots (paste, drop or pick them, check, then save), the Transducer's best reroll and its odds, leaderboards of your rarest echoes and best-built characters, echo grades and rarity, and a tuning simulator
+- **Echoes**: a Swap Checker that compares two echoes and equips the better one, a Swap Finder for echoes worth trading between resonators, a Bag for echoes nobody is wearing, echoes read from screenshots (paste, drop or pick them, check, then save), the Transducer's best reroll and its odds, leaderboards of your rarest echoes and best-built characters, echo grades and rarity, a tuning simulator, and an Echo Plan: the game's Echo Management (which echoes to lock or discard as they drop), with a ready-made plan and its share code
 - **Teams**: the teams you can make right now and who to focus on next
 - **Simulators and more**: a Convene simulator with the real odds, WuWa Wrapped (your year in pulls, as a picture to share) and achievements
 - **Friends** (optional): sign in with Google, add friends by username, share the builds you pick, and see your builds and echoes ranked with theirs on the Leaderboard
@@ -45,7 +45,7 @@ If the button doesn't work, close the page and double-click **update-wuwa.bat**,
 - Builds, Collection edits, plans and settings are kept by the browser and also saved to `wuwa-data\saved.js` on your PC, so clearing the browser loses nothing. A small helper does the saving: `run-wuwa.bat` starts it hidden, and it stops by itself a few minutes after you close the page. Opened the page another way? Click **Save to PC** in the top bar. The first time, your browser asks whether to open WuWa Companion: allow it.
 - **Profiles** (profile menu > Settings > Profiles) let several players share one PC. Each profile is linked to a UID.
 - **Settings > Backup > Download backup** saves everything in one file, to move to another PC.
-- Used wuwatracker? Put its exported file (ending in `wuwatracker-pulls.json`) next to `run-wuwa.bat` and your older pulls are added on the next run.
+- Used another pull tracker? Click **Import pull history** on Home (or in Settings > Backup), or drop its export (a .json file) on the page, to bring back pulls older than the game's 6 months. Works with the pulls export from wuwatracker.com. An export saved in your Downloads folder or next to `run-wuwa.bat` is also found on the next run.
 
 ## What gets shared
 
