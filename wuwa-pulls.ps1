@@ -29,7 +29,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.5.1"
+$AppVersion = "1.5.2"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -1476,10 +1476,10 @@ function Get-UpcomingChars([string]$outDir, [switch]$CacheOnly) {
         return (Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json)
     } catch { Write-Host "Couldn't load upcoming characters ($($_.Exception.Message)) - using the saved ones." -ForegroundColor DarkGray; return $old }
 }
-# currency pictures (Astrite, Lunite, Tides, Corals, the Transducer) from the wiki, saved once in official\items -> key = path from the page
+# currency pictures (Astrite, Lunite, Tides, Corals, the Transducer, the Tuner) from the wiki, saved once in official\items -> key = path from the page
 function Get-ItemIcons([string]$outDir, [switch]$CacheOnly) {
     $dir = [IO.Path]::Combine($outDir, "official", "items")
-    $want = [ordered]@{ ast = "Astrite"; lun = "Lunite"; rt = "Radiant Tide"; ft = "Forging Tide"; lt = "Lustrous Tide"; osc = "Oscillated Coral"; ag = "Afterglow Coral"; td = "Transducer" }
+    $want = [ordered]@{ ast = "Astrite"; lun = "Lunite"; rt = "Radiant Tide"; ft = "Forging Tide"; lt = "Lustrous Tide"; osc = "Oscillated Coral"; ag = "Afterglow Coral"; td = "Transducer"; tun = "Premium Tuner" }
     $have = { param($k) @(Get-ChildItem -LiteralPath $dir -Filter "$k.*" -File -ErrorAction SilentlyContinue) }
     if (-not $CacheOnly -and @($want.Keys | Where-Object { -not (& $have $_).Count }).Count) {
         try {
@@ -1765,7 +1765,8 @@ $ReportTemplate = @'
   :root[data-theme="aurora"] .topbar{backdrop-filter:blur(14px)}
   :root[data-theme="aurora"] .pill.on,:root[data-theme="aurora"] .btn-pri{background:var(--grad);border-color:transparent}
   :root[data-theme="aurora"] .nav-ink,:root[data-theme="aurora"] .track i{background:var(--grad)}
-  :root[data-theme="aurora"] .dd-menu,:root[data-theme="aurora"] .modal-box,:root[data-theme="aurora"] #tip{background:#1b1638}
+  /* the see-through cards are only for the page itself: anything floating over it (menus, toasts, tips, pickers) is solid */
+  :root[data-theme="aurora"] .dd-menu,:root[data-theme="aurora"] .modal-box,:root[data-theme="aurora"] #tip,:root[data-theme="aurora"] .nav-pop,:root[data-theme="aurora"] .ctx,:root[data-theme="aurora"] .eg-pop,:root[data-theme="aurora"] .fr-menu,:root[data-theme="aurora"] .cs .dd-menu li.find,:root[data-theme="aurora"] #status,:root[data-theme="aurora"] #undoBar,:root[data-theme="aurora"] .bd-slot .set,:root[data-theme="aurora"] .bd-slot .cost{background:#1b1638}
   :root[data-theme="aurora"] .tile.hero .v{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
   /* switching themes fades the colours instead of snapping */
   :root.theme-fade *,:root.theme-fade *::before,:root.theme-fade *::after{transition:background-color .35s ease,color .35s ease,border-color .35s ease,fill .35s ease!important}
@@ -1907,7 +1908,68 @@ $ReportTemplate = @'
   .sim-empty p{margin:8px 0 0}
   .sim-sum{position:relative;margin:0 0 16px;text-align:center;color:var(--fg-75)}
   .sim-btns{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0;align-items:center}
+  /* Echo Plan (the game's Echo Management) */
+  .epl-hr{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .epl-who{height:26px;padding:0 10px;border-radius:13px;display:inline-flex;align-items:center;font-size:12px;font-weight:700;background:var(--accent);color:var(--fg-75)}
+  .epl-who.mine{background:color-mix(in oklab,var(--primary) 18%,transparent);color:var(--primary)}
+  .epl-edit{height:34px;padding:0 16px;font-size:13.5px}
+  .epl-top{display:flex;align-items:center;justify-content:space-between;gap:12px 24px;flex-wrap:wrap;margin:-14px 0 20px;padding:12px 14px;border-radius:12px;background:color-mix(in oklab,var(--bg) 55%,transparent);border:1px solid var(--accent)}
+  .epl-code{display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0}
+  .epl-k{display:inline-flex;align-items:center;font-size:13px;font-weight:600;color:var(--fg-75)}
+  .epl-cv{font:600 16px/1 ui-monospace,Consolas,monospace;letter-spacing:.04em;color:var(--fg);user-select:all;overflow-wrap:anywhere}
+  .epl-copy{height:30px}
+  .epl-none{font-size:13px;color:var(--fg-50)}
+  .epl-inp{width:min(280px,60vw);font:600 14px ui-monospace,Consolas,monospace;letter-spacing:.03em}
+  .epl-auto{margin:0}
+  .epl-autov{font-size:13px;color:var(--fg-75)}
+  .epl-autov b{margin-left:6px;color:var(--fg-50)}
+  .epl-autov.on b{color:var(--good-t)}
+  .ep{display:grid;grid-template-columns:minmax(250px,340px) minmax(0,1fr);gap:20px;align-items:start}
+  .epl-list{display:grid;gap:6px;max-height:640px;overflow:auto;padding-right:6px;scrollbar-width:thin}
+  .epl-set{display:flex;align-items:center;gap:11px;min-height:48px;padding:7px 10px;border-radius:10px;border:1px solid transparent;background:color-mix(in oklab,var(--bg) 55%,transparent);
+          color:var(--fg-75);font-size:13.5px;font-weight:600;cursor:pointer;outline:none;transition:background .15s,color .15s,border-color .15s}
+  .epl-set:hover,.epl-set:focus-visible{background:var(--accent);color:var(--fg)}
+  .epl-set.none:not(.sel){color:var(--fg-50)} .epl-set.none:not(.sel) img{opacity:.55}
+  .epl-set.sel{border-color:color-mix(in oklab,var(--primary) 55%,transparent);background:color-mix(in oklab,var(--primary) 12%,transparent);color:var(--fg)}
+  .epl-set img,.epl-noic{width:30px;height:30px;flex:none;object-fit:contain}
+  .epl-n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .epl-plan{min-width:0;transition:opacity .2s}
+  .epl-ph{display:flex;align-items:center;gap:12px;margin-bottom:16px;padding:10px 14px;border-radius:10px;background:color-mix(in oklab,var(--five) 10%,transparent);border:1px solid color-mix(in oklab,var(--five) 30%,transparent)}
+  .epl-ph img{width:32px;height:32px;object-fit:contain}
+  .epl-ph b{flex:1;min-width:0;font-size:16px}
+  .epl-cost+.epl-cost{margin-top:18px}
+  .epl-ch{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:8px;margin-bottom:10px;border-bottom:1px solid var(--accent)}
+  .epl-ch b{font-size:14px;letter-spacing:.04em;text-transform:uppercase;color:var(--fg-75)}
+  .epl-all{display:flex;gap:14px}
+  .epl-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .epl-st{display:flex;align-items:center;gap:9px;height:44px;padding:0 12px;border-radius:9px;border:1px solid transparent;background:color-mix(in oklab,var(--bg) 60%,transparent);
+         color:var(--fg-75);font:inherit;font-size:14px;font-weight:600;text-align:left;min-width:0;transition:background .15s,border-color .15s,color .15s}
+  .epl-st > span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .epl-st.lk{color:var(--fg);border-color:color-mix(in oklab,var(--five) 35%,transparent)}
+  .epl-st.dc{color:var(--fg-50)}
+  .epl-mk{flex:none;width:22px;height:22px;display:grid;place-items:center}
+  .epl-mk.pop{animation:pop .35s var(--ease) both}
+  .epl-mk .epl-lkic{width:18px;height:18px;color:var(--five)}
+  .epl-mk .epl-dc{width:20px;height:20px;color:var(--bad-t)}
+  .epl-st{--cut:color-mix(in oklab,var(--bg) 60%,var(--card))}
+  .epl-st.ed{height:50px;padding-right:8px}
+  .epl-st > .epl-bs{display:flex;gap:8px;flex:none}
+  .epl-b{--cut:var(--bg);width:34px;height:34px;border-radius:50%;display:grid;place-items:center;padding:0;cursor:pointer;background:var(--bg);color:var(--fg-75);
+         border:1.5px solid color-mix(in oklab,var(--fg) 16%,transparent);transition:color .15s,border-color .15s,background .15s,transform .15s}
+  .epl-b:hover{color:var(--fg);border-color:color-mix(in oklab,var(--fg) 35%,transparent);transform:scale(1.06)}
+  .epl-b svg{width:18px;height:18px}
+  .epl-b.dc.on{color:var(--bad-t);border-color:color-mix(in oklab,var(--bad-t) 55%,transparent)}
+  .epl-b.lk.on{color:var(--five);border-color:color-mix(in oklab,var(--five) 60%,transparent)}
+  .epl-b.pop{animation:pop .35s var(--ease) both}
+  @media (max-width:860px){.ep{grid-template-columns:1fr}.epl-list{max-height:250px}}
+  @media (max-width:520px){.epl-grid{grid-template-columns:1fr}.epl-all{gap:10px}.epl-top{margin-top:-10px}}
   .sim-btns .btn-sm,.sim-btns .btn-pri{height:38px;padding:0 18px;font-size:14px}
+  .sim-tune{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-width:112px}
+  .sim-tun{width:24px;height:24px;margin-left:-4px;object-fit:contain;filter:drop-shadow(0 1px 1px rgba(0,0,0,.35));transition:transform .3s}
+  .sim-tune:hover .sim-tun{transform:rotate(-12deg) scale(1.08)}
+  .sim-tune:disabled .sim-tun{animation:simTunSpin 1s linear infinite}
+  @keyframes simTunSpin{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion:reduce){.sim-tun{transition:none}.sim-tune:disabled .sim-tun{animation:none}}
   .sim-gap{flex:1}
   .sim-dbl{position:absolute;left:50%;top:10px;z-index:3;display:flex;align-items:center;gap:8px;padding:6px 16px;border-radius:99px;font-weight:800;font-size:15px;letter-spacing:.02em;white-space:nowrap;
     color:#1b1405;background:linear-gradient(90deg,#ffd76a,#ffb627,#ffd76a);background-size:200% 100%;box-shadow:0 6px 24px rgba(255,190,40,.45);
@@ -2428,6 +2490,10 @@ $ReportTemplate = @'
   .meter:last-child{margin-bottom:0}
   .meter .top{display:flex;justify-content:space-between;font-size:14px;line-height:20px}
   .meter .top b{font-weight:500;font-variant-numeric:tabular-nums}
+  .meter[data-tip]{cursor:help;margin:-6px -8px 6px;padding:6px 8px;border-radius:9px;outline:none;transition:background .15s}
+  .meter[data-tip]:last-child{margin-bottom:-6px}
+  .meter[data-tip]:hover,.meter[data-tip]:focus-visible{background:var(--accent)}
+  .meter[data-tip] .top span{text-decoration:underline dotted color-mix(in oklab,var(--fg) 30%,transparent);text-underline-offset:3px}
   .track{height:4px;background:var(--accent);border-radius:12px;overflow:hidden}
   .track i{display:block;height:100%;border-radius:12px;background:var(--five);transition:width .7s var(--ease)}
   .meter.p .track i{background:var(--four)}
@@ -2673,7 +2739,7 @@ $ReportTemplate = @'
   .st-outc:hover{background:color-mix(in oklab,var(--bad-t) 10%,transparent);border-color:color-mix(in oklab,var(--bad-t) 40%,transparent)}
   .st-outc:hover > svg:first-child,.st-outc:hover b{color:var(--bad-t)}
   .st-main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
-  .st-x{position:absolute;top:14.5px;right:14.5px;z-index:2;width:33.5px;height:33.5px;border-radius:9.5px;border:1px solid var(--accent)}
+  .st-box .st-x{position:absolute;top:14.5px;right:14.5px;z-index:2;width:33.5px;height:33.5px;border-radius:9.5px;border:1px solid var(--accent)}
   .st-scroll{flex:1;overflow:auto;padding:32px 32px 22.5px;display:flex;flex-direction:column;gap:17.5px}
   .st-top h2{margin:0;font-size:25.5px;line-height:32px;font-weight:700;color:var(--fg);text-transform:none;letter-spacing:0}
   .st-top p{margin:5px 0 0;font-size:13.5px;color:var(--fg-50)}
@@ -2796,7 +2862,7 @@ $ReportTemplate = @'
     .st-nav::-webkit-scrollbar{display:none}
     .st-nv{height:32px;padding:0 11px;font-size:12px;gap:6.5px;flex:none}
     .st-nv svg{width:14.5px;height:14.5px}
-    .st-x{top:8px;right:8px;width:29px;height:29px}
+    .st-box .st-x{top:8px;right:8px;width:29px;height:29px}
     .st-scroll{padding:17.5px 14.5px}
     .st-top h2{font-size:19px;line-height:24px}
     .st-top p{font-size:12px}
@@ -2909,6 +2975,8 @@ $ReportTemplate = @'
   .fr-menu{position:absolute;right:0;top:calc(100% + 5px);z-index:5;min-width:152px;padding:5px;border-radius:9.5px;border:1px solid var(--accent);background:var(--card);box-shadow:var(--hl-lg);
            opacity:0;transform:translateY(-3px) scale(.97);transform-origin:top right;pointer-events:none;transition:opacity .15s,transform .2s var(--ease)}
   .fr-mw.open .fr-menu{opacity:1;transform:none;pointer-events:auto}
+  .fr-mw.up .fr-menu{top:auto;bottom:calc(100% + 5px);transform:translateY(3px) scale(.97);transform-origin:bottom right}
+  .fr-mw.up.open .fr-menu{transform:none}
   .fr-menu button{width:100%;display:flex;align-items:center;gap:8px;height:32px;padding:0 9.5px;border:0;border-radius:6.5px;background:none;color:var(--bad-t);font:inherit;font-size:12px;font-weight:600;cursor:pointer;text-align:left}
   .fr-menu button svg{width:14.5px;height:14.5px}
   .fr-menu button:hover{background:color-mix(in oklab,var(--bad-t) 12%,transparent)}
@@ -2976,7 +3044,9 @@ $ReportTemplate = @'
   .lb-own > span{overflow:hidden;text-overflow:ellipsis}
   .lb-own .av,.bb-pc .lb-own .av,.bb-pc.p1 .lb-own .av,.bb-row .rk-who .lb-own .av,.rk-who .lb-own .av{--s:16px}
   .lb-own .av .ini{font-size:7.5px}
-  .lb-own.me{padding:0 8px;background:var(--accent)}
+  .lb-own.me{padding:0 8px;background:color-mix(in oklab,var(--primary) 18%,transparent);color:var(--primary)}
+  .bb-row.mine,.rk-row.mine{background:color-mix(in oklab,var(--primary) 7%,var(--bg));box-shadow:var(--hl),inset 3px 0 0 color-mix(in oklab,var(--primary) 70%,transparent)}
+  .rk-card.mine{background-image:linear-gradient(color-mix(in oklab,var(--primary) 7%,transparent),color-mix(in oklab,var(--primary) 7%,transparent))}
   .bb-pc > .lb-own{margin-top:-4px}
   .bb-row:not([role]),.rk-row:not([role]),.rk-card:not([role]){cursor:default}
   .lb-join{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 18px}
@@ -3714,15 +3784,15 @@ $ReportTemplate = @'
   @keyframes rarShine{to{background-position:-200% 0}}
   /* Mythic and up: the pill's gradient runs round the card's border, with a faint wash of it behind the content */
   .rk-card.my,.rk-row.my,.ev-card.my{position:relative;isolation:isolate;border-color:transparent}
-  .rk-card.my::before,.rk-row.my::before,.ev-card.my::before{content:"";position:absolute;inset:-1px;border-radius:inherit;padding:1.5px;pointer-events:none;
+  .rk-card.my::before,.rk-row.my::before,.ev-card.my::before,.ecp.my::before{content:"";position:absolute;inset:-1px;border-radius:inherit;padding:1.5px;pointer-events:none;
     background:linear-gradient(90deg,var(--five),var(--four),var(--five));background-size:200% 100%;animation:rarShine 3s linear infinite;
     -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
-  .rk-card.my::after,.rk-row.my::after,.ev-card.my::after{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;opacity:.15;
+  .rk-card.my::after,.rk-row.my::after,.ev-card.my::after,.ecp.my::after{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;opacity:.15;
     background:linear-gradient(115deg,var(--five),var(--four),var(--five),var(--four));background-size:300% 300%;animation:myWash 8s ease-in-out infinite alternate}
   .rk-row.my::after{opacity:.09}
   :root.light .rk-card.my::after,:root.light .rk-row.my::after,:root.light .ev-card.my::after{opacity:.16}
   @keyframes myWash{from{background-position:0% 50%}to{background-position:100% 50%}}
-  @media (prefers-reduced-motion:reduce){.rk-card.my::before,.rk-row.my::before,.ev-card.my::before,.rk-card.my::after,.rk-row.my::after,.ev-card.my::after{animation:none}}
+  @media (prefers-reduced-motion:reduce){.rk-card.my::before,.rk-row.my::before,.ev-card.my::before,.ecp.my::before,.rk-card.my::after,.rk-row.my::after,.ev-card.my::after,.ecp.my::after,.ecp.my{animation:none}}
   @keyframes rarGlow{50%{box-shadow:var(--hl),0 0 0 1px color-mix(in oklab,var(--four) 55%,transparent),0 0 18px color-mix(in oklab,var(--four) 25%,transparent)}}
   .ev-card.ur{border-color:color-mix(in oklab,var(--five) 40%,transparent)}
   .ev-card.my{border-color:color-mix(in oklab,var(--five) 55%,transparent);animation:rarGlow 4s ease-in-out infinite}
@@ -3739,6 +3809,8 @@ $ReportTemplate = @'
   .rk-card.p1{order:2;padding-top:34px;padding-bottom:24px;background:linear-gradient(180deg,color-mix(in oklab,var(--m) 18%,var(--bg)),var(--bg) 65%)}
   .rk-card.p2{order:1} .rk-card.p3{order:3}
   .rk-card.my{animation:rarGlow 4s ease-in-out infinite}
+  .ecp.my{isolation:isolate;border-color:transparent;animation:rarGlow 4s ease-in-out infinite}
+  .ecp.ur{border-color:color-mix(in oklab,var(--five) 40%,transparent)}
   .rk-medal{position:absolute;top:-15px;left:50%;transform:translateX(-50%);width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;
     font-weight:800;font-size:14px;background:var(--m);color:var(--bg);box-shadow:0 0 0 3px var(--card),0 0 16px color-mix(in oklab,var(--m) 55%,transparent)}
   .rk-card.p1 .rk-medal{width:36px;height:36px;top:-18px;font-size:16px}
@@ -3872,16 +3944,18 @@ $ReportTemplate = @'
   .sf-det>div{overflow:hidden;min-height:0}
   .sf-det.on{grid-template-rows:1fr;opacity:1;margin-top:0}
   .sf-det .ecs{padding:8px 8px 10px;border-radius:10px;border:1px solid var(--accent);background:color-mix(in oklab,var(--fg) 3%,transparent)}
-  .ecs-top{font-size:11.5px;color:var(--fg-50);padding:0 6px 6px}
-  .ecs-row{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12.5px;line-height:22px;padding:0 6px;border-radius:6px;transition:opacity .2s}
+  .ecs-top{font-size:11.5px;color:var(--fg-50);padding:0 8px 6px}
+  .ecs-row{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12.5px;line-height:18px;padding:3px 8px;border-radius:6px;transition:opacity .2s}   /* spaced like Collection's echo cards */
   .ecs-row span{color:var(--fg-75);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .ecs-row b{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
   .ecs-row.main{background:color-mix(in oklab,var(--primary) 12%,transparent)} .ecs-row.main span{color:var(--fg)}
-  .ecs-row.main.sec{background:none} .ecs-row.main.sec span{color:var(--fg-75)}
-  .ecs-subs{margin-top:4px;padding-top:4px;border-top:1px solid var(--accent)}
+  .ecs-row.main.sec{background:none;margin-top:2px} .ecs-row.main.sec span{color:var(--fg-75)}
+  .ecs-subs{display:flex;flex-direction:column;gap:2px;margin-top:6px;padding-top:6px;border-top:1px solid var(--accent)}
   .ecs-row.t3 b{color:var(--five)} .ecs-row.t2 b{color:var(--four)}
   :root.light .ecs-row.t3 b{color:color-mix(in oklab,var(--five) 55%,var(--fg))} :root.light .ecs-row.t2 b{color:color-mix(in oklab,var(--four) 70%,var(--fg))}
-  .ecs-row.off{opacity:.4}
+  /* for one resonator: the substats they want are highlighted like on Collection's echo cards (.ev-sub.want), the rest go grey */
+  .ecs-row.want{background:color-mix(in oklab,var(--primary) 12%,transparent)} .ecs-row.want span{color:var(--fg)}
+  .ecs-row.off span,.ecs-row.off b{color:var(--fg-50)}
   .ecs-note{font-size:11px;color:var(--fg-50);padding:3px 6px 0}
   .ecp{position:fixed;z-index:95;left:0;top:0;width:260px;padding:12px;border-radius:14px;background:var(--card);border:1px solid var(--accent);
        box-shadow:0 14px 34px rgba(0,0,0,.35);pointer-events:none;opacity:0;transform:translateY(4px);transition:opacity .15s,transform .2s var(--ease)}
@@ -3939,11 +4013,18 @@ $ReportTemplate = @'
   .rk-st i{position:absolute;left:0;bottom:0;height:3px;width:var(--w);background:var(--gc);opacity:.75;border-radius:0 3px 3px 0;animation:rkStBar .6s cubic-bezier(.3,.8,.25,1) both;animation-delay:calc(var(--d) + 120ms);transform-origin:left}
   @keyframes rkStIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
   @keyframes rkStBar{from{transform:scaleX(0)}to{transform:scaleX(1)}}
-  .sc-pills.off{visibility:hidden;opacity:0}
-  .sc-pills.in{animation:scIn .25s ease both}
+  .sc-pills.off,.fb-g.off{visibility:hidden;opacity:0}
+  .fb-g.in{animation:scIn .25s ease both}
+  .panel-head.fb-head{margin-bottom:14px}
+  .fbar{display:flex;align-items:center;flex-wrap:wrap;gap:10px 0;margin-bottom:26px;padding:8px 6px;border-radius:12px;background:color-mix(in oklab,var(--bg) 55%,transparent);border:1px solid var(--accent)}
+  .fb-g{display:flex;align-items:center;gap:10px;padding:0 16px;min-width:0}
+  .fb-g + .fb-g{border-left:1px solid var(--accent)}
+  .fb-l{display:inline-flex;align-items:center;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-50);white-space:nowrap}
+  @media (max-width:640px){.fbar{flex-direction:column;align-items:stretch;padding:4px 0}.fb-g{justify-content:space-between;padding:6px 12px}.fb-g + .fb-g{border-left:0;border-top:1px solid var(--accent)}.fb-g.off{display:none}}
   @keyframes scIn{from{opacity:0;transform:translateX(-6px)}to{opacity:1;transform:none}}
   .rk-sub{transition:opacity .2s}
-  .rk-sub.off{opacity:.4}
+  .rk-sub{transition:background .2s,color .2s}
+  .rk-sub.off{background:color-mix(in oklab,var(--fg) 6%,transparent);color:var(--fg-50)} .rk-sub.off b{color:var(--fg-50)}
   .sim-top .rk-row{grid-template-columns:30px minmax(0,1fr) 72px 120px}
   .sim-top .rk-sub.crit{background:color-mix(in oklab,var(--five) 14%,transparent)}
   .sim-top .rk-row .rk-subs{display:flex}
@@ -3965,7 +4046,12 @@ $ReportTemplate = @'
   .bb-st b{font-size:14.5px;font-weight:700;font-variant-numeric:tabular-nums}
   .bb-tags .ev-rar{margin-left:0}
   .bb-list{display:flex;flex-direction:column;gap:6px}
-  .bb-row{display:grid;grid-template-columns:30px minmax(0,1.2fr) auto 150px 70px;align-items:center;gap:14px;padding:8px 12px;border-radius:10px;cursor:pointer;
+  .bb-row,.bb-hd{display:grid;grid-template-columns:30px minmax(180px,1fr) 174px 118px 112px 64px;align-items:center;gap:18px;padding:8px 14px}
+  .bb-hd{padding-block:0 4px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-50)}
+  .bb-hd > span:first-child{text-align:center}
+  .bb-h-sc,.bb-h-cv{text-align:right}
+  .bb-hd [data-tip]{justify-self:end;cursor:help;text-decoration:underline dotted color-mix(in oklab,var(--fg) 30%,transparent);text-underline-offset:3px}
+  .bb-row{border-radius:10px;cursor:pointer;
     background:var(--bg);box-shadow:var(--hl);border:1px solid transparent;transition:border-color .2s,transform .2s var(--ease)}
   .bb-row:hover,.bb-row:focus-visible{border-color:var(--accent);transform:translateX(3px);outline:none}
   .bb-pc .av{--s:60px} .bb-pc.p1 .av{--s:76px}
@@ -3975,7 +4061,15 @@ $ReportTemplate = @'
   .bb-pc .bb-st{padding:6px 2px}
   .bb-pc .bb-st b{font-size:13px}
   .bb-row .rk-who{font-size:13.5px;color:var(--fg);font-weight:600}
-  .bb-row .rk-who .av{--s:34px}
+  .bb-row .rk-who .av{--s:36px}
+  .bb-whot{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0}
+  .bb-wn{display:flex;align-items:center;gap:6px;max-width:100%;min-width:0}
+  .bb-wn > span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .bb-whot .lb-own{height:18px;font-size:11px;font-weight:600;color:var(--fg-75)}
+  .bb-tier{display:flex;min-width:0}
+  .bb-tier .ev-rar{margin-left:0}
+  .bb-sc{text-align:right;font-size:19px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .bb-sc small{font-size:12px;font-weight:600;color:var(--fg-50);margin:0 1px}
   .bb-ecs{display:flex;gap:6px}
   .bb-ec{width:30px;height:30px;border-radius:50%;overflow:hidden;flex:none;box-shadow:0 0 0 2px var(--g);background:color-mix(in oklab,var(--card),var(--accent))}
   .bb-ec img{width:100%;height:100%;object-fit:cover;display:block}
@@ -3997,10 +4091,10 @@ $ReportTemplate = @'
   .bb-rar{display:flex;flex-direction:column;align-items:flex-end;gap:3px;min-width:0}
   .bb-rar .ev-rar{margin-left:0}
   .bb-rar .rk-odds{font-size:13px}
-  .bb-cv{font-size:12px;color:var(--fg-50);text-align:right;white-space:nowrap}
-  .bb-cv b{color:var(--fg);font-variant-numeric:tabular-nums}
-  @media (max-width:960px){.bb-row{grid-template-columns:30px minmax(0,1fr) 150px}.bb-row .bb-ecs,.bb-cv{display:none}}
-  @media (max-width:640px){.bb-row{grid-template-columns:26px minmax(0,1fr) auto}}
+  .bb-cv{font-size:13px;font-weight:600;color:var(--fg-50);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+  @media (max-width:1100px){.bb-row,.bb-hd{grid-template-columns:30px minmax(150px,1fr) 174px 112px 56px;gap:14px}.bb-tier,.bb-h-tier{display:none}}
+  @media (max-width:960px){.bb-row,.bb-hd{grid-template-columns:30px minmax(0,1fr) 112px 104px}.bb-row .bb-ecs,.bb-h-ecs,.bb-cv,.bb-h-cv{display:none}.bb-tier,.bb-h-tier{display:flex}}
+  @media (max-width:640px){.bb-row,.bb-hd{grid-template-columns:26px minmax(0,1fr) auto;gap:10px;padding-inline:10px}.bb-tier,.bb-h-tier{display:none}.bb-sc{font-size:17px}}
   @media (max-width:1000px){.rk-row{grid-template-columns:30px 46px minmax(0,1.2fr) minmax(0,1fr) 110px}.rk-row .rk-subs{display:none}}
   @media (max-width:640px){.rk-pod{grid-template-columns:1fr;gap:22px}.rk-card.p1,.rk-card.p2,.rk-card.p3{order:0}
     .rk-row{grid-template-columns:26px 42px minmax(0,1fr) 96px}.rk-row .rk-who{display:none}}
@@ -4521,13 +4615,14 @@ $ReportTemplate = @'
       <h1>Echoes</h1>
       <div class="sub" id="ecSub">Should you swap an echo? Compares the one a character is wearing with another, using their real stats.</div>
     </div>
-    <div class="head-right"><div class="pills" id="ecTabs"><button class="pill" data-t="swap">Swap Checker</button><button class="pill" data-t="find">Swap Finder</button><button class="pill" data-t="rare">Best Echoes</button><button class="pill" data-t="best">Best Builds</button><button class="pill" data-t="td">Transducer</button></div><button class="ec-bag" id="ecBagBtn" type="button"><span class="ec-bag-i"></span>Bag<b class="ec-bag-n"></b></button></div>
+    <div class="head-right"><div class="pills" id="ecTabs"><button class="pill" data-t="swap">Swap Checker</button><button class="pill" data-t="find">Swap Finder</button><button class="pill" data-t="rare">Best Echoes</button><button class="pill" data-t="best">Best Builds</button><button class="pill" data-t="td">Transducer</button><button class="pill" data-t="plan">Echo Plan</button></div><button class="ec-bag" id="ecBagBtn" type="button"><span class="ec-bag-i"></span>Bag<b class="ec-bag-n"></b></button></div>
   </div>
   <div class="stack" id="ecFindBox" hidden><div class="panel" id="ecFind"></div></div>
   <div class="stack" id="ecRareBox" hidden><div class="panel" id="ecRare"></div></div>
   <div class="stack" id="ecBestBox" hidden><div class="panel" id="ecBest"></div></div>
   <div class="stack" id="ecTdBox" hidden><div class="panel" id="ecTd"></div></div>
   <div class="stack" id="ecBagBox" hidden><div class="panel" id="ecBag"></div></div>
+  <div class="stack" id="ecPlanBox" hidden><div class="panel" id="ecPlan"></div></div>
   <div class="stack" id="ecSwap">
     <div class="row2">
       <div class="panel" id="ecKit"></div>
@@ -4880,7 +4975,7 @@ pools = acctPools().map(p => {
   const rows = [];
   recs.forEach((r, i) => {
     p5++; p4++;
-    const row = { t: r.t, n: r.n, q: r.q, k: r.k, pool: p.name, type: p.type, idx: i, no: i + 1, pity: r.m && r.q >= 4 ? null : r.q === 4 ? p4 : p5, status: "" };
+    const row = { t: r.t, n: r.n, q: r.q, k: r.k, pool: p.name, type: p.type, idx: i, no: i + 1, pity: p.type === 7 ? 1 : r.m && r.q >= 4 ? null : r.q === 4 ? p4 : p5, status: "" };   // the Giveback selector (FREE_POOLS) is pity 1 every time, even added by hand
     if (r.q === 5) {
       if (p.type === FEATURED_RES) {
         // lost = not featured on any official banner running at that time; no notice for that date -> standard list
@@ -5239,8 +5334,8 @@ document.addEventListener("keydown", e => {
     if (el !== cur) show(el);
   });
   // "?" icons also open on tap (phones have no hover) and on keyboard focus
-  document.addEventListener("click", e => { const q = e.target.closest && e.target.closest(".qi"); if (q) { e.preventDefault(); show(q); } });
-  document.addEventListener("focusin", e => { if (e.target.classList && e.target.classList.contains("qi")) show(e.target); });
+  document.addEventListener("click", e => { const q = e.target.closest && e.target.closest(".qi, .meter[data-tip]"); if (q) { e.preventDefault(); show(q); } });
+  document.addEventListener("focusin", e => { if (e.target.classList && (e.target.classList.contains("qi") || e.target.matches(".meter[data-tip]"))) show(e.target); });
   document.addEventListener("focusout", e => { if (e.target === cur) hide(); });
   document.addEventListener("mouseleave", hide);
   window.addEventListener("hashchange", hide);   // switching pages removes the element under it
@@ -5385,8 +5480,9 @@ function renderBanners() {
 }
 
 // ---------- overview + luck
-function meter(label, value, pct, cap, capMuted, cls) {
-  return `<div class="meter ${cls || ""}">
+// tip: what the bar means, shown when you point at (or tap) the bar, like the other ratings
+function meter(label, value, pct, cap, capMuted, cls, tip) {
+  return `<div class="meter ${cls || ""}"${tip ? ` data-tip="${esc(tip)}" tabindex="0"` : ""}>
     <div class="top"><span>${label}</span><b>${value}</b></div>
     <div class="track"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i></div>
     ${cap ? `<div class="cap ${capMuted ? "muted" : ""}">${cap}</div>` : ""}
@@ -5403,34 +5499,40 @@ function renderPanels() {
     <div class="kv p"><span>4${STAR} Pulls</span><b>${p.fours.length}</b></div>
     <div class="ov-foot">Next 5${STAR} <b>${p.type === FEATURED_RES ? (p.guaranteed ? "Guaranteed" : "50/50") : "-"}</b></div>`;
 
-  const q = state.luck;
+  const free = FREE_POOLS.includes(p.type), q = free ? 5 : state.luck;   // the free selector has no luck to rate, and no 4-stars
   $("luckTitle").innerHTML = `${q}&#10022; Luck Rating`;
   $("luckPrev").innerHTML = ICON.prev; $("luckNext").innerHTML = ICON.next;
-  $("luckPrev").disabled = q === 5; $("luckNext").disabled = q === 4;
+  $("luckPrev").disabled = q === 5; $("luckNext").disabled = q === 4 || free;
   let html;
-  if (q === 5) {
+  if (free) html = meter("5" + STAR + " Picked", String(p.fives.length), Math.min(100, p.fives.length * 100), "Every pull is a 5" + STAR + " of your choice", true, "",
+    "This banner runs on a free voucher and lets you pick the 5" + STAR + ", so it has no pity or luck to rate. It doesn't count toward your luck anywhere else either.");
+  else if (q === 5) {
     const pities = pk(p.fives).map(f => f.pity);
     const avg = p.avg;
     const rate = p.total ? p.fives.length / p.total * 100 : 0;
     html = meter(p.type === FEATURED_RES ? "Average Featured Pity" : "Average 5" + STAR + " Pity", avg == null ? "???" : avg.toFixed(2),
       avg == null ? 0 : (1 - (avg - 1) / 79) * 100,
-      pities.length ? `Best ${Math.min(...pities)} \u00b7 Worst ${Math.max(...pities)}` : "Pull more to unlock");
+      pities.length ? `Best ${Math.min(...pities)} \u00b7 Worst ${Math.max(...pities)}` : "Pull more to unlock", false, "",
+      "How many pulls your 5" + STAR + "s on this banner took, on average. Lower is luckier.\n\nWith the official odds (1.8% a pull on average, soft pity included) a 5" + STAR + " takes about 56 pulls.");
     html += meter("Pull Ratio", p.fives.length ? rate.toFixed(2) + "%" : "???", rate / 2.5 * 100,
-      p.fives.length ? `${p.fives.length} in ${fmt(p.total)} pulls` : "Pull more to unlock");
+      p.fives.length ? `${p.fives.length} in ${fmt(p.total)} pulls` : "Pull more to unlock", false, "",
+      "The share of your pulls on this banner that were 5" + STAR + ". Higher is luckier.\n\nThe official average is 1.8%, about 1 in every 56 pulls. The bar is full at 2.5%.");
     if (p.type === FEATURED_RES) {
       const n = p.won + p.lost, wr = n ? p.won / n * 100 : 0;
-      html += meter("50/50 Wins", n ? wr.toFixed(1) + "%" : "???", wr, n ? `${p.won} won \u00b7 ${p.lost} lost` : "Pull more to unlock");
+      html += meter("50/50 Wins", n ? wr.toFixed(1) + "%" : "???", wr, n ? `${p.won} won \u00b7 ${p.lost} lost` : "Pull more to unlock", false, "",
+        "How many of your 50/50s you won: the featured 5" + STAR + " instead of a standard one. The odds are 50%.\n\nThe 5" + STAR + " after a lost 50/50 is guaranteed, so it isn't counted.");
     } else {
       html += meter("5" + STAR + " Pulled", String(p.fives.length), Math.min(100, p.fives.length * 10),
-        p.type === 7 ? "Every pull is a 5" + STAR + " of your choice" : `${(PITY_CAP[p.type] || 80) - p.p5} pulls until hard pity`, true);
+        p.type === 7 ? "Every pull is a 5" + STAR + " of your choice" : `${(PITY_CAP[p.type] || 80) - p.p5} pulls until hard pity`, true, "",
+        p.type === 7 ? "How many 5" + STAR + "s you picked on this banner." : "How many 5" + STAR + "s you got on this banner. Below: how many pulls are left until the next one is certain.");
     }
     const lp = poolLuck(p);
     if (lp != null) {
       const c = wantedFives(p), what = p.type === FEATURED_RES ? "featured 5" + STAR : "5" + STAR;
-      html += meter(`Luckier than${qi(`Out of every player who made the same ${fmt(p.total)} pulls on this banner, the share who got fewer ${what}s than your ${c} (a tie counts as half).
+      html += meter("Luckier than",
+        Math.round(lp * 100) + "%", lp * 100, `of players ${DOT} <b>${luckWord(lp)}</b>`, false, "", `Out of every player who made the same ${fmt(p.total)} pulls on this banner, the share who got fewer ${what}s than your ${c} (a tie counts as half).
 
-Worked out exactly from the official odds: 0.8% a pull, 1.8% on average with soft pity, a 5${STAR} by pull 80${p.type === FEATURED_RES ? ", and a 50/50 with the guarantee after a loss" : ""}.`)}`,
-        Math.round(lp * 100) + "%", lp * 100, `of players ${DOT} <b>${luckWord(lp)}</b>`);
+Worked out exactly from the official odds: 0.8% a pull, 1.8% on average with soft pity, a 5${STAR} by pull 80${p.type === FEATURED_RES ? ", and a 50/50 with the guarantee after a loss" : ""}.`);
     }
   } else {
     const pities = pk(p.fours).map(f => f.pity);
@@ -5438,11 +5540,14 @@ Worked out exactly from the official odds: 0.8% a pull, 1.8% on average with sof
     const rate4 = p.total ? p.fours.length / p.total * 100 : 0;
     const chars = p.fours.filter(f => /resonator/i.test(f.k)).length;
     html = meter("Average 4" + STAR + " Pity", avg4 == null ? "???" : avg4.toFixed(2), avg4 == null ? 0 : (1 - (avg4 - 1) / 9) * 100,
-      pities.length ? `Best ${Math.min(...pities)} \u00b7 Worst ${Math.max(...pities)}` : "Pull more to unlock", false, "p");
+      pities.length ? `Best ${Math.min(...pities)} \u00b7 Worst ${Math.max(...pities)}` : "Pull more to unlock", false, "p",
+      "How many pulls your 4" + STAR + "s on this banner took, on average. Lower is luckier.\n\nA 4" + STAR + " or better is certain at least every 10 pulls.");
     html += meter("Pull Ratio", p.fours.length ? rate4.toFixed(2) + "%" : "???", rate4 / 15 * 100,
-      p.fours.length ? `${p.fours.length} in ${fmt(p.total)} pulls` : "Pull more to unlock", false, "p");
+      p.fours.length ? `${p.fours.length} in ${fmt(p.total)} pulls` : "Pull more to unlock", false, "p",
+      "The share of your pulls on this banner that were 4" + STAR + ". Higher is luckier. The bar is full at 15%.");
     html += meter("Resonators", p.fours.length ? (chars / p.fours.length * 100).toFixed(1) + "%" : "???", p.fours.length ? chars / p.fours.length * 100 : 0,
-      p.fours.length ? `${chars} resonators \u00b7 ${p.fours.length - chars} weapons` : "Pull more to unlock", false, "p");
+      p.fours.length ? `${chars} resonators \u00b7 ${p.fours.length - chars} weapons` : "Pull more to unlock", false, "p",
+      "The share of your 4" + STAR + "s that were resonators rather than weapons.");
   }
   $("luck").innerHTML = html;
   playMotion($("overview"), mO); playMotion($("luck"), mL);
@@ -6688,7 +6793,7 @@ function renderSim() {
   SIM.token++; SIM.busy = false;
   const list = SIM.last;
   box.innerHTML = `<div class="panel-head"><h2 class="hq">Echo Tuning Simulator${qi("Just for fun: rolls a +25 echo's five substats, like tuning it in game.\n\nOdds are the ones the game publishes:\n- Each substat is one of the 13 that isn't on the echo yet, all equally likely (Crit Rate and Crit DMG together: about 13% of echoes).\n- Values come in fixed steps. Crit Rate and Crit DMG land on one of their three lowest values 70% of the time, and on each of the top two only 3%. Other stats are most often in the middle, with the top value about 3% (flat DEF 9%).\n\nThe rarity chip uses the same tiers as the Echoes pages: how many tuned echoes it takes to roll values this good on all five substats. Which stats it got doesn't count, since any five are equally likely.\n\nCrit Value = Crit Rate x 2 + Crit DMG. The bars show which step each value rolled; gold is the top roll.")}</h2>
-    <div class="sim-btns"><button class="btn-sm" data-simreset>Reset stats</button><button class="btn-pri" data-tune>Tune</button></div></div>
+    <div class="sim-btns"><button class="btn-sm" data-simreset>Reset stats</button><button class="btn-pri sim-tune" data-tune>${DATA && DATA.items && DATA.items.tun ? `<img class="sim-tun" src="${esc(DATA.items.tun)}" alt="">` : ""}<span>Tune</span></button></div></div>
     <div class="sim"><div class="sim-echo">${[0, 1, 2, 3, 4].map(n => simRowHtml(list && list[n], n)).join("")}</div><div class="sim-side">${simSideHtml(list)}</div></div>`;
   renderSimTop();
 }
@@ -6727,7 +6832,7 @@ function simTune() {
   const box = $("ecSim"), btn = box.querySelector("[data-tune]"), side = box.querySelector(".sim-side");
   if (REDUCED) { renderSimTop(null, hi); return; }
   renderSimTop(oldTop);   // the new one joins the top 10 once it's revealed
-  const tok = ++SIM.token; SIM.busy = true; btn.disabled = true; btn.textContent = "Tuning...";
+  const tok = ++SIM.token; SIM.busy = true; btn.disabled = true; btn.lastChild.textContent = "Tuning...";
   // hide what's coming, then reveal one slot at a time with a quick shuffle of names first
   const rows = [...box.querySelectorAll(".sim-row")], finals = rows.map(r => r.outerHTML);
   rows.forEach((r, n) => r.outerHTML = simRowHtml(null, n));
@@ -6738,7 +6843,7 @@ function simTune() {
   const step = n => {
     if (tok !== SIM.token) return;
     if (n >= 5) {
-      SIM.busy = false; btn.disabled = false; btn.textContent = "Tune";
+      SIM.busy = false; btn.disabled = false; btn.lastChild.textContent = "Tune";
       const cvNow = side.querySelector(".sim-cv .num").textContent;
       side.innerHTML = sideHtml;
       tweenText(side.querySelector(".sim-cv .num"), cvNow);
@@ -6765,22 +6870,156 @@ function simTune() {
 function renderEchoes() {
   renderEchoKit(); renderEchoStats(); renderEchoCard("A"); renderEchoCard("B"); renderEchoOut();
 }
+// ---------- Echo Plan: the game's Echo Management (Data Bank): for each Sonata set, which main stats it locks or discards
+// as new echoes drop. Everyone starts on the app's default plan and its share code; the first change makes it your own,
+// kept with the rest of your data (wuwa.echoPlan), and you can put in your own code for others to import.
+const EP_STATS = { 4: ["cr", "cd", "atkP", "hpP", "defP", "heal"], 3: [...ELEMENTS.map(e => "el:" + e), "atkP", "hpP", "defP", "er"], 1: ["atkP", "hpP", "defP"] };
+const EP_LBL = { cr: "Crit. Rate", cd: "Crit. DMG", atkP: "ATK", hpP: "HP", defP: "DEF", heal: "Healing Bonus", er: "Energy Regen" };
+const epLbl = k => EP_LBL[k] || k.slice(3) + " DMG Bonus";
+// the app's recommended plan: the owner's own, copied from their saved plan on 2026-12-12
+// the recommended plan and its code are the app owner's own, from their account
+const EP_OWNER = "Nova";
+const EP_OWNER_TIP = `This plan and its code come from ${EP_OWNER}'s own account: ${EP_OWNER} made WuWa Companion. Import the code in game to use the same plan.`;
+const EP_DEFAULT = { code: "PEJzpwoESYWI5uBuRDj5", auto: true, sets: {
+  "Flower of Tinged Yearning": { on: true, m: { "4:cr": "d", "4:cd": "d", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "3:el:Glacio": "d", "3:el:Fusion": "d", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:atkP": "d", "3:hpP": "l", "4:heal": "l", "3:er": "l", "3:defP": "d", "1:atkP": "l", "1:defP": "l", "1:hpP": "l" } },
+  "Flash of Electric Reflection": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:hpP": "d", "4:heal": "d", "4:atkP": "d", "4:defP": "d", "3:el:Glacio": "d", "3:el:Electro": "l", "3:el:Fusion": "d", "3:el:Aero": "d", "3:el:Havoc": "d", "3:hpP": "d", "3:er": "d", "3:defP": "d", "3:el:Spectro": "d", "1:atkP": "l", "1:defP": "d", "1:hpP": "d" } },
+  "Heart of Sworn Vigil": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:defP": "d", "4:hpP": "d", "4:heal": "d", "3:el:Glacio": "d", "3:el:Fusion": "d", "3:el:Aero": "d", "3:el:Electro": "l", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:defP": "d", "3:hpP": "d", "3:er": "d", "1:atkP": "l", "1:defP": "d", "1:hpP": "d" } },
+  "Lamp of Nether Road": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:hpP": "d", "4:heal": "d", "4:atkP": "d", "4:defP": "d", "3:el:Glacio": "d", "3:el:Fusion": "l", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:defP": "d", "3:er": "d", "1:atkP": "l", "1:hpP": "l" } },
+  "Heart of Evil's Purge": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "d", "3:el:Fusion": "d", "3:el:Electro": "d", "3:el:Aero": "l", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:atkP": "l", "3:hpP": "d", "3:defP": "d", "3:er": "d", "1:atkP": "l", "1:defP": "d", "1:hpP": "d" } },
+  "Song of Feathered Trace": { on: true, m: { "1:atkP": "l", "1:hpP": "l", "1:defP": "d", "4:cr": "l", "4:cd": "l", "4:hpP": "l", "4:heal": "l", "4:atkP": "d", "4:defP": "d", "3:el:Glacio": "d", "3:el:Fusion": "d", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "d", "3:el:Havoc": "l", "3:atkP": "d", "3:hpP": "l", "3:defP": "d", "3:er": "l" } },
+  "Shadow of Shattered Dreams": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d" } },
+  "Reel of Spliced Memories": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "d", "3:el:Fusion": "l", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:hpP": "d", "3:defP": "d", "1:atkP": "l", "1:defP": "d", "1:hpP": "d" } },
+  "Wishes of Quiet Snowfall": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "l", "3:el:Fusion": "d", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:atkP": "d", "3:hpP": "d", "3:defP": "d", "3:er": "d", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } },
+  "Sound of True Name": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "d", "3:el:Fusion": "d", "3:el:Electro": "d", "3:el:Aero": "l", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:hpP": "d", "3:defP": "d", "3:er": "d", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } },
+  "Chromatic Foam": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "d", "3:el:Fusion": "l", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:atkP": "l", "3:hpP": "d", "3:defP": "d", "3:er": "l", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } },
+  "Trailblazing Star": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "d", "3:el:Fusion": "l", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:atkP": "d", "3:hpP": "d", "3:defP": "d", "3:er": "d", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } },
+  "Rite of Gilded Revelation": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "d", "3:el:Fusion": "d", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "l", "3:el:Havoc": "d", "3:atkP": "l", "3:hpP": "d", "3:defP": "d", "3:er": "d", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } },
+  "Halo of Starry Radiance": { on: true, m: { "4:defP": "l", "4:heal": "l", "4:cr": "d", "4:cd": "d", "4:atkP": "d", "4:hpP": "d", "3:defP": "l", "3:el:Glacio": "d", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:atkP": "d", "3:hpP": "d", "3:er": "l", "3:el:Fusion": "l", "1:defP": "l", "1:atkP": "d", "1:hpP": "d" } },
+  "Pact of Neonlight Leap": { on: true, m: { "3:el:Glacio": "d", "3:el:Fusion": "d", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "l", "3:el:Havoc": "d", "3:atkP": "d", "3:hpP": "d", "3:defP": "d", "3:er": "d", "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } },
+  "Thread of Severed Fate": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "d", "3:el:Fusion": "d", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "d", "3:el:Havoc": "l", "3:atkP": "d", "3:hpP": "d", "3:defP": "d", "3:er": "d", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } },
+  "Flamewing's Shadow": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "d", "3:el:Fusion": "l", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:atkP": "d", "3:hpP": "d", "3:defP": "d", "3:er": "d", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } },
+  "Law of Harmony": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "d", "3:el:Fusion": "d", "3:el:Electro": "d", "3:el:Aero": "l", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:atkP": "d", "3:hpP": "d", "3:defP": "d", "3:er": "l", "1:hpP": "d", "1:defP": "d", "1:atkP": "l" } },
+  "Crown of Valor": { on: true, m: { "3:el:Glacio": "d", "3:el:Fusion": "d", "3:el:Electro": "l", "3:el:Aero": "l", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:atkP": "d", "3:hpP": "d", "3:defP": "d", "3:er": "d", "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } },
+  "Dream of the Lost": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "d", "3:el:Fusion": "d", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "d", "3:el:Havoc": "l", "3:atkP": "d", "3:hpP": "d", "3:defP": "d", "3:er": "d", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } },
+  "Flaming Clawprint": { on: true, m: { "3:el:Glacio": "d", "3:el:Fusion": "l", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:atkP": "l", "3:hpP": "d", "3:defP": "d", "3:er": "d", "1:atkP": "l", "1:hpP": "d", "1:defP": "d", "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d" } },
+  "Windward Pilgrimage": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "d", "3:el:Fusion": "d", "3:el:Electro": "d", "3:el:Aero": "l", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:atkP": "l", "3:hpP": "d", "3:defP": "d", "3:er": "d", "1:atkP": "l", "1:hpP": "l", "1:defP": "d" } },
+  "Gusts of Welkin": { on: true, m: { "1:atkP": "l", "1:hpP": "d", "1:defP": "d", "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "d", "3:el:Fusion": "d", "3:el:Electro": "d", "3:el:Aero": "l", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:atkP": "l", "3:hpP": "d", "3:defP": "d", "3:er": "d" } },
+  "Tidebreaking Courage": { on: true, m: { "4:cd": "l", "4:cr": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "d", "3:el:Fusion": "l", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:atkP": "d", "3:hpP": "d", "3:defP": "d", "3:er": "l", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } },
+  "Empyrean Anthem": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "l", "3:el:Fusion": "l", "3:el:Electro": "l", "3:el:Aero": "l", "3:el:Spectro": "l", "3:el:Havoc": "l", "3:atkP": "l", "3:hpP": "d", "3:defP": "d", "3:er": "l", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } },
+  "Midnight Veil": { on: true, m: { "3:el:Glacio": "d", "3:el:Fusion": "d", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "d", "3:el:Havoc": "l", "3:atkP": "l", "3:hpP": "d", "3:defP": "d", "3:er": "l", "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } },
+  "Eternal Radiance": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "d", "3:el:Fusion": "d", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "l", "3:el:Havoc": "d", "3:atkP": "d", "3:hpP": "d", "3:defP": "d", "3:er": "d", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } },
+  "Frosty Resolve": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "l", "3:el:Fusion": "d", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:atkP": "l", "3:hpP": "d", "3:defP": "d", "3:er": "d", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } },
+  "Lingering Tunes": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "l", "3:el:Electro": "l", "3:el:Fusion": "l", "3:el:Aero": "l", "3:el:Spectro": "l", "3:el:Havoc": "l", "3:atkP": "l", "3:hpP": "d", "3:defP": "d", "3:er": "l", "1:atkP": "l", "1:defP": "d", "1:hpP": "d" } },
+  "Rejuvenating Glow": { on: true, m: { "1:atkP": "l", "1:hpP": "l", "1:defP": "d", "3:el:Glacio": "d", "3:el:Fusion": "d", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:atkP": "d", "3:hpP": "l", "3:defP": "d", "3:er": "l", "4:atkP": "d", "4:defP": "d", "4:cr": "l", "4:cd": "l", "4:hpP": "l", "4:heal": "l" } },
+  "Havoc Eclipse": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "d", "3:el:Fusion": "d", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "d", "3:el:Havoc": "l", "3:atkP": "l", "3:hpP": "d", "3:defP": "d", "3:er": "d", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } },
+  "Celestial Light": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "d", "3:el:Fusion": "d", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "l", "3:el:Havoc": "d", "3:atkP": "l", "3:hpP": "d", "3:defP": "d", "3:er": "d", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } },
+  "Void Thunder": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "d", "3:el:Fusion": "d", "3:el:Electro": "l", "3:el:Aero": "d", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:atkP": "l", "3:hpP": "d", "3:defP": "d", "3:er": "d", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } },
+  "Molten Rift": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "d", "3:el:Fusion": "l", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:atkP": "l", "3:hpP": "d", "3:defP": "d", "3:er": "d", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } },
+  "Moonlit Clouds": { on: true, m: { "3:el:Glacio": "l", "3:el:Fusion": "l", "3:el:Electro": "l", "3:el:Aero": "l", "3:el:Spectro": "l", "3:el:Havoc": "l", "3:atkP": "l", "3:hpP": "d", "3:defP": "d", "3:er": "l", "1:atkP": "l", "1:hpP": "d", "1:defP": "l", "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d" } },
+  "Sierra Gale": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "d", "3:el:Fusion": "d", "3:el:Electro": "d", "3:el:Aero": "l", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:atkP": "l", "3:hpP": "d", "3:defP": "d", "3:er": "d", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } },
+  "Freezing Frost": { on: true, m: { "4:cr": "l", "4:cd": "l", "4:atkP": "d", "4:hpP": "d", "4:defP": "d", "4:heal": "d", "3:el:Glacio": "l", "3:el:Fusion": "d", "3:el:Electro": "d", "3:el:Aero": "d", "3:el:Spectro": "d", "3:el:Havoc": "d", "3:atkP": "l", "3:hpP": "d", "3:defP": "d", "3:er": "d", "1:atkP": "l", "1:hpP": "d", "1:defP": "d" } } } };
+const EP_TIP = "The game's Echo Management, in the Data Bank, locks or discards new echoes as they drop, by their Sonata set and main stat.\n\nEveryone starts on the plan of the app's maker (" + EP_OWNER + "). Press Edit plan to make it your own: like in game, each main stat has a Discard (heart) and a Lock (padlock) button. With neither, the game leaves it alone.";
+const EP_CODE_TIP = "Where to find a plan's code: in game, open the Data Bank, go to Echo Management and press Share & Import at the top right. Your plan's code is there to copy.\n\nTo use a code: same place, paste it under Import Plans and press Read Plan Code. It replaces the plan you have in game.";
+const EP_DISCARD = '<svg class="epl-dc" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 20.6S2.8 15.2 2.8 9.1A4.8 4.8 0 0 1 12 6.8a4.8 4.8 0 0 1 9.2 2.3c0 6.1-9.2 11.5-9.2 11.5Z"/><path d="m8.6 16.6 7.8-7.8M11.8 18.4l6.3-6.3" fill="none" stroke="var(--cut,var(--bg))" stroke-width="1.7" stroke-linecap="round"/></svg>';
+const EP_LOCK = on => `<svg class="epl-lkic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"${on ? ' fill="currentColor"' : ""}/><path d="${on ? "M8 11V8a4 4 0 0 1 8 0v3" : "M8 11V7.5a4 4 0 0 1 7.7-1.6"}"/>${on ? '<path d="M12 14.5v3" stroke="var(--cut,var(--bg))"/>' : ""}</svg>`;
+const epl = { set: store.get("wuwa.planSet") || "", edit: false };
+function epMine() { try { const p = JSON.parse(store.get("wuwa.echoPlan") || "null"); return p && p.sets ? p : null; } catch (e) { return null; } }
+const epCur = () => epMine() || EP_DEFAULT;
+const epSets = () => DATA && DATA.setFx ? Object.keys(DATA.setFx).reverse() : Object.keys(EP_DEFAULT.sets);   // newest first, like the game
+// the first change turns the default into your own copy; the default's code is for the default plan, so it isn't kept
+function epEdit(fn, hl) {
+  const p = epMine() || Object.assign(JSON.parse(JSON.stringify(EP_DEFAULT)), { code: "" });
+  fn(p); store.set("wuwa.echoPlan", JSON.stringify(p)); renderEp();
+  if (hl) replayClass($("ecPlan").querySelector(hl), "pop");
+}
+// only the costs that set has echoes in (Shadow of Shattered Dreams is Cost 4 only), like the game
+const epCosts = n => { const c = new Set(); for (const x of echoList()) if ((x.s || []).includes(n)) c.add(x.c); return c.size ? [4, 3, 1].filter(k => c.has(k)) : [4, 3, 1]; };
+const epSetOf = (p, n) => p.sets[n] || (p.sets[n] = { on: true, m: {} });
+function renderEp() {
+  const box = $("ecPlan"); if (!box) return;
+  const P = epCur(), mine = !!epMine(), sets = epSets(), E = epl.edit;
+  // (turning a set's plan on or off only happens in game, so there's no switch for it here; sets with nothing marked are grey)
+  const marks = n => P.sets[n] && P.sets[n].m ? Object.keys(P.sets[n].m).length : 0;
+  if (!sets.includes(epl.set)) epl.set = sets.find(marks) || sets[0] || "";
+  const S = P.sets[epl.set] || { on: false, m: {} }, M = S.m || {};
+  const oldList = box.querySelector(".epl-list"), scroll = oldList ? oldList.scrollTop : 0;
+  const list = sets.map(n => { const si = setIconSrc(n), k = marks(n);
+    return `<div class="epl-set${n === epl.set ? " sel" : ""}${k ? "" : " none"}" role="button" tabindex="0" data-epl-set="${esc(n)}"${k ? "" : ` data-tip="Nothing marked yet"`}>${si ? `<img src="${esc(si)}" alt="">` : `<i class="epl-noic"></i>`}<span class="epl-n">${esc(n)}</span></div>`; }).join("");
+  const TIP = { l: "Locked: kept and locked when it drops", d: "Discarded: marked to discard when it drops", "": "Left alone" };
+  const tile = (c, k) => { const id = c + ":" + k, v = M[id] || "", el = k.startsWith("el:") ? k.slice(3) : "", ic = el && typeIcon(el);
+    const inner = `${ic ? `<img class="el-ico" src="${esc(ic)}" alt="">` : ""}<span>${esc(epLbl(k))}</span><b class="epl-mk">${v === "l" ? EP_LOCK(true) : v === "d" ? EP_DISCARD : ""}</b>`;
+    const btns = `<span class="epl-bs"><button type="button" class="epl-b dc${v === "d" ? " on" : ""}" data-epl-mk="${id}|d" aria-pressed="${v === "d"}" data-tip="${v === "d" ? "Discarded: click to undo" : "Discard it"}">${EP_DISCARD}</button>`
+      + `<button type="button" class="epl-b lk${v === "l" ? " on" : ""}" data-epl-mk="${id}|l" aria-pressed="${v === "l"}" data-tip="${v === "l" ? "Locked: click to undo" : "Lock it"}">${EP_LOCK(v === "l")}</button></span>`;
+    return E ? `<div class="epl-st ed ${v === "l" ? "lk" : v === "d" ? "dc" : ""}" data-epl-st="${id}">${ic ? `<img class="el-ico" src="${esc(ic)}" alt="">` : ""}<span>${esc(epLbl(k))}</span>${btns}</div>`
+      : `<div class="epl-st ${v === "l" ? "lk" : v === "d" ? "dc" : ""}" data-tip="${TIP[v]}">${inner}</div>`; };
+  const cost = c => `<div class="epl-cost"><div class="epl-ch"><b>Cost ${c}</b>${E ? `<span class="epl-all"><button type="button" class="lnk" data-epl-all="${c}|l">Lock all</button><button type="button" class="lnk" data-epl-all="${c}|d">Discard all</button><button type="button" class="lnk" data-epl-all="${c}|">Clear</button></span>` : ""}</div>
+    <div class="epl-grid">${EP_STATS[c].map(k => tile(c, k)).join("")}</div></div>`;
+  const code = P.code ? `<span class="epl-cv">${esc(P.code)}</span><button type="button" class="btn-sm epl-copy" data-epl="copy">Copy</button>`
+    : `<span class="epl-none">${E ? "" : "No code yet"}</span>${E ? "" : `<button type="button" class="lnk" data-epl="edit">Add yours</button>`}`;
+  const si = setIconSrc(epl.set);
+  box.innerHTML = `<div class="panel-head"><h2 class="hq">Echo Management Plan${qi(EP_TIP)}</h2>
+      <div class="epl-hr"><span class="epl-who${mine ? " mine" : ""}"${mine ? "" : ` data-tip="${esc(EP_OWNER_TIP)}" tabindex="0"`}>${mine ? "Your plan" : esc(EP_OWNER) + "'s plan"}</span>
+        ${mine && !E ? `<button type="button" class="lnk" data-epl="reset">Use ${esc(EP_OWNER)}'s plan</button>` : ""}
+        <button type="button" class="${E ? "btn-pri" : "btn-sm"} epl-edit" data-epl="edit">${E ? "Done" : "Edit plan"}</button></div></div>
+    <div class="epl-top">
+      <div class="epl-code"><span class="epl-k">${mine || E ? "Plan code" : esc(EP_OWNER) + "'s code"}${qi(EP_CODE_TIP)}</span>${E ? `<input class="inp epl-inp" type="text" data-epl-code value="${esc(P.code || "")}" placeholder="Paste your plan's code" maxlength="40" spellcheck="false" autocomplete="off">` : code}</div>
+      ${E ? `<button type="button" class="sw epl-auto" role="switch" aria-checked="${!!P.auto}" data-epl="auto"><i></i><span>Auto-discard non-5${STAR} echoes</span></button>`
+        : `<span class="epl-autov${P.auto ? " on" : ""}">Auto-discard non-5${STAR} echoes <b>${P.auto ? "On" : "Off"}</b></span>`}
+    </div>
+    <div class="ep">
+      <div class="epl-list">${list}</div>
+      <div class="epl-plan">
+        <div class="epl-ph">${si ? `<img src="${esc(si)}" alt="">` : ""}<b>${esc(epl.set)}</b></div>
+        ${epCosts(epl.set).map(cost).join("")}
+      </div>
+    </div>`;
+  const nl = box.querySelector(".epl-list"); if (nl) nl.scrollTop = scroll;
+}
+function epCopy(b) {
+  const t = epCur().code; if (!t) return;
+  const done = () => { b.textContent = "Copied"; setTimeout(() => { if (b.isConnected) b.textContent = "Copy"; }, 1500); };
+  (navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(t) : Promise.reject()).then(done, () => undoBar("Couldn't copy: select the code and press Ctrl+C", null));
+}
+$("ecPlan").addEventListener("click", e => {
+  const t = e.target; let x;
+  if ((x = t.closest("[data-epl-set]"))) { if (x.dataset.eplSet === epl.set) return; epl.set = x.dataset.eplSet; store.set("wuwa.planSet", epl.set); renderEp(); popIn($("ecPlan").querySelectorAll(".epl-ph, .epl-st")); return; }
+  if ((x = t.closest("[data-epl-mk]"))) { const [id, m] = x.dataset.eplMk.split("|");
+    epEdit(p => { const s = epSetOf(p, epl.set); s.m = s.m || {}; if (s.m[id] === m) delete s.m[id]; else s.m[id] = m; }, `[data-epl-mk="${id}|${m}"]`); return; }
+  if ((x = t.closest("[data-epl-all]"))) { const [c, v] = x.dataset.eplAll.split("|");
+    epEdit(p => { const s = epSetOf(p, epl.set); s.m = s.m || {}; EP_STATS[c].forEach(k => { if (v) s.m[c + ":" + k] = v; else delete s.m[c + ":" + k]; }); }); return; }
+  const a = t.closest("[data-epl]"); if (!a) return;
+  const w = a.dataset.epl;
+  if (w === "edit") { epl.edit = !epl.edit; renderEp(); if (epl.edit && !epCur().code) { const i = $("ecPlan").querySelector("[data-epl-code]"); if (i) i.focus(); } }
+  else if (w === "copy") epCopy(a);
+  else if (w === "auto") epEdit(p => { p.auto = !p.auto; });
+  else if (w === "reset") { const old = store.get("wuwa.echoPlan"); store.set("wuwa.echoPlan", ""); renderEp(); undoBar("Back on " + EP_OWNER + "'s plan", () => { store.set("wuwa.echoPlan", old); renderEp(); }); }
+});
+$("ecPlan").addEventListener("keydown", e => { const x = e.target.closest && e.target.closest(".epl-set"); if (x && e.target === x && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); x.click(); } });
+// the code is saved as you type, without redrawing (that would take the cursor out of the box)
+$("ecPlan").addEventListener("input", e => {
+  const i = e.target.closest("[data-epl-code]"); if (!i) return;
+  const p = epMine() || Object.assign(JSON.parse(JSON.stringify(EP_DEFAULT)), { code: "" });
+  p.code = i.value.trim(); store.set("wuwa.echoPlan", JSON.stringify(p));
+  const who = $("ecPlan").querySelector(".epl-who"); if (who) { who.textContent = "Your plan"; who.classList.add("mine"); }
+});
+
 // ---------- Echoes page tabs: the Swap Checker, the Rarest Echoes and Best Builds leaderboards, the Tuning Simulator
-const ecTab = { t: ["find", "rare", "best", "td", "bag"].includes(store.get("wuwa.ecTab")) ? store.get("wuwa.ecTab") : "swap" };
+const ecTab = { t: ["find", "rare", "best", "td", "bag", "plan"].includes(store.get("wuwa.ecTab")) ? store.get("wuwa.ecTab") : "swap" };
 const EC_SUB = { swap: "Should you swap an echo? Compares the one a character is wearing with another, using their real stats.",
   find: "Echoes worth trading between your resonators: who gains, who gives up, and how much.",
   rare: "Your echoes ranked: how useful they are to whoever wears them, and how lucky.",
   best: "Your resonators ranked by their five echoes: how useful they are, and how lucky.",
   td: "Which echo to use a Transducer on, the odds it pays off, and what the Coral would buy in pulls instead.",
-  bag: "Echoes you own but aren't wearing: add them here and the Swap Finder and Transducer check them too." };
-const EC_POP = { swap: "#ecSwap > *", find: "#ecFind .sf-card, #ecFind .empty", rare: "#ecRare .rk-card, #ecRare .rk-row", best: "#ecBest .rk-card, #ecBest .bb-row", td: "#ecTd .rk-st, #ecTd .td-row", bag: "#ecBag .bd-slotw, #ecBag .bd-edit, #ecBag .empty" };
+  bag: "Echoes you own but aren't wearing: add them here and the Swap Finder and Transducer check them too.",
+  plan: "Which new echoes the game locks or discards, by Sonata set and main stat. Copy the code into the game, or make the plan your own." };
+const EC_POP = { swap: "#ecSwap > *", find: "#ecFind .sf-card, #ecFind .empty", rare: "#ecRare .rk-card, #ecRare .rk-row", best: "#ecBest .rk-card, #ecBest .bb-row", td: "#ecTd .rk-st, #ecTd .td-row", bag: "#ecBag .bd-slotw, #ecBag .bd-edit, #ecBag .empty", plan: "#ecPlan .epl-top, #ecPlan .epl-set, #ecPlan .epl-ph, #ecPlan .epl-st" };
 function renderEchoPage() {
   const T = ecTab.t, mT = snapMotion($("ecTabs"));
   $("ecTabs").querySelectorAll(".pill").forEach(x => x.classList.toggle("on", x.dataset.t === T));
   playMotion($("ecTabs"), mT);
   $("ecBagBtn").classList.toggle("on", T === "bag"); $("ecBagBtn").querySelector(".ec-bag-n").textContent = BAG.length || "";
-  $("ecSwap").hidden = T !== "swap"; $("ecFindBox").hidden = T !== "find"; $("ecRareBox").hidden = T !== "rare"; $("ecBestBox").hidden = T !== "best"; $("ecTdBox").hidden = T !== "td"; $("ecBagBox").hidden = T !== "bag"; $("ecSub").textContent = EC_SUB[T];
-  if (T === "find") renderFind(); else if (T === "rare") renderRare(); else if (T === "best") renderBest(); else if (T === "td") renderTd(); else if (T === "bag") renderBag(); else renderEchoes();
+  $("ecSwap").hidden = T !== "swap"; $("ecFindBox").hidden = T !== "find"; $("ecRareBox").hidden = T !== "rare"; $("ecBestBox").hidden = T !== "best"; $("ecTdBox").hidden = T !== "td"; $("ecBagBox").hidden = T !== "bag"; $("ecPlanBox").hidden = T !== "plan"; $("ecSub").textContent = EC_SUB[T];
+  if (T === "find") renderFind(); else if (T === "rare") renderRare(); else if (T === "best") renderBest(); else if (T === "td") renderTd(); else if (T === "bag") renderBag(); else if (T === "plan") renderEp(); else renderEchoes();
 }
 function ecGo(t) {
   if (ecTab.t === t) return;
@@ -7108,7 +7347,7 @@ function echoStatsHTML(q, want, top) {
   const row = (l, v, c) => `<div class="ecs-row${c ? " " + c : ""}"><span>${esc(l)}</span><b>${v}</b></div>`;
   return `<div class="ecs">${top ? `<div class="ecs-top">${esc(q.set || "No Sonata set")}${DOT}+${lv}</div>` : ""}
     ${q.main ? row(statLbl(q.main), mv === "" ? "-" : mv + "%", "main") : ""}${sec ? row(statLbl(sec[0]), fmt(+(q.secV || secAt(q))), "main sec") : ""}
-    ${subs.length ? `<div class="ecs-subs">${subs.map(x => row(statLbl(x.k), fv(x.k, x.v), "t" + subTier(x.k, num(x.v)) + (W && !W[x.k] ? " off" : ""))).join("")}</div>` : `<div class="ecs-note">No substats filled in</div>`}
+    ${subs.length ? `<div class="ecs-subs">${subs.map(x => row(statLbl(x.k), fv(x.k, x.v), "t" + subTier(x.k, num(x.v)) + (W ? (W[x.k] ? " want" : " off") : ""))).join("")}</div>` : `<div class="ecs-note">No substats filled in</div>`}
     ${subs.length && subs.length < cap ? `<div class="ecs-note">${cap - subs.length} more not filled in</div>` : ""}${cap < 5 ? `<div class="ecs-note">${5 - cap} more unlock by +25</div>` : ""}</div>`;
 }
 function echoHeadHTML(q) {
@@ -7121,8 +7360,10 @@ const ecPop = (() => {
   const el = document.createElement("div"); el.className = "ecp"; el.setAttribute("aria-hidden", "true"); document.body.appendChild(el);
   let cur = null;
   const hide = () => { cur = null; el.classList.remove("on"); };
-  const show = (a, html) => {
+  // cls: the echo's glow, as on its Best Echoes card (my = Mythic / Divine, ur = Legendary / Godly)
+  const show = (a, html, cls) => {
     if (cur === a) return; cur = a; el.innerHTML = html;
+    el.className = "ecp" + (cls ? " " + cls : "") + (el.classList.contains("on") ? " on" : "");
     const r = a.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight;
     let y = r.top - h - 10; if (y < 8) y = r.bottom + 10;
     el.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + "px"; el.style.top = y + "px";
@@ -7414,6 +7655,13 @@ const segGo = root => root.querySelectorAll(".seg[data-to]").forEach(el => { voi
 const SC_OFF = {};
 const scope = (p, v, off, px = "") => { const id = px + p + "Scope", was = SC_OFF[id]; SC_OFF[id] = !!off;
   return segSw(id, [["all", "Overall"], ["for", "For them"]], v === "for" ? "for" : "all", "data-" + p + "sc", "sm sc-pills" + (off ? " off" : was ? " in" : "")); };
+// the filters above a ranking, on one bar, each with its name: Rank by, Show (when signed in), Rarity (only when ranking by
+// rarity: hidden but keeping its place otherwise, and fading in when rarity is picked)
+const SC_TIP = "Overall: how rare it is counting every substat.\n\nFor them: counting only the substats the resonator wearing it wants.";
+const rankSw = (id, v, attr) => segSw(id, [["use", "Usefulness"], ["rare", "Rarity"]], v, attr, "sm");
+const scGroup = (p, v, off, px = "") => { const was = SC_OFF[px + p + "Scope"]; return ["Rarity", scope(p, v, off, px), SC_TIP, off ? "off" : was ? "in" : ""]; };
+const fbar = groups => { const g = groups.filter(x => x && x[1]); return g.length ? `<div class="fbar">${g.map(([l, seg, tip, cls]) =>
+  `<div class="fb-g${cls ? " " + cls : ""}"><span class="fb-l">${l}${tip ? qi(tip) : ""}</span>${seg}</div>`).join("")}</div>` : ""; };
 function buildScores(fr) {   // fr: friends' builds too (who = their profile; I = who wears it, as their PC sent it)
   const out = [];
   Object.keys(BUILDS).map(key => ({ key, b: BUILDS[key] })).concat(fr ? olFriendBuilds() : []).forEach(({ key, b, I: I0, who }) => {
@@ -7441,7 +7689,7 @@ function renderBest(id = "ecBest") {   // ecBest: your builds (Echoes page); lbB
   olFbWant(lw);
   const all = buildScores(lw !== "mine").filter(x => lw === "all" || (lw === "friends") === !!x.who), box = $(id);
   bbEcp = [];
-  if (!all.length) { box.innerHTML = `<div class="panel-head ph3"><h2>Best builds</h2><span></span><div class="ev-right">${LB ? lbSw(px + "bb") : ""}</div></div><div class="empty" style="text-align:center">${lw === "friends" ? olLbEmpty() : "No builds with echo substats yet. Open a character from Collection and fill in their echoes: they show up here."}</div>`; segGo(box); return; }
+  if (!all.length) { box.innerHTML = `<div class="panel-head fb-head"><h2>Best builds</h2></div>${fbar([LB && ["Show", lbSw(px + "bb")]])}<div class="empty" style="text-align:center">${lw === "friends" ? olLbEmpty() : "No builds with echo substats yet. Open a character from Collection and fill in their echoes: they show up here."}</div>`; segGo(box); return; }
   const FT = best.by === "rare" && best.sc === "for", NN = x => FT ? x.nf : x.n;
   const byUse = all.slice().sort((a, b) => b.use - a.use || b.n - a.n), byRare = all.slice().sort((a, b) => NN(b) - NN(a) || b.use - a.use);
   const l = best.by === "rare" ? byRare : byUse;
@@ -7460,36 +7708,41 @@ function renderBest(id = "ecBest") {   // ecBest: your builds (Echoes page); lbB
   // pointing at a ring shows the whole echo: its grade (or rarity) for them, then its stats
   const card = (p, x) => {
     const r = FT ? p.rf : p.r, U = best.by !== "rare";
-    const sum = U ? (p.g ? `${gradePill(p.g)}<b>${gPct(p.g[2])}%</b><small>for ${esc(x.I.name)}</small>` : `<small>No substats yet</small>`)
-      : `${rarChip(r) || `<span class="ev-rar r0" style="--g:var(--fg-50)"><span class="w">Common</span></span>`}${r ? `<b><small>1 in</small> ${fmtOdds(r.n)}</b>` : ""}<small>${FT ? "for " + esc(x.I.name) : "overall"}</small>`;
+    // no "for <name>": the card opens from that resonator's own row, and Overall / For them is on the filter bar
+    const sum = U ? (p.g ? `${gradePill(p.g)}<b>${gPct(p.g[2])}%</b>` : `<small>No substats yet</small>`)
+      : `${rarChip(r) || `<span class="ev-rar r0" style="--g:var(--fg-50)"><span class="w">Common</span></span>`}${r ? `<b><small>1 in</small> ${fmtOdds(r.n)}</b>` : ""}`;
     return echoHeadHTML(p.q) + `<div class="ecs-g">${sum}</div>` + echoStatsHTML(p.q, U || FT ? x.want : null);
   };
   const ring = (p, x) => {
     const xi = echoByName(p.q.echo), img = xi && xi.i ? `<img src="${esc(xi.i)}" alt="">` : "", nm = xi ? xi.n : "Empty slot";
     const hov = bagBlank(p.q) ? `data-tip="${esc(nm)}"` : `data-tip="" data-ecp="${bbEcp.push(() => card(p, x)) - 1}"`;
-    if (best.by !== "rare") return `<span class="bb-ec${p.g ? "" : " none"}${p.g && p.g[0] === "Divine" ? " my" : ""}" style="--g:${p.g ? p.g[1] : "var(--input)"}" ${hov}>${img}</span>`;
+    if (best.by !== "rare") return `<span class="bb-ec${p.g ? "" : " none"}${p.g && p.g[0] === "Divine" ? " my" : p.g && p.g[0] === "Godly" ? " ur" : ""}" style="--g:${p.g ? p.g[1] : "var(--input)"}" ${hov}>${img}</span>`;
     const r = FT ? p.rf : p.r, t = rarTier(r);
-    return `<span class="bb-ec${r ? "" : " none"}${t && t.lvl >= 5 ? " my" : ""}" style="--g:${t ? t.col : r ? "color-mix(in oklab,var(--fg) 22%,transparent)" : "var(--input)"}" ${hov}>${img}</span>`;
+    return `<span class="bb-ec${r ? "" : " none"}${t && t.lvl >= 5 ? " my" : t && t.lvl >= 4 ? " ur" : ""}" style="--g:${t ? t.col : r ? "color-mix(in oklab,var(--fg) 22%,transparent)" : "var(--input)"}" ${hov}>${img}</span>`;
   };
   // the top 3 on a podium, by the sort picked (the same cards as Best Echoes), with their stats and five echoes
   const U = best.by !== "rare", MED = ["var(--five)", "var(--four)", "var(--three)"];
   const big = x => U ? `<span class="rk-odds" style="color:${x.grade[1]}">${gPct(x.use)}<small style="margin:0 0 0 1px">%</small></span>`
     : `<span class="rk-odds"><small>1 in</small> ${fmtOdds(NN(x))}<small style="margin:0 0 0 3px">per echo</small></span>`;
-  const pod = l.length >= 3 ? l.slice(0, 3) : [];
-  const podium = pod.length ? `<div class="rk-pod">${pod.map((x, j) => `<div class="rk-card bb-pc p${j + 1}" ${lbAct(x, `data-bb="${esc(x.key)}"`)} style="--m:${MED[j]}">
+  const pod = l.length >= 3 ? l.slice(0, 3) : [], mx = lbMixed(l);
+  const podium = pod.length ? `<div class="rk-pod">${pod.map((x, j) => `<div class="rk-card bb-pc p${j + 1}${lbMine(x, mx)}" ${lbAct(x, `data-bb="${esc(x.key)}"`)} style="--m:${MED[j]}">
       <span class="rk-medal">${j + 1}</span>${avatar(avName(x.I), x.I.q)}
-      <span class="bb-nm">${esc(x.I.name)}${elIc(x.I)}</span>${lbTag(x, lw)}
+      <span class="bb-nm">${esc(x.I.name)}${elIc(x.I)}</span>${lbTag(x, mx)}
       ${big(x)}<span class="rk-tags">${U ? pill(x) : chip(x)}</span>
       <span class="bb-ecs">${x.per.map(p => ring(p, x)).join("")}</span>${stats(x)}</div>`).join("")}</div>` : "";
-  const rows = l.slice(pod.length).map((x, j) => `<div class="bb-row" ${lbAct(x, `data-bb="${esc(x.key)}"`)}>
+  // the rows under the podium: one column each for who, their echoes, the grade (or rarity), the score it's ranked by and CV
+  const rows = l.slice(pod.length).map((x, j) => `<div class="bb-row${lbMine(x, mx)}" ${lbAct(x, `data-bb="${esc(x.key)}"`)}>
       <span class="rk-n">${j + pod.length + 1}</span>
-      <span class="rk-who">${avatar(avName(x.I), x.I.q)}<span>${esc(x.I.name)}</span>${elIc(x.I)}${lbTag(x, lw)}</span>
+      <span class="rk-who">${avatar(avName(x.I), x.I.q)}<span class="bb-whot"><span class="bb-wn"><span>${esc(x.I.name)}</span>${elIc(x.I)}</span>${lbTag(x, mx)}</span></span>
       <span class="bb-ecs">${x.per.map(p => ring(p, x)).join("")}</span>
-      ${U ? `<span class="bb-use"><b>${gPct(x.use)}%</b>${pill(x)}</span>` : `<span class="bb-rar">${chip(x)}<span class="rk-odds"><small>1 in</small> ${fmtOdds(NN(x))}</span></span>`}
-      <span class="bb-cv" data-tip="Crit Value of the five echoes">CV <b>${x.cv.toFixed(1)}</b></span></div>`).join("");
+      <span class="bb-tier">${U ? pill(x) : chip(x)}</span>
+      ${U ? `<span class="bb-sc" style="color:${x.grade[1]}">${gPct(x.use)}<small>%</small></span>` : `<span class="bb-sc"><small>1 in</small> ${fmtOdds(NN(x))}</span>`}
+      <span class="bb-cv" data-tip="Crit Value of the five echoes">${x.cv.toFixed(1)}</span></div>`).join("");
+  const head = rows ? `<div class="bb-hd" aria-hidden="true"><span>#</span><span>Resonator</span><span class="bb-h-ecs">Echoes</span><span class="bb-h-tier">${U ? "Grade" : "Rarity"}</span>
+      <span class="bb-h-sc" data-tip="${U ? "What they're ranked by: how useful their five echoes are for them, on average" : "What they're ranked by: how rare a typical echo of the build is"}">${U ? "Score" : "Odds per echo"}</span><span class="bb-h-cv" data-tip="Crit Value of the five echoes">CV</span></div>` : "";
   const help = "Each resonator's five echoes.\n\nUsefulness is judged for that resonator: the average of their five echo grades (Divine 80%+, Godly 65%+, Great 55%+, Good 42%+, Usable 30%+, below that Fodder). An empty slot or one without substats counts as 0%, so a full build ranks above a half-done one.\n\nRarity is how lucky the echoes are: the odds of a typical echo of the build (the geometric mean of the five), with the same tiers and gems as single echoes. Overall counts how good all their substat rolls are, the same whoever wears them. For them counts only the substats that resonator wants: getting those exact ones, rolled this well.\n\nClick a resonator to open their build.";
-  box.innerHTML = `<div class="panel-head ph3"><h2 class="hq">Best builds${qi(help)}</h2>${segSw(px + "bbSort", [["use", "By usefulness"], ["rare", "By rarity"]], best.by, "data-by")}<div class="ev-right">${LB ? lbSw(px + "bb") : ""}${scope("bb", best.sc, best.by !== "rare", px)}</div></div>
-    ${podium}${rows ? `<div class="bb-list">${rows}</div>` : ""}`;
+  box.innerHTML = `<div class="panel-head fb-head"><h2 class="hq">Best builds${qi(help)}</h2></div>${fbar([["Rank by", rankSw(px + "bbSort", best.by, "data-by")], LB && ["Show", lbSw(px + "bb")], scGroup("bb", best.sc, best.by !== "rare", px)])}
+    ${podium}${rows ? `<div class="bb-list">${head}${rows}</div>` : ""}`;
   segGo(box);
 }
 ["ecBest", "lbBest"].forEach(id => {
@@ -7505,7 +7758,7 @@ function renderBest(id = "ecBest") {   // ecBest: your builds (Echoes page); lbB
   });
   $(id).addEventListener("mouseover", e => {
     const a = e.target.closest("[data-ecp]"), f = a && bbEcp[+a.dataset.ecp];
-    if (f) ecPop.show(a, f()); else if (ecPop.cur) ecPop.hide();
+    if (f) ecPop.show(a, f(), a.classList.contains("my") ? "my" : a.classList.contains("ur") ? "ur" : ""); else if (ecPop.cur) ecPop.hide();
   });
   $(id).addEventListener("mouseleave", () => ecPop.hide());
   $(id).addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-bb]")) { e.preventDefault(); e.target.click(); } });
@@ -7563,25 +7816,26 @@ function renderRare(id = "ecRare") {   // ecRare: your echoes (Echoes page); lbR
   const slot = x => { const xi = echoByName(x.q.echo), si = setIconSrc(x.q.set);
     return `<span class="bd-slot ${xi ? "has" : ""}"${echoTip(x.q)}>${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">?</span>`}<span class="cost">${x.q.cost}</span>${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</span>`; };
   const ename = x => { const xi = echoByName(x.q.echo); return esc(xi ? xi.n : "Cost " + x.q.cost + " echo"); };
-  const who = x => `<span class="rk-who">${avatar(pic(x.I), x.I.q)}<span>${esc(x.I.name)}</span>${lbTag(x, lw)}</span>`;
+  const mx = lbMixed(l);
+  const who = x => `<span class="rk-who">${avatar(pic(x.I), x.I.q)}<span>${esc(x.I.name)}</span>${lbTag(x, mx)}</span>`;
   const odds = x => `<span class="rk-odds"><small>1 in</small> ${fmtOdds(R(x).n)}</span>`;
   const pct = x => `<span class="rk-odds" style="color:${x.g ? x.g[1] : "var(--fg-50)"}">${x.g ? gPct(x.g[2]) : 0}<small style="margin:0 0 0 1px">%</small></span>`;
   const big = x => U ? pct(x) : odds(x);
   const glow = x => { if (U) return !x.g ? "" : x.g[0] === "Divine" ? " my" : x.g[0] === "Godly" ? " ur" : ""; const t = T(x); return t && t.lvl >= 5 ? " my" : t && t.lvl >= 4 ? " ur" : ""; };
   const MED = ["var(--five)", "var(--four)", "var(--three)"];
   const pod = l.length >= 3 ? l.slice(0, 3) : [];
-  const podium = pod.length ? `<div class="rk-pod">${pod.map((x, j) => `<div class="rk-card p${j + 1}${glow(x)}" ${lbAct(x, `data-rk="${esc(x.key)}|${x.i}"`)} style="--m:${MED[j]}">
+  const podium = pod.length ? `<div class="rk-pod">${pod.map((x, j) => `<div class="rk-card p${j + 1}${glow(x)}${lbMine(x, mx)}" ${lbAct(x, `data-rk="${esc(x.key)}|${x.i}"`)} style="--m:${MED[j]}">
       <span class="rk-medal">${j + 1}</span>${slot(x)}
       <span class="rk-name"><b>${ename(x)}</b><span>${esc(x.q.set || "No Sonata set")}</span></span>${who(x)}
       ${big(x)}<span class="rk-tags">${U ? gradePill(x.g) : rarChip(R(x)) || `<span class="rk-none">Common</span>`}</span>${subs(x)}</div>`).join("")}</div>` : "";
   const rest = l.slice(pod.length), shown = rare.all ? rest : rest.slice(0, 17);
-  const rows = shown.map((x, j) => `<div class="rk-row${glow(x)}" ${lbAct(x, `data-rk="${esc(x.key)}|${x.i}"`)}>
+  const rows = shown.map((x, j) => `<div class="rk-row${glow(x)}${lbMine(x, mx)}" ${lbAct(x, `data-rk="${esc(x.key)}|${x.i}"`)}>
       <span class="rk-n">${j + pod.length + 1}</span>${slot(x)}
       <span class="rk-name"><b>${ename(x)}</b><span>${esc(x.q.set || "No Sonata set")}</span></span>${who(x)}${subs(x)}
       ${U ? `<span class="rk-g">${gradePill(x.g)}${x.g ? `<span class="rk-pct">${gPct(x.g[2])}%</span>` : ""}</span>`
         : `<span class="rk-rar">${rarChip(R(x)) || `<span class="rk-none">Common</span>`}${odds(x)}</span>`}</div>`).join("");
   const more = rest.length > shown.length ? `<button class="btn-sm rk-more" data-rkall>Show all ${l.length}</button>` : rare.all && rest.length > 17 ? `<button class="btn-sm rk-more" data-rkall>Show top 20</button>` : "";
-  box.innerHTML = `<div class="panel-head ph3"><h2 class="hq">Best echoes${qi(help)}</h2>${segSw(px + "rkSort", [["use", "By usefulness"], ["rare", "By rarity"]], rare.by, "data-rkby")}<div class="ev-right">${LB ? lbSw(px + "rk") : ""}${scope("rk", rare.sc, U, px)}</div></div>
+  box.innerHTML = `<div class="panel-head fb-head"><h2 class="hq">Best echoes${qi(help)}</h2></div>${fbar([["Rank by", rankSw(px + "rkSort", rare.by, "data-rkby")], LB && ["Show", lbSw(px + "rk")], scGroup("rk", rare.sc, U, px)])}
     ${sum || filter ? `<div class="rk-sum">${sum}${filter ? `<span class="rk-fl">${filter}</span>` : ""}</div>` : ""}${l.length ? podium + (rows ? `<div class="rk-list">${rows}</div>` : "") + more
       : `<div class="empty" style="text-align:center">${lw === "friends" ? olLbEmpty() : "No echoes with substats yet. Open a character from Collection and fill in their echoes: they show up here."}</div>`}`;
   segGo(box);
@@ -10145,8 +10399,9 @@ function wrapStats(y) {
   const byMonth = Array(12).fill(0), byDay = {};
   rows.forEach(r => { byMonth[+String(r.t).slice(5, 7) - 1]++; const d = String(r.t).slice(0, 10); byDay[d] = (byDay[d] || 0) + 1; });
   const bigDay = Object.entries(byDay).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0] || null;
-  const lucky = pk(fives).sort((a, b) => a.pity - b.pity || byTime(a, b))[0] || null;
-  const slow = pk(fives).sort((a, b) => b.pity - a.pity || byTime(a, b))[0] || null;
+  const lk = pk(fives).filter(f => !FREE_POOLS.includes(f.type));   // not the free selector's pick
+  const lucky = lk.slice().sort((a, b) => a.pity - b.pity || byTime(a, b))[0] || null;
+  const slow = lk.slice().sort((a, b) => b.pity - a.pity || byTime(a, b))[0] || null;
   const c4 = {}; fours.filter(r => /resonator/i.test(r.k)).forEach(r => { c4[r.n] = (c4[r.n] || 0) + 1; });
   const fav4 = Object.entries(c4).sort((a, b) => b[1] - a[1])[0] || null;
   // luck on the Featured Resonator banner this year, from the pity and guarantee it had when the year started
@@ -10166,7 +10421,7 @@ function wrapStats(y) {
   const size = WRAP_SIZE.find(s => rows.length >= s[0])[1];
   return { y, rows, n: rows.length, paid: rows.filter(r => !FREE_POOLS.includes(r.type)).length, fives, fours, won: fifty.filter(f => f.status === "won").length, lost: fifty.filter(f => f.status === "lost").length,
     fifty, best, byMonth, bigDay, lucky, slow, fav4, luck, top, ach, title: (luck != null ? (luckWord(luck) === "Average" ? "Steady" : luckWord(luck)) + " " : "") + size,
-    avg: pk(fives).length ? pk(fives).reduce((a, f) => a + f.pity, 0) / pk(fives).length : null };
+    avg: lk.length ? lk.reduce((a, f) => a + f.pity, 0) / lk.length : null };
 }
 function renderWrap(fresh) {
   const box = $("exBody"), Y = wrapYears();
@@ -10413,7 +10668,8 @@ function achList() {
   const fives = rows.filter(r => r.q === 5);
   [[1, "Golden Glimmer", "Pull your first 5" + STAR, 0], [10, "Golden Hoard", "Pull 10 5" + STAR + "s", 1], [30, "Sun Collector", "Pull 30 5" + STAR + "s", 2]]
     .forEach(([n, t, d, tier]) => add("five" + n, "pull", tier, t, d, fives.length >= n, [fives.length, n], fives[n - 1] && fives[n - 1].t));
-  const early = pk(fives).find(f => f.pity <= 10), one = pk(fives).find(f => f.pity === 1), wire = pk(fives).find(f => f.pity >= HARD5 - 1);
+  const lk = pk(fives).filter(f => !FREE_POOLS.includes(f.type));   // the free selector's pick (always pity 1) isn't luck
+  const early = lk.find(f => f.pity <= 10), one = lk.find(f => f.pity === 1), wire = lk.find(f => f.pity >= HARD5 - 1);
   add("early", "luck", 1, "Early Bird", "Pull a 5" + STAR + " within 10 pulls of the last one", early, null, early && early.t);
   add("single", "luck", 3, "Miracle Pull", "Pull a 5" + STAR + " on the very first pull after the last one", one, null, one && one.t, true);
   add("wire", "sad", 0, "Down to the Wire", "Pull a 5" + STAR + " at pity " + (HARD5 - 1) + " or later", wire, null, wire && wire.t);
@@ -10529,6 +10785,7 @@ const NAV_IC = {
   rare: '<path d="M6.5 3.5h11l3.5 5-9 12-9-12Z"/><path d="M3 8.5h18M9.5 3.5 8 8.5l4 12 4-12-1.5-5"/>',
   swap: '<path d="M4 8h13.5M14 4.5 17.5 8 14 11.5M20 16H6.5M10 12.5 6.5 16l3.5 3.5"/>',
   find: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+  plan: '<rect x="5" y="4" width="14" height="17.5" rx="2"/><path d="M9 4V2.5h6V4M8.5 12l2.3 2.3 4.7-4.6M8.5 17.5h7"/>',
   td: '<path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7Z"/><path d="M12 7.5 16 10v4.5L12 17l-4-2.5V10Z"/>',
   tune: '<path d="M5 3.5v17M12 3.5v17M19 3.5v17"/><circle cx="5" cy="14" r="2.2" fill="var(--card)"/><circle cx="12" cy="8" r="2.2" fill="var(--card)"/><circle cx="19" cy="15.5" r="2.2" fill="var(--card)"/>',
   lb: '<path d="M8 21h8M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0Z"/><path d="M7 6H4.5v1.5A3.5 3.5 0 0 0 8 11M17 6h2.5v1.5A3.5 3.5 0 0 1 16 11"/>',
@@ -10556,6 +10813,7 @@ const NAV_GROUPS = {
       { go: "#echoes/find", t: () => ecLbl("find"), d: "Better echoes you already own", ic: "find", on: ecOn("find") },
       { go: "#echoes/td", t: () => ecLbl("td"), d: "What to feed the Transducer", ic: "td", on: ecOn("td") },
       { go: "#echoes/bag", t: "Bag", d: "Echoes you aren't wearing", ic: "bag", on: ecOn("bag"), n: () => BAG.length },
+      { go: "#echoes/plan", t: () => ecLbl("plan"), d: "What the game locks or discards", ic: "plan", on: ecOn("plan") },
       { go: "#extras/tune", t: "Tuning Simulator", d: "Tune echoes for free", ic: "tune", on: exOn("tune") }]]] },
   com: { label: "Community", cols: [["", [
     { go: "#leaderboard", t: "Leaderboard", d: "Builds and echoes, ranked", ic: "lbx", on: () => state.view === "leaderboard" },
@@ -10675,6 +10933,7 @@ function qsIndex() {
   page("Inventory", "Collection: Astrites, Lunite, Tides and Corals", hash("#collection/inv"), "astrite lunite coral tides currency");
   $("ecTabs").querySelectorAll(".pill").forEach(b => page(b.textContent, "Echoes", hash("#echoes/" + b.dataset.t), "echoes"));
   page("Bag", "Echoes you own but aren't wearing", hash("#echoes/bag"), "echoes bag spare");
+  page("Echo Management plan", "Echoes: which echoes the game locks or discards", hash("#echoes/plan"), "echo management plan lock discard code share import data bank");
   L.push({ t: "Import pull history", s: "From another pull tracker's export", k: "Action", ic: "act", kw: "import export json wuwatracker pulls history old", go: () => impPick() });
   page("Leaderboard", "Your builds and echoes ranked with your friends'", hash("#leaderboard"), "leaderboard friends ranking best builds echoes");
   page("Teams", "Focus next and your teams", hash("#teams"), "team comps");
@@ -10770,6 +11029,17 @@ const WN_ICON = {
   fix: wnSvg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>')
 };
 const WHATS_NEW = [
+  { v: "1.5.2", items: [
+    ["Echo Plan", "The game's Echo Management, in the app: which echoes to lock or discard as they drop, set by set, with each main stat's Discard and Lock buttons like in game. Everyone starts on Nova's plan and code; edit it to make it yours, and the \u201c?\u201d says where to find your code in game.", "#echoes/plan", "new"],
+    ["Leaderboard in columns", "Best builds line up in columns with a header: rank, resonator, echoes, grade, score and CV. The score stands out the most, and your own rows are tinted when friends are in the list.", "#leaderboard", "imp"],
+    ["Filters in one bar", "Rank by, Show and Rarity sit together in one bar above each list, with a divider between them.", "#echoes/best", "imp"],
+    ["Echo cards", "Pointing at an echo on a build shows the substats that resonator wants highlighted like on Collection's echo cards, and Mythic or Divine echoes glow like their Best Echoes card.", "#echoes/best", "imp"],
+    ["Luck Rating explained", "Point at or tap any Luck Rating meter to see what it means.", "#tracker", "imp"],
+    ["Tune button", "The echo simulator's Tune button shows the Premium Tuner, and it spins while tuning.", "", "imp"],
+    ["Free selector", "The Giveback Event Convene's free pick shows pity 1, even when added by hand, and no longer counts as luck: not in its Luck Rating, achievements or your year in review.", "#tracker", "fix"],
+    ["Aurora theme", "Menus, tooltips and windows are solid instead of see-through.", "", "fix"],
+    ["Small fixes", "The Remove friend menu opens upward when there's no room below, and the \u2715 on messages sits in the corner again.", "", "fix"],
+  ] },
   { v: "1.5.1", items: [
     ["Import pull history", "Used another pull tracker? Import its export (a .json file) from Home or Settings \u203a Backup, or drop it anywhere on the page. It brings back pulls older than the 6 months the game keeps, and works even before the game is open.", "", "new"],
     ["Exports found where you saved them", "run-wuwa.bat now also finds an export in your Downloads folder or the folder around the app, even if the browser renamed it. It isn't moved, and isn't imported twice.", "", "imp"],
@@ -11482,7 +11752,7 @@ function showView(v) {
   if (state.view !== "extras") ach.fresh = null;
   if (state.view !== "collection" && coll.edit && !collChanged()) { coll.edit = false; coll.snap = null; }
   if (state.view === "collection" && arg === "inv") { coll.kind = "inv"; history.replaceState(null, "", "#collection"); }
-  if (state.view === "echoes" && ["swap", "find", "rare", "best", "td", "bag"].includes(arg)) {
+  if (state.view === "echoes" && ["swap", "find", "rare", "best", "td", "bag", "plan"].includes(arg)) {
     ecTab.t = arg; store.set("wuwa.ecTab", arg); history.replaceState(null, "", "#echoes");
     if (arg === "bag" && sub != null && sub !== "" && !isNaN(+sub)) bag.sel = +sub;
     if (arg === "find" && sub) { sf.hl = decodeURIComponent(sub); sf.who = ""; }
@@ -12190,13 +12460,21 @@ function closeOl() {
   setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
 }
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("olModal").hidden && $("cfModal").hidden && !document.querySelector("#olModal .dd.open")) closeOl(); });
+// the friend menu opens upward when the card it is in would cut it off below (the last friend in the list)
+function frMenuFit(w) {
+  w.classList.remove("up");
+  const m = w.querySelector(".fr-menu"); let box = w.parentElement;
+  while (box && box !== document.body && getComputedStyle(box).overflowY === "visible" && getComputedStyle(box).overflowX === "visible") box = box.parentElement;
+  const lim = Math.min(innerHeight, box ? box.getBoundingClientRect().bottom : innerHeight) - 8;
+  if (w.getBoundingClientRect().bottom + 5 + m.offsetHeight > lim) w.classList.add("up");
+}
 $("olModal").addEventListener("click", e => {
   if (e.target === $("olModal") || e.target.closest("[data-close]")) { closeOl(); return; }
   const b = e.target.closest("[data-ol]");
   if (!b || b.dataset.ol !== "menu") $("olBody").querySelectorAll(".fr-mw.open").forEach(x => x.classList.remove("open"));
   if (!b || ol.busy) return;
   const a = b.dataset.ol, row = b.closest(".ol-row"), id = row && row.dataset.id;
-  if (a === "menu") { const w = b.closest(".fr-mw"), was = w.classList.contains("open"); $("olBody").querySelectorAll(".fr-mw.open").forEach(x => x.classList.remove("open")); w.classList.toggle("open", !was); return; }
+  if (a === "menu") { const w = b.closest(".fr-mw"), was = w.classList.contains("open"); $("olBody").querySelectorAll(".fr-mw.open").forEach(x => x.classList.remove("open")); if (!was) frMenuFit(w); w.classList.toggle("open", !was); return; }
   if (a === "tab") { if ((ol.ftab || "") !== b.dataset.t) { ol.ftab = b.dataset.t; renderOl(); popIn($("olBody").querySelectorAll(".fr-row, .fr-empty")); } return; }
   if (a === "lb") { lb.w = "friends"; store.set("wuwa.lbWho", "friends"); closeOl(); location.hash = "#leaderboard"; return; }
   if (a === "copyme") { const u = ol.me && ol.me.username; if (u && navigator.clipboard) navigator.clipboard.writeText("@" + u).then(() => { b.lastChild.textContent = "Copied"; setTimeout(() => { if (b.isConnected) b.lastChild.textContent = "Copy"; }, 1500); }, () => { }); return; }
@@ -12358,8 +12636,12 @@ function olFriendBuilds() {
 const lb = { w: store.get("wuwa.lbWho") === "friends" ? "friends" : "all" };
 function olLbOn() { try { return !!(ol.s && ol.me && ol.fr && ol.fr.friends.length); } catch (e) { return false; } }
 function lbSw(p) { return olLbOn() ? segSw("lbw" + p, [["all", "Everyone"], ["friends", "Friends"]], lb.w, "data-lbw", "sm") : ""; }
-const lbTag = (x, lw) => x.who ? `<span class="lb-own" data-tip="${esc(olName(x.who))}'s build${x.who.username ? " (@" + esc(x.who.username) + ")" : ""}">${olAv(x.who)}<span>${esc(olName(x.who))}</span></span>`
-  : lw === "all" ? `<span class="lb-own me">You</span>` : "";
+// who a build or echo belongs to: friends always by name; "You" only when the list mixes yours with friends' (mixed),
+// since a list of only yours would say it on every row
+const lbTag = (x, mixed) => x.who ? `<span class="lb-own" data-tip="${esc(olName(x.who))}'s build${x.who.username ? " (@" + esc(x.who.username) + ")" : ""}">${olAv(x.who)}<span>${esc(olName(x.who))}</span></span>`
+  : mixed ? `<span class="lb-own me">You</span>` : "";
+const lbMixed = l => l.some(x => x.who) && l.some(x => !x.who);
+const lbMine = (x, mixed) => mixed && !x.who ? " mine" : "";
 const lbAct = (x, attr) => x.who ? "" : `role="button" tabindex="0" ${attr} title="Open ${esc(x.I.name)}'s build"`;
 const olLbEmpty = () => olFb.busy && !olFb.rows.length ? "Loading your friends' builds\u2026"
   : "None of your friends have shared builds yet. They show up here once they sign in and fill in echoes on their builds.";
