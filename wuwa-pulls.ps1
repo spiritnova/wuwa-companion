@@ -29,7 +29,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.5.2"
+$AppVersion = "1.5.3"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -3636,6 +3636,53 @@ $ReportTemplate = @'
   .ci .adj button:hover,.wb-row .adj button:hover{background:var(--accent)}
   .ci .adj button:disabled{opacity:.35;cursor:default;background:var(--card)}
   .ci .rk-adj{margin-top:-2px}
+  /* Collection Edit: a card opens its chain / rank window */
+  .ci[data-cho]{cursor:pointer;transition:background .15s,box-shadow .15s,transform .15s,opacity .15s}
+  .ci[data-cho]:hover,.ci[data-cho]:focus-visible{background:var(--accent);outline:none;transform:translateY(-2px)}
+  .ci-st{font-size:12px;line-height:18px;min-height:18px;color:var(--fg-50);font-variant-numeric:tabular-nums}
+  .ci-st.ed{color:var(--primary)}
+  .ci-pen{position:absolute;top:8px;left:8px;width:22px;height:22px;border-radius:6px;display:grid;place-items:center;color:var(--fg-75);background:var(--card);opacity:0;transition:opacity .15s}
+  .ci-pen svg{width:12px;height:12px}
+  .ci[data-cho]:hover .ci-pen,.ci[data-cho]:focus-visible .ci-pen{opacity:1}
+  /* the chain / rank window and the build page's strip */
+  .ch-box{width:min(640px,100%)}
+  .ch-hd{display:flex;align-items:center;gap:12px;margin:0;min-width:0} .ch-hd .av{--s:44px;flex:none}
+  .ch-t{display:flex;flex-direction:column;min-width:0} .ch-t b{font-size:17px;line-height:22px} .ch-t small{font-size:12.5px;font-weight:500;color:var(--fg-50)}
+  .ch-seg{display:flex;gap:4px;flex-wrap:wrap}
+  .ch-s{position:relative;flex:1 1 0;min-width:42px;height:38px;padding:0 8px;border-radius:9px;border:1px solid var(--accent);background:var(--bg);color:var(--fg-75);
+        font:inherit;font-size:13.5px;font-weight:700;cursor:pointer;transition:background .15s,border-color .15s,color .15s,transform .15s}
+  .ch-s.no{flex:1.9 1 0;font-weight:600;white-space:nowrap}
+  .ch-gap{visibility:hidden;pointer-events:none}
+  .ch-s:hover{border-color:color-mix(in oklab,var(--primary) 55%,transparent);color:var(--fg)}
+  .ch-s:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+  .ch-s.lit{background:color-mix(in oklab,var(--primary) 14%,var(--bg));border-color:color-mix(in oklab,var(--primary) 30%,transparent);color:var(--fg)}
+  .ch-s.on{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
+  .ch-s.pull::after{content:"";position:absolute;left:50%;bottom:4px;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:currentColor;opacity:.55}
+  .ch-s.pop{animation:pop .35s var(--ease) both}
+  .ch-seg.sm .ch-s{height:30px;min-width:36px;font-size:12.5px;border-radius:8px}
+  .ch-seg.sm .ch-s.no{flex:1.9 1 0}
+  .ch-list{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:14px}
+  .ch-r{display:flex;align-items:center;gap:10px;min-width:0;padding:8px 10px;border-radius:9px;border:1px solid transparent;background:var(--bg);color:var(--fg-50);
+        font:inherit;font-size:13px;text-align:left;cursor:pointer;transition:background .15s,color .15s,border-color .15s}
+  .ch-r i{flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:12px;font-weight:800;border:1.5px solid var(--accent);color:var(--fg-50);transition:inherit}
+  .ch-r b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ch-r:hover{border-color:var(--accent);color:var(--fg)}
+  .ch-r.lit{color:var(--fg)} .ch-r.lit i{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
+  .ch-note{margin:0 0 14px;font-size:13px;color:var(--fg-50)}
+  .ch-els{display:flex;flex-direction:column;gap:10px}
+  .ch-el{display:grid;grid-template-columns:92px 1fr;align-items:center;gap:10px}
+  .ch-eln{display:flex;align-items:center;gap:7px;font-size:13.5px;font-weight:700} .ch-eln img{width:20px;height:20px}
+  .ch-sp{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding:10px 12px;border-radius:9px;background:var(--bg);font-size:13.5px}
+  .ch-sp .adj{display:flex;align-items:center;gap:8px;font-variant-numeric:tabular-nums}
+  .ch-sp .adj button{width:28px;height:28px;border-radius:7px;border:1px solid var(--accent);background:var(--card);color:var(--fg);font:inherit;font-size:15px;cursor:pointer;padding:0}
+  .ch-sp .adj button:hover{background:var(--accent)} .ch-sp .adj button:disabled{opacity:.35;cursor:default}
+  .bd-chain{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin:10px 0 4px;max-width:560px}
+  .bd-chain[hidden]{display:none}
+  .bd-chl{font-size:12.5px;font-weight:600;color:var(--fg-50);white-space:nowrap}
+  .bd-chain .ch-seg{flex:1;min-width:300px}
+  .bd-chain .ch-s:not(.on):not(.lit){background:var(--card)}   /* on the page itself, not inside a panel */
+  @media (max-width:640px){.ch-list{grid-template-columns:1fr} .ch-el{grid-template-columns:1fr;gap:6px} .ch-seg{flex-wrap:nowrap;gap:3px} .ch-s{min-width:0;padding:0 2px;font-size:12.5px} .ch-s.no{font-size:11.5px}
+    .bd-chain{flex-direction:column;align-items:stretch;gap:6px} .bd-chain .ch-seg{min-width:0;width:100%}}
   /* edit mode cards: roomier, so names and the steppers fit */
   .ci{gap:10px;padding:22px 10px 14px}
   .ci .av{--s:84px}
@@ -4439,6 +4486,12 @@ $ReportTemplate = @'
       <div class="modal-body" id="eiBody"></div>
     </div>
   </div>
+  <div class="modal" id="chModal" hidden>
+    <div class="modal-box ch-box" role="dialog" aria-modal="true" aria-labelledby="chHead">
+      <div class="modal-head"><h2 class="ch-hd" id="chHead"></h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
+      <div class="modal-body" id="chBody"></div>
+    </div>
+  </div>
   <div class="modal" id="cfModal" hidden>
     <div class="modal-box cf-box" role="alertdialog" aria-modal="true" aria-labelledby="cfHead" aria-describedby="cfText">
       <div class="modal-head"><h2 id="cfHead"></h2><button class="modal-x" type="button" data-cf="0" aria-label="Close">&times;</button></div>
@@ -4598,7 +4651,7 @@ $ReportTemplate = @'
       <button class="pill" id="coUnowned">Show not owned</button>
       <button class="pill" id="coReset">Cancel</button>
       <button class="pill" id="coEdit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span>Edit</span></button>
-      <i class="qi" tabindex="0" role="img" aria-label="Help" style="margin-left:4px" data-tip="Counts come from your pull history and the Wavebands you bought with Corals. Click Edit and use &minus; / + for copies you got elsewhere (events, shop, free characters). A weapon you own more than once also gets a rank row: raise it when you refine one copy with another. Done keeps your changes, Cancel drops them. Your changes are saved with your other settings (see the save status in the top bar).">?</i>
+      <i class="qi" tabindex="0" role="img" aria-label="Help" style="margin-left:4px" data-tip="Counts come from your pull history and the Wavebands you bought with Corals. Click Edit, then a resonator to set their Resonance Chain (S0 to S6) or a weapon to set its rank, for copies you got elsewhere (events, shop, free characters). Extra copies past S6 from your pulls are kept. Done keeps your changes, Cancel drops them. Your changes are saved with your other settings (see the save status in the top bar).">?</i>
     </div>
     <div id="coList"></div>
     <div id="coInv" hidden></div>
@@ -4677,6 +4730,7 @@ $ReportTemplate = @'
       <a class="lnk back" href="#collection">&larr; Collection</a>
       <h1 id="bdTitle">Build</h1>
       <div class="bd-rover" id="bdRover" hidden></div>
+      <div class="bd-chain" id="bdChain" hidden></div>
       <div class="sub">Fill in their weapon, skills and echoes, then save the card as a picture to share.</div>
     </div>
     <div class="head-right">
@@ -4876,7 +4930,7 @@ function hcRes(name) {
   const seq = it && it.count > 0 ? `<span class="hc-seq">S${Math.min(6, it.count - 1)}</span>` : rover ? "" : `<span class="hc-seq no">Not owned</span>`;
   const rows = [];
   if (rover) {
-    const R = D.items.filter(x => x.free);
+    const R = D.items.filter(x => x.free && x.count > 0);   // the elements you've unlocked
     rows.push(`<div class="hc-row"><span>Chains</span><b class="hc-els">${R.map(x => { const i = typeIcon(x.el); return `<i>${i ? `<img src="${esc(i)}" alt="">` : ""}S${Math.max(0, Math.min(6, x.count - 1))}</i>`; }).join("")}</b></div>`);
   }
   if (role) rows.push(`<div class="hc-row"><span>Role</span><b>${esc(role)}</b></div>`);
@@ -5950,6 +6004,15 @@ if (coll.adj.rover != null) {
   ["spectro", "havoc", "aero", "electro"].forEach(e => { if (coll.adj["rover" + e] == null) coll.adj["rover" + e] = coll.adj.rover; });
   delete coll.adj.rover; store.set("wuwa.collection", JSON.stringify(coll.adj));
 }
+// In game Rover starts as Spectro and unlocks the other elements in the story, so only Spectro is free now. A profile
+// from before that (a Collection edit or a build saved) keeps the elements it had: their count moves into its edits.
+if (!store.get("wuwa.roverEls")) {
+  if (store.get("wuwa.collection") || store.get("wuwa.builds")) {
+    ["havoc", "aero", "electro"].forEach(e => { coll.adj["rover" + e] = (coll.adj["rover" + e] || 0) + 1; if (!coll.adj["rover" + e]) delete coll.adj["rover" + e]; });
+    store.set("wuwa.collection", JSON.stringify(coll.adj));
+  }
+  store.set("wuwa.roverEls", "1");
+}
 // Weapons: every pull is its own copy (each R1) until you refine one with the others, as in the game.
 // coll.wr[key] = the rank you refined your main copy to; the copies it took are used up, the rest stay spare.
 const wRank = x => Math.max(1, Math.min(5, x.count, +coll.wr[x.k] || 1));
@@ -6090,9 +6153,9 @@ function collItems() {
     if (v.weapon || m[k] || NOT_UNITS.test(v.name) || /rover/i.test(v.name)) return;
     m[k] = { k, name: v.name, q: FOUR_STAR_RES.includes(v.name) ? 4 : 5, weapon: false, pulled: 0 };
   });
-  // everyone has Rover, one card per element (both looks on it): each element has its own Resonance Chain, from the story
-  // and events, so it's set in Edit
-  roverEls().forEach(e => m[roverKey(e)] = { k: roverKey(e), name: "Rover (" + e + ")", el: e, q: 5, weapon: false, pulled: 1, free: true });
+  // Rover, one card per element (both looks on it). Everyone starts with Spectro; the other elements unlock in the story
+  // and are added in Edit. Each element has its own Resonance Chain, from the story and events, also set in Edit.
+  roverEls().forEach(e => m[roverKey(e)] = { k: roverKey(e), name: "Rover (" + e + ")", el: e, q: 5, weapon: false, pulled: e === "Spectro" ? 1 : 0, free: true });
   // every 4- and 5-star weapon too, so ones from the story, events or the shop can be added by hand
   Object.entries(weaponTable()).forEach(([k, v]) => {
     if (m[k] || v.q < 4) return;
@@ -6134,13 +6197,13 @@ function renderCollection() {
   const card = x => {
     const rank = x.count ? (W ? "R" + wRank(x) : "S" + Math.min(6, x.count - 1)) : "";
     const extra = W ? 0 : Math.max(0, x.count - max), a = coll.adj[x.k] || 0;
-    const tip = `${x.name} - ${x.free ? "everyone has Rover" : "pulled " + x.pulled}${x.wb ? ", " + x.wb + " bought with Coral" : ""}${a ? ", manual " + (a > 0 ? "+" : "") + a : ""}${extra ? ", " + extra + " extra beyond max" : ""}`;
-    return `<div class="ci q${x.q} ${x.count ? "" : "off"}" title="${esc(tip)}">
+    const tip = `${x.name} - ${x.free ? (x.pulled ? "everyone starts with this one" : "unlocked in the story") : "pulled " + x.pulled}${x.wb ? ", " + x.wb + " bought with Coral" : ""}${a ? ", manual " + (a > 0 ? "+" : "") + a : ""}${extra ? ", " + extra + " extra beyond max" : ""}`;
+    return `<div class="ci q${x.q} ${x.count ? "" : "off"}" role="button" tabindex="0" data-cho="${esc(x.k)}" data-tip="${esc(tip + DOT + "click to set its " + (W ? "rank" : "Resonance Chain"))}">
       ${rank ? `<span class="rk ${(W ? wRank(x) >= 5 : x.count >= max) ? "max" : ""}">${rank}</span>` : ""}
       ${avatar(x.name, x.q)}
       <div class="nm">${esc(x.name)}</div>
-      <div class="adj ${a ? "ed" : ""}"><button data-k="${esc(x.k)}" data-d="-1" title="One less">&minus;</button><span>&times;${x.count}${extra ? " (+" + extra + ")" : ""}</span><button data-k="${esc(x.k)}" data-d="1" title="One more">+</button></div>
-      ${W && x.count > 1 ? `<div class="adj rk-adj ${coll.wr[x.k] > 1 ? "ed" : ""}"><button data-k="${esc(x.k)}" data-r="-1" title="Lower rank" ${wRank(x) <= 1 ? "disabled" : ""}>&minus;</button><span>R${wRank(x)}</span><button data-k="${esc(x.k)}" data-r="1" title="Refine with a spare copy" ${wRank(x) >= Math.min(5, x.count) ? "disabled" : ""}>+</button></div>` : ""}
+      <div class="ci-st${a || (W && coll.wr[x.k] > 1) ? " ed" : ""}">${!x.count ? "Not owned" : W ? (wSpare(x) ? wSpare(x) + " spare" : x.count === 1 ? "1 copy" : "") : x.free ? "" : x.count + (x.count === 1 ? " copy" : " copies")}${extra ? " (+" + extra + ")" : ""}</div>
+      <span class="ci-pen" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></span>
     </div>`;
   };
   // view mode: big portrait card, S-level up top, one pip per chain / rank
@@ -6186,19 +6249,11 @@ $("coList").addEventListener("click", e => {   // view mode: a resonator card op
   const c = !coll.edit && e.target.closest(".cv[data-build]");
   if (c) location.hash = "#build/" + c.dataset.build;
 });
-$("coList").addEventListener("click", e => {
-  const b = e.target.closest("button[data-k]"); if (!b) return;
-  const it = collItems().find(x => x.k === b.dataset.k); if (!it) return;
-  if (b.dataset.r) {   // weapon rank: refine the main copy with a spare one, or undo that
-    const r = Math.max(1, Math.min(5, it.count, wRank(it) + +b.dataset.r));
-    if (r > 1) coll.wr[it.k] = r; else delete coll.wr[it.k];
-    store.set("wuwa.wrank", JSON.stringify(coll.wr)); renderCollection(); return;
-  }
-  const a = (coll.adj[it.k] || 0) + +b.dataset.d;
-  if (it.pulled + it.wb + a < (it.free ? 1 : 0)) return;   // Rover can't go below one
-  if (a) coll.adj[it.k] = a; else delete coll.adj[it.k];
-  store.set("wuwa.collection", JSON.stringify(coll.adj));
-  renderCollection();
+$("coList").addEventListener("click", e => {   // Edit: a card opens its Resonance Chain / rank window
+  const c = coll.edit && e.target.closest(".ci[data-cho]"); if (c) chOpen(c.dataset.cho);
+});
+$("coList").addEventListener("keydown", e => {
+  const c = coll.edit && (e.key === "Enter" || e.key === " ") && e.target.closest(".ci[data-cho]"); if (c) { e.preventDefault(); chOpen(c.dataset.cho); }
 });
 $("coKind").querySelectorAll(".pill").forEach(b => b.onclick = () => { coll.kind = b.dataset.k; renderCollection(); });
 $("coUnowned").onclick = () => { coll.unowned = !coll.unowned; renderCollection(); };
@@ -6220,6 +6275,115 @@ $("coReset").onclick = () => {
   collLoad(before); coll.edit = false; coll.snap = null; renderCollection();
   undoBar("Changes discarded", () => { collLoad(edited); renderCollection(); });
 };
+// ---------- Resonance Chains and weapon ranks: set the level itself (like the game's Resonance Chain screen) instead
+// of counting copies. Collection's Edit opens a window per resonator / weapon; the build page has a strip of the same steps.
+// Copies are worked out from the level: S4 = 5 copies, R3 = 3. A level your pulls already show keeps the pulls as they are
+// (extra copies past S6 included); any other level becomes an edit on top of the pulls.
+const chItem = k => collItems().find(x => x.k === k);
+const chLvl = x => x && x.count > 0 ? Math.min(6, x.count - 1) : -1;                    // -1 = not owned
+const chPullLvl = x => x.pulled + x.wb > 0 ? Math.min(6, x.pulled + x.wb - 1) : -1;     // what the pulls alone show
+function chSet(k, L) {
+  const x = chItem(k); if (!x || x.weapon) return;
+  if (x.free && x.pulled && L < 0) return;                                             // everyone has Rover (Spectro)
+  const base = x.pulled + x.wb, a = L === chPullLvl(x) ? 0 : L + 1 - base;
+  if (a) coll.adj[k] = a; else delete coll.adj[k];
+  store.set("wuwa.collection", JSON.stringify(coll.adj));
+}
+function chSetRank(k, R) {
+  const x = chItem(k); if (!x || !x.weapon) return;
+  const base = x.pulled + x.wb;
+  if (R <= 0) { if (base) coll.adj[k] = -base; else delete coll.adj[k]; delete coll.wr[k]; }
+  else {
+    if (x.count < R) { const a = R - base; if (a) coll.adj[k] = a; else delete coll.adj[k]; }
+    if (R > 1) coll.wr[k] = R; else delete coll.wr[k];
+  }
+  store.set("wuwa.collection", JSON.stringify(coll.adj)); store.set("wuwa.wrank", JSON.stringify(coll.wr));
+}
+function chSpare(k, d) {   // a spare weapon copy more or less (kept at R1, for refining later)
+  const x = chItem(k); if (!x || !x.weapon || !x.count) return;
+  if (d < 0 && wSpare(x) <= 0) return;
+  const a = (coll.adj[k] || 0) + d;
+  if (a) coll.adj[k] = a; else delete coll.adj[k];
+  store.set("wuwa.collection", JSON.stringify(coll.adj));
+}
+// the steps: Not owned, S0, S1..S6 (each chain's name and effect on hover); sm = the build page's smaller strip
+function chSteps(x, sm) {
+  const L = chLvl(x), P = chPullLvl(x), C = (DATA && DATA.chains && DATA.chains[x.k]) || [];
+  const tip = i => i < 0 ? (x.free && x.pulled ? "" : "You don't have them") : i === 0 ? "Owned, no Resonance Chain yet"
+    : C[i - 1] ? `S${i} ${C[i - 1][0]}\n\n${C[i - 1][1]}` : "Resonance Chain " + i;
+  const steps = [];
+  steps.push(-1);   // (Rover (Spectro) gets a blank there: everyone has it)
+  for (let i = 0; i <= 6; i++) steps.push(i);
+  return `<div class="ch-seg${sm ? " sm" : ""}" role="radiogroup" aria-label="${esc(x.name)}'s Resonance Chain">${steps.map(i => i < 0 && x.free && x.pulled ? `<span class="ch-s no ch-gap" aria-hidden="true"></span>` : `<button type="button" role="radio" aria-checked="${i === L}"
+    class="ch-s${i < 0 ? " no" : ""}${i === L ? " on" : i >= 0 && i < L ? " lit" : ""}${i >= 0 && i <= P ? " pull" : ""}" data-chs="${esc(x.k)}|${i}"
+    data-tip="${esc(tip(i) + (i >= 0 && i <= P ? (tip(i) ? "\n\n" : "") + "Your pulls already show this" : ""))}">${i < 0 ? "Not owned" : "S" + i}</button>`).join("")}</div>`;
+}
+function chRanks(x) {
+  const R = x.count ? wRank(x) : 0;
+  return `<div class="ch-seg" role="radiogroup" aria-label="${esc(x.name)}'s rank">${[0, 1, 2, 3, 4, 5].map(i => `<button type="button" role="radio" aria-checked="${i === R}"
+    class="ch-s${i ? "" : " no"}${i === R ? " on" : i && i < R ? " lit" : ""}" data-chr="${esc(x.k)}|${i}"
+    data-tip="${i ? "Refined to Rank " + i + (i > 1 ? " (uses " + (i - 1) + " more " + (i === 2 ? "copy" : "copies") + ")" : "") : "You don't have it"}">${i ? "R" + i : "Not owned"}</button>`).join("")}</div>`;
+}
+const ch = { k: null };
+function chBody() {
+  const x = chItem(ch.k); if (!x) return "";
+  if (x.free) {   // Rover: every element in one window
+    const R = collItems().filter(y => y.free);
+    return `<p class="ch-note">Everyone starts as Spectro. The other elements unlock in the story: set the ones you have.</p>
+      <div class="ch-els">${R.map(y => { const i = typeIcon(y.el); return `<div class="ch-el"><span class="ch-eln">${i ? `<img src="${esc(i)}" alt="">` : ""}${esc(y.el)}</span>${chSteps(y)}</div>`; }).join("")}</div>`;
+  }
+  if (x.weapon) {
+    const sp = x.count ? wSpare(x) : 0;
+    return `${chRanks(x)}
+      ${x.count ? `<div class="ch-sp"><span>Spare copies${qi("Copies you keep at R1 to refine it later. They count toward its rank in the pull advice.")}</span><div class="adj"><button type="button" data-chsp="${esc(x.k)}|-1" aria-label="One less" ${sp ? "" : "disabled"}>&minus;</button><span>${sp}</span><button type="button" data-chsp="${esc(x.k)}|1" aria-label="One more">+</button></div></div>` : ""}`;
+  }
+  const L = chLvl(x), C = (DATA && DATA.chains && DATA.chains[x.k]) || [];
+  return `${chSteps(x)}
+    ${C.length ? `<div class="ch-list">${C.map((c, i) => `<button type="button" class="ch-r${i < L ? " lit" : ""}" data-chs="${esc(x.k)}|${i + 1}" data-tip="${esc(c[1])}"><i>${i + 1}</i><b>${esc(c[0])}</b></button>`).join("")}</div>` : ""}`;
+}
+function chHead() {
+  const x = chItem(ch.k); if (!x) return "";
+  const L = x.weapon ? (x.count ? wRank(x) : 0) : chLvl(x), extra = x.weapon ? 0 : Math.max(0, x.count - 7);
+  const st = x.free ? "Resonance Chain for each element" : x.weapon ? (L ? "R" + L + (wSpare(x) ? DOT + wSpare(x) + " spare" : "") : "Not owned")
+    : (L < 0 ? "Not owned" : "S" + L) + (extra ? DOT + extra + " extra " + (extra === 1 ? "copy" : "copies") + " from pulls" : "");
+  return `${avatar(x.free ? "Rover" : x.name, x.q)}<span class="ch-t"><b>${esc(x.free ? "Rover" : x.name)}</b><small>${esc(st)}</small></span>`;
+}
+function chDraw(first) {
+  $("chHead").innerHTML = chHead();
+  const body = $("chBody"), mB = first ? null : snapMotion(body);
+  body.innerHTML = chBody();
+  if (first) popIn(body.querySelectorAll(".ch-s, .ch-r, .ch-el")); else playMotion(body, mB);
+}
+function chOpen(k) {
+  ch.k = k; chDraw(true);
+  const m = $("chModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  const f = m.querySelector(".ch-s.on") || m.querySelector(".ch-s"); if (f) setTimeout(() => f.focus(), 60);
+}
+function chClose() {
+  const m = $("chModal");
+  if (m.hidden || m.classList.contains("closing")) return;
+  document.body.classList.remove("noscroll"); ch.k = null;
+  if (REDUCED) { m.hidden = true; return; }
+  m.classList.add("closing");
+  setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
+}
+// a step anywhere (the window or the build page's strip): set it, then redraw what's showing
+document.addEventListener("click", e => {
+  const s = e.target.closest("[data-chs], [data-chr], [data-chsp]"); if (!s) return;
+  const [k, v] = (s.dataset.chs || s.dataset.chr || s.dataset.chsp).split("|");
+  if (s.dataset.chs != null) chSet(k, +v); else if (s.dataset.chr != null) chSetRank(k, +v); else chSpare(k, +v);
+  if (!$("chModal").hidden) chDraw();
+  if (state.view === "collection") renderCollection();
+  if (state.view === "build") { renderBuild(); replayClass(document.querySelector(`#bdChain [data-chs="${k}|${v}"]`), "pop"); }
+});
+$("chModal").addEventListener("click", e => { if (e.target === $("chModal") || e.target.closest("[data-close]")) chClose(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("chModal").hidden) chClose(); });
+// arrow keys move along a row of steps, like a radio group
+document.addEventListener("keydown", e => {
+  const s = e.target.closest && e.target.closest(".ch-s"); if (!s || !/^Arrow(Left|Right)$/.test(e.key)) return;
+  const all = [...s.parentNode.querySelectorAll(".ch-s")], n = all[all.indexOf(s) + (e.key === "ArrowRight" ? 1 : -1)];
+  if (n) { e.preventDefault(); n.click(); const k = n.dataset.chs || n.dataset.chr; setTimeout(() => { const m = document.querySelector(`[data-chs="${k}"], [data-chr="${k}"]`); if (m) m.focus(); }, 0); }
+});
 $("coSearch").addEventListener("input", e => { coll.q = e.target.value.trim(); renderCollection(); });
 
 // ---------- Corals, with the official rules ("Convene Details"):
@@ -8276,9 +8440,8 @@ function focusSteps(f, B, TD) {
 }
 function ownedRes() {
   const m = new Map();
-  collItems().filter(x => !x.weapon && x.count > 0).forEach(x => m.set(x.k, x));
-  const g = G8();   // every player has Rover, in each element they've unlocked
-  if (g && g.chars) Object.keys(g.chars).filter(n => /^Rover/.test(n)).forEach(n => m.set(nameKey(n), { k: nameKey(n), name: n, q: 5, count: 1, rover: true }));
+  // Rover counts in each element you've unlocked (Spectro, and the ones added in Collection)
+  collItems().filter(x => !x.weapon && x.count > 0).forEach(x => m.set(x.k, x.free ? Object.assign({}, x, { rover: true }) : x));
   return m;
 }
 const resPic = n => ICONS[n] || (/^Rover/.test(n) ? ICONS["Female Rover"] || ICONS["Male Rover"] : "") || "";
@@ -9052,6 +9215,10 @@ function renderBuild() {
   $("bdRover").innerHTML = rv ? `<div class="pills">${roverEls().map(e => `<button class="pill${roverKey(e) === bld.key ? " on" : ""}" data-rel="${roverKey(e)}">${typeIcon(e) ? `<img class="el-ico" src="${esc(typeIcon(e))}" alt="">` : `<i class="el-dot" style="background:${EL_COLOR[e] || "var(--fg-50)"}"></i>`}${e}</button>`).join("")}</div>
     <div class="pills">${[["f", "Female"], ["m", "Male"]].map(([v, l]) => `<button class="pill${roverLook() === v ? " on" : ""}" data-rlook="${v}">${l}</button>`).join("")}${qi("Each element of Rover has its own build. The look is the picture used for Rover everywhere in the app, and on the build card.")}</div>` : "";
   $("bdRover").hidden = !rv; playMotion($("bdRover"), mR);
+  // their Resonance Chain, the same setting as in Collection
+  const chI = items.find(x => x.k === bld.key && !x.weapon);
+  $("bdChain").innerHTML = chI ? `<span class="bd-chl">Resonance Chain${qi("The same as in Collection: set it here or there. Point at a step for that chain's effect. The advice and damage on this page count it.")}</span>${chSteps(chI, true)}` : "";
+  $("bdChain").hidden = !chI;
   const TR = treeOf(I.name);
   // the skill tree as the game draws it: each skill at the bottom, its lower node above, the upper node on top.
   // Forte Circuit's two diamonds are the inherent skills; the others are stat bonuses
@@ -11029,6 +11196,11 @@ const WN_ICON = {
   fix: wnSvg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>')
 };
 const WHATS_NEW = [
+  { v: "1.5.3", items: [
+    ["Set Resonance Chains directly", "In Collection, press Edit and click a resonator: pick Not owned or S0 to S6, like the game's Resonance Chain screen, with each chain's name and effect. No more counting copies. Weapons work the same way with R1 to R5, plus spare copies. Extra copies past S6 from your pulls are kept.", "#collection", "new"],
+    ["Resonance Chain on the build page", "Each build shows the same S0 to S6 steps under the name, so you can change their chain without leaving the page. The advice and damage there count it.", "", "new"],
+    ["Rover like in game", "Everyone starts with Rover (Spectro); Havoc, Aero and Electro unlock in the story, so add the ones you have in Collection. If you already had them, they're kept.", "#collection", "imp"],
+  ] },
   { v: "1.5.2", items: [
     ["Echo Plan", "The game's Echo Management, in the app: which echoes to lock or discard as they drop, set by set, with each main stat's Discard and Lock buttons like in game. Everyone starts on Nova's plan and code; edit it to make it yours, and the \u201c?\u201d says where to find your code in game.", "#echoes/plan", "new"],
     ["Leaderboard in columns", "Best builds line up in columns with a header: rank, resonator, echoes, grade, score and CV. The score stands out the most, and your own rows are tinted when friends are in the list.", "#leaderboard", "imp"],
