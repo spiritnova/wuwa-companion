@@ -29,7 +29,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.5.4"
+$AppVersion = "1.5.5"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -992,16 +992,16 @@ function Get-WeaponTypes([string]$outDir, [switch]$CacheOnly) {
 # one the big value. Also each resonator's Resonance Chain: six nodes, [name, effect], from the same game data.
 # Cached in official\skill-trees.json as { trees: { key: [[label, stat, low, high] x2] }, chains: { key: [[name, text] x6] }, icons, fetched }.
 # icons: key -> 11 x [game picture path, name]: Normal Attack, Resonance Skill, Forte Circuit, Liberation, Intro, Inherent 1 and 2, Outro, Tune Break,
-# then the two stat nodes. The pictures themselves are saved by Sync-ForteIcons.
+# then the two stat nodes. cicons: key -> the six Resonance Chain pictures' paths. The pictures themselves are saved by Sync-ForteIcons.
 function Get-SkillTrees([string]$outDir, [switch]$CacheOnly) {
     $dir = [IO.Path]::Combine($outDir, "official")
     $index = [IO.Path]::Combine($dir, "skill-trees.json")
     $old = $null
     if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
-    if ($CacheOnly -or ($old -and $old.chains -and $old.icons -and [string]$old.fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    if ($CacheOnly -or ($old -and $old.chains -and $old.icons -and $old.cicons -and [string]$old.fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
     try {
         $enc = "https://api-v2.encore.moe/api/en/character"
-        $out = [ordered]@{}; $chains = [ordered]@{}; $icons = [ordered]@{}
+        $out = [ordered]@{}; $chains = [ordered]@{}; $icons = [ordered]@{}; $cicons = [ordered]@{}
         $cp = { param($u) if ([string]$u -match 'UIResources/Common/(.+?)(\.webp|\.png)?$') { $Matches[1] } else { "" } }
         foreach ($c in @((Get-OfficialText $enc | ConvertFrom-Json).roleList)) {
             $nm = ([string]$c.Name) -replace '^Rover:\s*(.+)$', 'Rover ($1)'
@@ -1012,6 +1012,8 @@ function Get-SkillTrees([string]$outDir, [switch]$CacheOnly) {
                 $rc = @($d.ResonantChain | Sort-Object { [int]$_.GroupIndex } | ForEach-Object {
                     , @((([string]$_.NodeName) -replace '\s+', ' ').Trim(), (([string]$_.AttributesDescription -replace '<[^>]+>', '') -replace '\s+', ' ').Trim()) })
                 if ($rc.Count -eq 6 -and -not $chains.Contains($k)) { $chains[$k] = @($rc) }
+                $ci = @($d.ResonantChain | Sort-Object { [int]$_.GroupIndex } | ForEach-Object { & $cp $_.NodeIcon })
+                if ($ci.Count -eq 6 -and -not $cicons.Contains($k)) { $cicons[$k] = @($ci) }
                 $nodes = @($d.SkillTree | ForEach-Object {
                     [pscustomobject]@{ id = [int]$_.Id; ic = [string]$_.PropertyNodeIcon; t = ([string]$_.PropertyNodeTitle -replace '\s*(\+|Up)\s*$', '' -replace 'Crit\.', 'Crit').Trim()
                                        v = [double]([regex]::Match([string]$_.PropertyNodeDescribe, '([\d.]+)%').Groups[1].Value) } })
@@ -1034,24 +1036,34 @@ function Get-SkillTrees([string]$outDir, [switch]$CacheOnly) {
         }
         if ($out.Count -lt 30) { throw "only $($out.Count) resonators came back" }
         New-Item -ItemType Directory -Force $dir | Out-Null
-        [pscustomobject]@{ trees = $out; chains = $chains; icons = $icons; fetched = (Get-Date -Format "yyyy-MM-dd") } | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath $index -Encoding UTF8
+        [pscustomobject]@{ trees = $out; chains = $chains; icons = $icons; cicons = $cicons; fetched = (Get-Date -Format "yyyy-MM-dd") } | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath $index -Encoding UTF8
         return (Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json)
     } catch { Write-Host "Couldn't load skill trees ($($_.Exception.Message)) - using the saved ones." -ForegroundColor DarkGray; return $old }
 }
-# The skill tree pictures (skills, inherent skills, stat nodes) from the game files on encore.moe, saved once to official\forte
+# The skill tree pictures (skills, inherent skills, stat nodes) and the Resonance Chain ones from the game files on encore.moe, saved once to official\forte
 function Sync-ForteIcons([string]$outDir, $trees) {
     if (-not $trees -or -not $trees.icons) { return }
     $dir = [IO.Path]::Combine($outDir, "official", "forte")
     $file = { param($p) [IO.Path]::Combine($dir, [IO.Path]::GetFileName($p) + ".png") }
-    $paths = @($trees.icons.PSObject.Properties | ForEach-Object { @($_.Value) | ForEach-Object { [string]$_[0] } } | Where-Object { $_ } | Select-Object -Unique)
+    $paths = @($trees.icons.PSObject.Properties | ForEach-Object { @($_.Value) | ForEach-Object { [string]$_[0] } })
+    if ($trees.cicons) { $paths += @($trees.cicons.PSObject.Properties | ForEach-Object { @($_.Value) | ForEach-Object { [string]$_ } }) }
+    $paths = @($paths | Where-Object { $_ } | Select-Object -Unique)
     $todo = @($paths | Where-Object { -not (Test-Path -LiteralPath (& $file $_)) })
     if (-not $todo.Count) { return }
     New-Item -ItemType Directory -Force $dir | Out-Null
-    Set-Status "loading" "Downloading skill icons, just this once..."
-    $wc = New-Object Net.WebClient
-    foreach ($p in $todo) {
-        try { $wc.Headers["User-Agent"] = "Mozilla/5.0"; $b = $wc.DownloadData("https://s3-storage-api.encore.moe/resource/Data/Game/Aki/UI/UIResources/Common/" + $p + ".png")
-              if ($b.Length -gt 8 -and $b[0] -eq 0x89) { [IO.File]::WriteAllBytes((& $file $p), $b) } } catch { }
+    Set-Status "loading" "Downloading skill and chain icons, just this once..."
+    # eight at a time: one after the other, a few hundred small pictures take minutes
+    $root = "https://s3-storage-api.encore.moe/resource/Data/Game/Aki/UI/UIResources/Common/"
+    [Net.ServicePointManager]::FindServicePoint([Uri]$root).ConnectionLimit = 8
+    for ($i = 0; $i -lt $todo.Count; $i += 8) {
+        $jobs = @($todo[$i..([Math]::Min($i + 7, $todo.Count - 1))] | ForEach-Object {
+            $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = "Mozilla/5.0"
+            [pscustomobject]@{ p = $_; wc = $wc; t = $wc.DownloadDataTaskAsync($root + $_ + ".png") } })
+        try { [void][Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($jobs | ForEach-Object { $_.t }), 30000) } catch { }
+        foreach ($j in $jobs) {
+            try { if ($j.t.Status -eq "RanToCompletion") { $b = $j.t.Result; if ($b.Length -gt 8 -and $b[0] -eq 0x89) { [IO.File]::WriteAllBytes((& $file $j.p), $b) } } else { $j.wc.CancelAsync() } } catch { }
+            $j.wc.Dispose()
+        }
     }
 }
 # The redemption codes that work right now, from game8's Redeem Codes List: each code with its rewards. Livestream codes
@@ -1827,6 +1839,8 @@ function Write-ImageData([string]$outDir) {
     $files = @(Get-ChildItem -LiteralPath $iconDir -File)
     $up = [IO.Path]::Combine($outDir, "official", "upcoming")
     if (Test-Path -LiteralPath $up) { $files += @(Get-ChildItem -LiteralPath $up -File -Filter "el-*.png") }
+    $fo = [IO.Path]::Combine($outDir, "official", "forte")   # the skill tree icons, for the tree on the card
+    if (Test-Path -LiteralPath $fo) { $files += @(Get-ChildItem -LiteralPath $fo -File -Filter "*.png") }
     foreach ($f in $files) {
         $m = $mime[$f.Extension.ToLower()]
         if (-not $m -or $f.Name -match '["\\]') { continue }
@@ -1908,7 +1922,7 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
     $stamp = [string](Get-Date).Ticks
     $data = [pscustomobject]@{ player = [string]$player; fresh = [bool]$Fresh; generated = (Get-Date -Format "yyyy-MM-dd HH:mm"); t = $stamp
                                accounts = $accounts; icons = $imgs.icons; art = $imgs.art; roster = $imgs.names; banners = $banners; official = $official
-                               sonata = $sonata; wtypes = $wtypes; echoes = $echoes; thumbs = $thumbs; setFx = $setFx; wstats = $wstats; g8 = $game8; trees = $(if ($trees) { $trees.trees } else { $null }); chains = $(if ($trees -and $trees.chains) { $trees.chains } else { $null }); forte = $(if ($trees -and $trees.icons) { $trees.icons } else { $null })
+                               sonata = $sonata; wtypes = $wtypes; echoes = $echoes; thumbs = $thumbs; setFx = $setFx; wstats = $wstats; g8 = $game8; trees = $(if ($trees) { $trees.trees } else { $null }); chains = $(if ($trees -and $trees.chains) { $trees.chains } else { $null }); forte = $(if ($trees -and $trees.icons) { $trees.icons } else { $null }); chainIcons = $(if ($trees -and $trees.cicons) { $trees.cicons } else { $null })
                                codes = $(if ($codes) { @($codes.codes) } else { @() })
                                app = [pscustomobject]@{ version = $AppVersion; repo = $UpdateRepo }; update = $upd; leaks = $leaks; items = $items; cards = $cards }
     $json = ($data | ConvertTo-Json -Depth 8 -Compress).Replace('</', '<\/')
@@ -3565,6 +3579,22 @@ $ReportTemplate = @'
   .inp:focus{box-shadow:0 0 0 3px color-mix(in oklab,var(--primary) 30%,transparent)}
   .lnk{background:none;border:0;padding:0;color:var(--primary);cursor:pointer;font-size:12px;font-weight:600;text-align:left}
   .lnk:hover{text-decoration:underline}
+  /* Recommendations checklist: done (green tick) or left to do (dashed ring); a click jumps to the part */
+  .adv-chk{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 24px}
+  .adv-ck{display:inline-flex;align-items:center;gap:9px;padding:6px 14px 6px 6px;border-radius:999px;font:inherit;font-size:13px;text-align:left;color:var(--fg-75);
+    background:color-mix(in oklab,var(--fg) 5%,transparent);border:1px solid color-mix(in oklab,var(--fg) 10%,transparent);transition:background .2s,border-color .2s,transform .15s}
+  button.adv-ck{cursor:pointer}
+  button.adv-ck:hover{background:color-mix(in oklab,var(--fg) 10%,transparent);border-color:color-mix(in oklab,var(--fg) 18%,transparent)}
+  button.adv-ck:active{transform:scale(.97)}
+  .adv-ck > i{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;flex:none;box-sizing:border-box;border:2px dashed var(--mid)}
+  .adv-ck.ok{background:color-mix(in oklab,var(--good) 12%,transparent);border-color:color-mix(in oklab,var(--good) 30%,transparent)}
+  button.adv-ck.ok:hover{background:color-mix(in oklab,var(--good) 18%,transparent);border-color:color-mix(in oklab,var(--good) 40%,transparent)}
+  .adv-ck.ok > i{border:0;background:var(--good);color:#fff}
+  .adv-ck > i svg{width:12px;height:12px}
+  .adv-ck > span{display:flex;align-items:baseline;gap:8px;min-width:0}
+  .adv-ck b{color:var(--fg);font-weight:700}
+  .adv-ck small{color:var(--fg-50);font-size:12px}
+  @media (max-width:640px){.adv-chk{display:grid;grid-template-columns:1fr 1fr} .adv-ck > span{flex-direction:column;gap:0} .adv-ck{border-radius:16px;padding-right:12px;min-width:0}}
   .g8-btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px 0 5px;border-radius:99px;flex:none;
           border:1px solid color-mix(in oklab,var(--primary) 50%,transparent);background:color-mix(in oklab,var(--primary) 14%,transparent);
           color:var(--fg);font-size:13px;font-weight:600;text-decoration:none;white-space:nowrap;
@@ -4007,6 +4037,8 @@ $ReportTemplate = @'
          box-shadow:0 0 0 3px color-mix(in oklab,var(--fg) 15%,transparent),0 0 20px color-mix(in oklab,var(--fg) 24%,transparent);transition:transform .2s var(--ease)}
   .st-sk .fi{transform:rotate(-45deg);width:76%;height:76%}
   .st-sk:hover{transform:rotate(45deg) scale(1.06)}
+  .sk-ic{display:inline-grid;place-items:center;width:26px;height:26px;margin-right:10px;border-radius:50%;background:var(--fg);vertical-align:middle;flex:none}
+  .sk-ic .fi{width:74%;height:74%;filter:brightness(0);opacity:.85} :root.light .sk-ic .fi{filter:none;opacity:1}
   .st-sk.sm{width:38px;height:38px;margin:0;border-radius:50%;transform:none} .st-sk.sm .fi{transform:none;width:70%;height:70%}
   .st-exi:hover .st-sk.sm{transform:scale(1.06)}
   .st-ex{display:flex;justify-content:center;gap:44px;margin-top:18px}
@@ -4022,6 +4054,8 @@ $ReportTemplate = @'
   .cv-el{width:18px;height:18px;margin-right:5px;vertical-align:-3px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
   .cv-bd{position:absolute;top:10px;left:10px;z-index:1;font-size:11px;line-height:18px;font-weight:700;padding:1px 8px;border-radius:99px;
          background:rgba(10,10,14,.7);color:var(--primary)}
+  .cv-bd.ok{display:inline-flex;align-items:center;gap:4px;padding-left:5px;background:var(--good);color:#fff}
+  .cv-bd.ok svg{width:11px;height:11px}
   h3{margin:0 0 12px;font-size:14px;line-height:20px;font-weight:600;color:var(--fg-75)}
   .warn{color:var(--mid-t)}
   .flag{display:inline-block;font-size:11px;font-weight:600;padding:1px 6px;border-radius:4px;background:rgba(240,200,90,.12);color:var(--mid-t)}
@@ -4079,6 +4113,8 @@ $ReportTemplate = @'
   .ch-r{display:flex;align-items:center;gap:10px;min-width:0;padding:8px 10px;border-radius:9px;border:1px solid transparent;background:var(--bg);color:var(--fg-50);
         font:inherit;font-size:13px;text-align:left;cursor:pointer;transition:background .15s,color .15s,border-color .15s}
   .ch-r i{flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:12px;font-weight:800;border:1.5px solid var(--accent);color:var(--fg-50);transition:inherit}
+  .ch-r i.ic{width:34px;height:34px} .ch-r i.ic .fi{width:74%;height:74%} .ch-r small{margin-left:auto;padding-left:6px;font-size:12px;font-weight:700;color:var(--fg-50)}
+  .ch-r.lit i.ic{background:var(--fg);border-color:var(--fg)} .ch-r.lit i.ic .fi{filter:brightness(0);opacity:.85} :root.light .ch-r.lit i.ic .fi{filter:none;opacity:1}
   .ch-r b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .ch-r:hover{border-color:var(--accent);color:var(--fg)}
   .ch-r.lit{color:var(--fg)} .ch-r.lit i{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
@@ -4321,7 +4357,13 @@ $ReportTemplate = @'
   .bg-on .av{--s:18px}
   .bd-slot.bg-add{border-style:dashed;background:transparent}
   .bd-slot.bg-add:hover{border-color:var(--primary)}
-  .bg-fits{display:flex;flex-wrap:wrap;gap:8px}
+  .bg-fits{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+  .bg-fr{display:flex;flex-direction:column;align-items:flex-start;gap:3px}
+  .bg-vs{display:inline-flex;align-items:center;gap:5px;padding-left:38px;font-size:12.5px;color:var(--fg-75)}
+  .bg-vs b{font-weight:700;color:var(--fg)}
+  .bg-vs.up{color:var(--good-t,var(--good))} .bg-vs.up b{color:inherit}
+  .bg-vs.keep{color:var(--fg-50)}
+  .bg-vs svg{width:14px;height:14px;flex:none;margin-left:-19px}
   .bd-slot .dupw{position:absolute;right:-3px;top:-3px;width:20px;height:20px;border-radius:50%;background:var(--mid);color:var(--card);font-style:normal;
                  font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px var(--card)}
   .bd-slot .dupw.in{animation:dupIn .45s cubic-bezier(.3,1.6,.5,1)}
@@ -5201,7 +5243,7 @@ $ReportTemplate = @'
       <dt>Builds &amp; teams</dt><dd><a href="https://game8.co/games/Wuthering-Waves/archives/454729" target="_blank" rel="noopener">game8.co</a>: tier list, teams, substat priority, main stats, Sonata sets, main echoes, weapon ranking, Energy Regen and stat goals, damage types, scaling stat, skill priority, Lv 90 base stats, redemption codes, upcoming characters</dd>
       <dt>Damage numbers</dt><dd><a href="https://www.prydwen.gg/wuthering-waves/characters" target="_blank" rel="noopener">prydwen.gg</a>: simulated damage at each Resonance Chain level, and Mornye's and Iuno's builds: weapons, Sonata sets, main stats, substat priority, skill order and stat goals (version 3.8, copied once: they don't update by themselves)</dd>
       <dt>Game data</dt><dd><a href="https://wutheringwaves.fandom.com/wiki/Wuthering_Waves_Wiki" target="_blank" rel="noopener">Wuthering Waves fandom wiki</a>: substat roll odds (as published by Kuro), echoes, Sonata effects and icons, weapon stats, effects and types</dd>
-      <dt>Newest additions</dt><dd><a href="https://encore.moe/" target="_blank" rel="noopener">encore.moe</a>: weapons the wiki has no stats for yet, base stats a build guide doesn't list, skill tree stat nodes and how stats grow with level, the skill tree icons, namecards and titles</dd>
+      <dt>Newest additions</dt><dd><a href="https://encore.moe/" target="_blank" rel="noopener">encore.moe</a>: weapons the wiki has no stats for yet, base stats a build guide doesn't list, skill tree stat nodes and how stats grow with level, the skill tree and Resonance Chain icons, namecards and titles</dd>
       <dt>Screenshots</dt><dd><a href="https://github.com/naptha/tesseract.js" target="_blank" rel="noopener">Tesseract.js</a>: reads echo screenshots on your PC (nothing is uploaded)</dd>
       <dt>Portraits</dt><dd><a href="https://wuwatracker.com/" target="_blank" rel="noopener">wuwatracker.com</a></dd>
     </dl>
@@ -6677,7 +6719,7 @@ function renderCollection() {
     const tip = W && !x.count ? `${x.name} - not owned` : W ? `${x.name} - ${x.count === 1 ? "1 copy" : x.count + " copies"}: ${rank}${spare ? " and " + spare + " more at R1" : ""}. Set the rank you refined it to in Edit.`
       : `${x.name}${rank ? " - " + rank : " - not owned"}${x.count ? " (" + x.count + (x.count === 1 ? " copy" : " copies") + ")" : ""}`;
     const ed = coll.edit, pen = `<span class="ci-pen" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></span>`;
-    const bdAttr = ed ? ` role="button" tabindex="0" data-cho="${esc(x.k)}"` : W ? "" : ` data-build="${esc(x.k)}"`, bdTag = !W && BUILDS[x.k] ? `<span class="cv-bd">Build</span>` : "";
+    const bdAttr = ed ? ` role="button" tabindex="0" data-cho="${esc(x.k)}"` : W ? "" : ` data-build="${esc(x.k)}"`, bdTag = !W && BUILDS[x.k] ? (buildStatusOf(x.k) || {}).all ? `<span class="cv-bd ok" data-tip="Build finished: best Sonata sets, best weapon, skills maxed, every echo Good or better, Lv 90">${CK_SVG}Build</span>` : `<span class="cv-bd">Build</span>` : "";
     const elI = x.el && typeIcon(x.el) ? `<img class="cv-el" src="${esc(typeIcon(x.el))}" alt="${esc(x.el)}">` : "";
     return `<div class="cv q${x.q} ${x.count ? "" : "off"}" data-tip="${esc(ed ? tip + DOT + "click to set its " + (W ? "rank" : "Resonance Chain") : W ? tip : tip + DOT + "click to edit their build")}"${bdAttr}>${pic}${ed ? pen : bdTag}
       ${rank ? `<span class="cv-rank ${(W ? wRank(x) >= 5 : x.count >= max) ? "max" : ""}">${rank}</span>` : ""}
@@ -6797,7 +6839,7 @@ function chBody() {
   }
   const L = chLvl(x), C = (DATA && DATA.chains && DATA.chains[x.k]) || [];
   return `${chSteps(x)}
-    ${C.length ? `<div class="ch-list">${C.map((c, i) => `<button type="button" class="ch-r${i < L ? " lit" : ""}" data-chs="${esc(x.k)}|${i + 1}" data-tip="${esc(c[1])}"><i>${i + 1}</i><b>${esc(c[0])}</b></button>`).join("")}</div>` : ""}`;
+    ${C.length ? `<div class="ch-list">${C.map((c, i) => `<button type="button" class="ch-r${i < L ? " lit" : ""}" data-chs="${esc(x.k)}|${i + 1}" data-tip="${esc(`S${i + 1} ${c[0]}\n\n${c[1]}`)}">${(p => p ? `<i class="ic"><img class="fi" src="${esc(p)}" alt="" draggable="false"></i><b>${esc(c[0])}</b><small>S${i + 1}</small>` : `<i>${i + 1}</i><b>${esc(c[0])}</b>`)(chainSrc(x.name, i))}</button>`).join("")}</div>` : ""}`;
 }
 function chHead() {
   const x = chItem(ch.k); if (!x) return "";
@@ -7155,8 +7197,7 @@ function renderEchoKit() {
   const status = !kit.known && !EC.kits[ecKey()] ? `<p class="note warn" style="margin:0 0 16px">I don't know ${esc(EC.cur)}'s kit (they came out after what I know about the game). Set how they deal damage below; it's saved for next time.</p>`
     : "";
   // source links in one short row; what they mean is in the "?" by the title
-  const g8id = (g8Char(EC.cur) || {}).id;
-  const links = [g8id ? g8Btn(g8id) : "",
+  const links = [guideBtn(g8Char(EC.cur)),
     officialReview(EC.cur) ? wwBtn(officialReview(EC.cur)) : ""].filter(Boolean);
   const src = `the damage types in ${EC.cur}'s recommended substats`;
   const kitHelp = (KITS[EC.cur] || g8Shares(EC.cur)) && !EC.kits[ecKey()] ? `Defaults: ${src}${g8Er(EC.cur) ? ", and the recommended Energy Regen" : ""}. Change them if you build ${EC.cur} differently.`
@@ -7717,7 +7758,7 @@ function renderFind() {
   const ic = q => { const xi = echoByName(q.echo), si = setIconSrc(q.set);
     return `<span class="bd-slot has"${echoTip(q)}>${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">?</span>`}<span class="cost">${q.cost}</span>${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</span>`; };
   const en = q => { const xi = echoByName(q.echo); return bagBlank(q) ? "Empty slot" : esc(xi ? xi.n : "Cost " + q.cost + " echo"); };
-  const gr = g => g ? `<span class="sf-g">${gradePill(g)}<small>${pc(g[2])}</small></span>` : `<span class="sf-g"><small>-</small></span>`;
+  const gr = (g, q) => g ? `<span class="sf-g">${gradePill(g)}<small>${pc(g[2])}</small></span>` : `<span class="sf-g"><small>${q && !bagBlank(q) ? "+" + echoLv(q) : "-"}</small></span>`;
   // an echo row opens to its full stats (dimmed: substats the resonator on that side doesn't use); open rows stay open
   const WT = {}, wantOf = X => !X ? null : WT[X.key] !== undefined ? WT[X.key] : (WT[X.key] = (() => { try { return echoWants(X.I, X.b); } catch (e) { return null; } })());
   const CHEV = '<svg class="sf-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
@@ -7726,7 +7767,7 @@ function renderFind() {
   const side = (y, k) => { const [c, t] = dl(y.d), d0 = det(y.give, y.X, k + "|out"), d1 = det(y.get, y.X, k + "|in");
     return `<div class="sf-side">
       <div class="sf-who">${avatar(avName(y.X.I), y.X.I.q)}<span class="sf-nm"><b>${esc(y.X.I.name)}</b><small data-tip="Their build's usefulness: the average of their five echo grades">Build ${pc(y.X.use)} &rarr; ${pc(y.u)}</small></span><span class="sf-d ${c}">${t}</span></div>
-      <div class="sf-ec out"${d0[0]}>${ic(y.give)}<span class="sf-en"><small>Gives</small><b>${en(y.give)}</b></span>${gr(y.g0)}${d0[1]}</div>${d0[2]}
+      <div class="sf-ec out"${d0[0]}>${ic(y.give)}<span class="sf-en"><small>Gives</small><b>${en(y.give)}</b></span>${gr(y.g0, y.give)}${d0[1]}</div>${d0[2]}
       <div class="sf-ec in"${d1[0]}>${ic(y.get)}<span class="sf-en"><small>Gets</small><b>${en(y.get)}</b></span>${gr(y.g1)}${d1[1]}</div>${d1[2]}</div>`; };
   // a bag move: the resonator on the left, the bag on the right (it gives the echo and gets back the one it replaces)
   const bagCard = (x, a, tt) => { const k = sfMoveId(x), b0 = det(a.get, null, k + "|1|out"), b1 = det(a.give, null, k + "|1|in");
@@ -7959,6 +8000,9 @@ const bag = { sel: 0 };
 const BAG_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M4 8.9V3.1Q4 1.7 5.4 1.7H9.6V8.9ZM20 8.9V3.1Q20 1.7 18.6 1.7H14.4V8.9ZM10.2 8.9V1.5Q10.2 .6 11.1 .6H12.9Q13.8 .6 13.8 1.5V8.9ZM12 2.6Q12.42 6.6 12 8.3Q11.58 6.6 12 2.6ZM4 9.6H20V21.2Q20 22.6 18.6 22.6H5.4Q4 22.6 4 21.2ZM12 10.2Q12.45 12.75 13.9 13.2Q12.45 13.65 12 21.8Q11.55 13.65 10.1 13.2Q11.55 12.75 12 10.2ZM8 10.3Q8.36 12.84 9.85 13.2Q8.36 13.56 8 17.3Q7.64 13.56 6.15 13.2Q7.64 12.84 8 10.3ZM16 10.3Q16.36 12.84 17.85 13.2Q16.36 13.56 16 17.3Q15.64 13.56 14.15 13.2Q15.64 12.84 16 10.3ZM3.4 4.6L1.7 5.6Q1 6 1 6.8V17.5Q1 18.3 1.7 18.7L3.4 19.8ZM20.6 4.6L22.3 5.6Q23 6 23 6.8V17.5Q23 18.3 22.3 18.7L20.6 19.8Z"/></svg>';
 $("ecBagBtn").querySelector(".ec-bag-i").innerHTML = BAG_SVG;
 const bagBlank = q => !q || (!q.echo && !(q.subs || []).some(s => s.k));
+// a slot any levelled echo improves: empty, or an echo below +5, which has no substats yet. (One at +5 or more with none
+// entered is unknown, not worse)
+const bagRaw = q => bagBlank(q) || (echoLv(q) < 5 && !(q.subs || []).some(s => s.k && parseFloat(s.v) > 0));
 const gradeOf = s => { const g = ECHO_GRADES.find(t => s >= t[0] - 1e-9); return [g[1], g[2], s]; };
 const gradeCut = n => ECHO_GRADES.find(t => t[1] === n)[0];
 // a grade score as a whole %, rounded down so it always matches its grade (41.6% is Usable, so "41%", not "42%")
@@ -8014,8 +8058,8 @@ function buildCtx() {
   });
   return B;
 }
-// the builds with at least one graded echo: the Swap Finder's moves (and Home's) leave empty build cards alone
-function gradedCtx() { const B0 = buildCtx(), B = {}; Object.keys(B0).forEach(k => { if (B0[k].GR.some(g => g)) B[k] = B0[k]; }); return B; }
+// the builds with at least one graded or unlevelled echo: the Swap Finder's moves (and Home's) leave empty build cards alone
+function gradedCtx() { const B0 = buildCtx(), B = {}; Object.keys(B0).forEach(k => { if (B0[k].GR.some(g => g) || B0[k].b.echoes.some(q => !bagBlank(q) && bagRaw(q))) B[k] = B0[k]; }); return B; }
 // is an echo's main stat one recommended for them at its cost (no guide: any)
 const mainFits = (x, q, out) => { const r = okMains(x.I.name, x.I.el, +q.cost, x.P, num(x.kit && x.kit.er, 0), out); return !r.length || r.includes(q.main); };
 // a change keeps every Sonata bonus the build had (the same echo twice counts once)
@@ -8053,7 +8097,7 @@ function bagMoves(B) {
       const x = f.x;
       x.b.echoes.forEach((o, i) => {
         if (i === 0 || +o.cost !== +q.cost || !mainFits(x, q, o)) return;
-        const g0 = x.GR[i]; if (!g0 && !bagBlank(o)) return;
+        const g0 = x.GR[i]; if (!g0 && !bagRaw(o)) return;
         const est = (f.s - (g0 ? g0[2] : 0)) / 5; if (est <= 0.002) return;
         const nE = x.b.echoes.slice(); nE[i] = q;
         if (!sfKeeps(x.b.echoes, nE) || !sfNoDup(x.b.echoes, nE)) return;
@@ -8152,7 +8196,22 @@ function renderBag() {
   const setLabel = ([s, pc]) => [s, s + (pc === 3 ? " (3-piece)" : pc === 1 ? " (1-piece)" : "")];
   const setOpts = [["", "No set"], ...SONATAS.filter(([s]) => !x || !(x.s || []).length || x.s.includes(s) || s === e.set).map(setLabel)];
   const rar = f ? rarChipFor(e, echoWants(f.x.I, f.x.b), f.x.I.name) : echoRarity(e) ? rarChip(echoRarity(e)) : "";
-  const fits = F[n].filter(y => y.set).slice(0, 6).map(y => `<span class="bg-fit${y.ok ? "" : " off"}"${y.ok ? "" : ` data-tip="${esc(`${STAT_LABEL[e.main] || "Its main stat"} isn't a main stat recommended for ${y.x.I.name} on a ${e.cost}-cost echo.`)}"`}>${avatar(avName(y.x.I), y.x.I.q)}<b>${esc(y.x.I.name)}</b>${gradePill(gradeOf(y.s))}<small>${gPct(y.s)}%</small></span>`).join("");
+  // against what they wear now: the same echo when they have it, otherwise an empty or unlevelled slot of that cost, then
+  // the weakest echo of it (not the main echo, unless that slot is empty)
+  const vsWorn = y => {
+    if (!y.main) return "";
+    const W = y.x.b.echoes, GR = y.x.GR, C = W.map((o, i) => ({ o, i, g: GR[i] })).filter(c => +c.o.cost === +e.cost);
+    const rest = C.filter(c => c.i || bagBlank(c.o)), c = (e.echo && C.find(c => c.o.echo === e.echo)) || rest.find(c => bagBlank(c.o)) || rest.find(c => !c.g && bagRaw(c.o))
+      || rest.filter(c => c.g).sort((p, q) => p.g[2] - q.g[2])[0] || rest[0];
+    if (!c) return "";
+    const up = t => `<span class="bg-vs up">${ICON_UP}<span>${t}</span></span>`, lv = echoLv(c.o), at = lv < 25 ? ", +" + lv : "", wn = `<b>${esc(c.o.echo || "echo")}</b>`;
+    if (!c.g) return bagBlank(c.o) ? up(`Fills their empty ${e.cost}-cost slot`) : bagRaw(c.o) ? up(`Better than their ${wn} (not levelled, +${lv})`)
+      : `<span class="bg-vs keep"><span>Their ${wn} has no substats entered, so it can't be compared</span></span>`;
+    const d = y.s - c.g[2], gp = `${c.g[0]} ${gPct(c.g[2])}%${at}`;
+    if (d > .01) return up(`Better than their ${wn} (${gp})`);
+    return d < -.01 ? `<span class="bg-vs keep"><span>Their ${wn} is better${echoLv(e) < lv ? ` while this one is +${echoLv(e)}` : ""} (${gp})</span></span>` : `<span class="bg-vs"><span>About the same as their ${wn} (${gp})</span></span>`;
+  };
+  const fits = F[n].filter(y => y.set).slice(0, 6).map(y => `<div class="bg-fr"><span class="bg-fit${y.ok ? "" : " off"}"${y.ok ? "" : ` data-tip="${esc(`${STAT_LABEL[e.main] || "Its main stat"} isn't a main stat recommended for ${y.x.I.name} on a ${e.cost}-cost echo.`)}"`}>${avatar(avName(y.x.I), y.x.I.q)}<b>${esc(y.x.I.name)}</b>${gradePill(gradeOf(y.s))}<small>${gPct(y.s)}%</small></span>${vsWorn(y)}</div>`).join("");
   const D = bagDups(n);
   box.innerHTML = head + `<div class="bd-slots">${slots}</div>
     ${D.length ? `<p class="note warn bg-dup" style="margin:0 0 12px">${esc(dupText(D, x))}</p>` : ""}
@@ -8175,7 +8234,7 @@ function renderBag() {
         <h3 class="bd-subh" style="margin-top:16px">Substats${f ? gradePill(gradeOf(f.s), on(f)) : ""}${rar}</h3>
         ${e.subs.map((s, j) => j >= subCap(e) ? `<div class="erow"><div class="sub-lock">${LOCK_SVG}<span>Unlocks at +${(j + 1) * 5}</span></div></div>`
           : `<div class="erow">${gSel(`${p}.subs.${j}.k`, subOptsFor(e, j), s.k, { search: true })}${gSel(`${p}.subs.${j}.v`, rollOpts(s.k, s.v), s.v === "" || s.v == null ? "" : String(num(s.v)))}</div>`).join("")}
-        ${fits ? `<h3 class="hq" style="margin-top:16px">Suits${qi("Who could wear this echo, best first: resonators whose build has a bonus of its Sonata set or whose build guide lists it, and whose recommended main stats at this cost include its main stat. The grade is how close its substats come to the best five substats for them.\n\nResonators who don't use its Sonata set aren't listed. Dimmed (only when fewer than six fit): its main stat isn't one recommended for them.")}</h3><div class="bg-fits">${fits}</div>` : ""}
+        ${fits ? `<h3 class="hq" style="margin-top:16px">Suits${qi("Who could wear this echo, best first: resonators whose build has a bonus of its Sonata set or whose build guide lists it, and whose recommended main stats at this cost include its main stat. The grade is how close its substats come to the best five substats for them. Next to it: the echo of the same cost they wear now (the same echo when they have it, otherwise an empty or unlevelled slot, then their weakest one), and which is better.\n\nResonators who don't use its Sonata set aren't listed. Dimmed (only when fewer than six fit): its main stat isn't one recommended for them.")}</h3><div class="bg-fits">${fits}</div>` : ""}
       </div>
     </div>`;
 }
@@ -8643,6 +8702,11 @@ const G8_LOGO = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADwAAAA8CAMAAAANI
 // the game's own app icon (48px), for links to the official site
 const WW_LOGO = "data:image/png;base64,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";
 const wwBtn = url => `<a class="g8-btn ww-btn" href="${esc(url)}" target="_blank" rel="noopener"><img src="${WW_LOGO}" alt=""><span>Official Resonator Review</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg></a>`;
+// Prydwen's icon (48px), for the builds copied from its guides
+const PRYD_LOGO = "data:image/png;base64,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";
+const prydBtn = url => `<a class="g8-btn" href="${esc(url)}" target="_blank" rel="noopener"><img src="${PRYD_LOGO}" alt=""><span>Build guide</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg></a>`;
+// the guide a build follows: Prydwen's for the hand-checked ones, game8's for the rest
+const guideBtn = c => !c ? "" : c.src ? prydBtn(c.src) : c.id ? g8Btn(c.id) : "";
 const g8Btn = id => `<a class="g8-btn" href="${esc(g8Url(id))}" target="_blank" rel="noopener"><img src="${G8_LOGO}" alt=""><span>Build guide</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg></a>`;
 const setIconSrc = n => (n && DATA && DATA.sonata && DATA.sonata[nameKey(n)]) || "";
 // element and weapon type icons (Fusion, Rectifier...), saved with the upcoming characters
@@ -8731,13 +8795,13 @@ const G8 = () => (DATA && DATA.g8) || null;
 // total, crit: show the crit goals even for a healer,
 // erWhy: why that Energy Regen goal
 const G8_FIX = {
-  mornye: { subs: [["Energy Regen", 5], ["Resonance Liberation DMG", 4], ["CRIT DMG", 3.5], ["DEF%", 3], ["CRIT Rate", 2.5], ["ATK%", 2], ["Flat DEF", 1.5], ["Flat ATK", 1]],
+  mornye: { src: "https://www.prydwen.gg/wuthering-waves/characters/mornye", subs: [["Energy Regen", 5], ["Resonance Liberation DMG", 4], ["CRIT DMG", 3.5], ["DEF%", 3], ["CRIT Rate", 2.5], ["ATK%", 2], ["Flat DEF", 1.5], ["Flat ATK", 1]],
     mains: [["defP", "heal"], ["er"], ["defP"]],
     er: 240, goals: { hp: 15000, atk: 1000, def: 3000, cr: 20, cd: 220 }, cap: { cr: 20 }, crit: true,
     erWhy: "240% on the Attributes screen: her echo and passive add about 20% in combat, for the 260% her passive needs. Every 1% over 100% gives her Liberation 0.5% Crit Rate and 1% Crit DMG, so Energy Regen is her best substat up to there." },
   // Iuno (prydwen.gg, build and calcs from 3.6, checked 12 Nov 2026): Energy Regen first until 120-130% as Sub-DPS, then crit;
   // Crown of Valor 3-pc goes with any of four 2-pc sets; weapons in their damage order (Pulsation Bracer is the best one that's always available)
-  iuno: { subs: [["Energy Regen", 3.5], ["CRIT Rate", 3], ["CRIT DMG", 3], ["Resonance Liberation DMG", 2], ["ATK%", 1.8], ["Flat ATK", 1]],
+  iuno: { src: "https://www.prydwen.gg/wuthering-waves/characters/iuno", subs: [["Energy Regen", 3.5], ["CRIT Rate", 3], ["CRIT DMG", 3], ["Resonance Liberation DMG", 2], ["ATK%", 1.8], ["Flat ATK", 1]],
     mains: [["cr", "cd"], ["el", "atkP"], ["atkP"]],
     er: 125, goals: { hp: 15000, atk: 1800, def: 1100, cr: 70, cd: 240 },
     erWhy: "120-130% as Sub-DPS, so her Liberation is up every rotation (worked out in a team with Augusta). As Main DPS she needs no extra Energy Regen.",
@@ -8803,7 +8867,7 @@ function g8Build(n) {
   const mains = (c.mains || []).length === 3 ? c.mains.map(g => [].concat(g || []).filter(Boolean)) : null;
   const one = mains && mains[2][0];
   const scale = one === "hpP" ? "hp" : one === "defP" ? "def" : one === "atkP" ? "atk" : "";
-  return { w, mains, scale, wpn: c.wpn || [], er: g8Er(n), id: c.id, goals: c.goals || {}, cap: c.cap || {}, crit: !!c.crit, erWhy: c.erWhy || "" };
+  return { w, mains, scale, wpn: c.wpn || [], er: g8Er(n), id: c.id, src: c.src || "", goals: c.goals || {}, cap: c.cap || {}, crit: !!c.crit, erWhy: c.erWhy || "" };
 }
 // saved kits: an Energy Regen goal that was never changed follows the build guide (or goes, when it gives none)
 const followG8 = () => Object.keys(EC.kits).forEach(k => {
@@ -8871,6 +8935,8 @@ function wFree(w, n) {
   const H = wHolders(), k = nameKey(w), hn = wHolderKey(n);
   return (_wCnt[k] || 0) > (H[k] || []).filter(x => wHolderKey(x) !== hn).length;
 }
+// why weapon w can't go on resonator n: nobody has it, or every copy is on someone else
+function wMissing(w, n) { const u = wUsers(w, n); return u.length && (_wCnt[nameKey(w)] || 0) > 0 ? "used by " + u[0] : "not owned"; }
 function recWeapons(n, opts) {
   const m = {}, find = w => (opts.find(o => o[0] && nameKey(o[0]) === nameKey(w)) || [])[0];
   const sig = ownWeapon(n), c = g8Char(n), g = (c && c.wpn) || [];
@@ -8889,7 +8955,7 @@ function focusSteps(f, B, TD) {
   const Q = f.Q, good = gradeCut("Good") - 1e-9;
   if (Q.wBest) S.push([`Equip ${esc(Q.wBest.n)}`, `You own it${DOT}${wSwitchWhy(Q)}`]);
   const mv = bagInfo().moves.find(m => m.s[0].X.key === k), y = mv && mv.s[0];
-  if (y) S.push([`Equip ${esc(y.get.echo || "an echo")} from your Bag`, `${y.g0 ? y.g0[0] : "Empty slot"} to ${y.g1 ? y.g1[0] : "graded"}${y.give && y.give.echo ? DOT + "in place of " + esc(y.give.echo) : ""}`]);
+  if (y) S.push([`Equip ${esc(y.get.echo || "an echo")} from your Bag`, `${y.g0 ? y.g0[0] : y.give && y.give.echo ? "Not levelled" : "Empty slot"} to ${y.g1 ? y.g1[0] : "graded"}${y.give && y.give.echo ? DOT + "in place of " + esc(y.give.echo) : ""}`]);
   const empty = x.b.echoes.filter((q, i) => bagBlank(q) && !(y && y.i === i)).length;
   if (empty) S.push([`Fill ${empty} empty echo slot${empty === 1 ? "" : "s"}`, "Any echo of the right cost beats an empty slot"]);
   x.b.echoes.map((q, i) => ({ q, i, g: x.GR[i] })).filter(z => z.g && z.g[2] < good && !(y && y.i === z.i)).sort((a, c) => a.g[2] - c.g[2]).slice(0, 2)
@@ -9163,7 +9229,10 @@ const nodeOn = (b, id) => !(b.locked || []).includes(id);
 // the game's skill tree pictures: [path, name] x 11 = Normal Attack, Resonance Skill, Forte Circuit, Liberation, Intro, Inherent 1, Inherent 2, Outro, Tune Break, stat A, stat B
 const forteOf = name => { const F = ((DATA && DATA.forte) || {})[nameKey(name)]; return Array.isArray(F) && F.length >= 11 ? F : null; };
 // a white game icon drawn in the current colour (so it follows the theme)
-const forteIc = (F, j) => F && F[j] && F[j][0] ? `<img class="fi" src="official/forte/${esc(String(F[j][0]).split("/").pop())}.png" alt="" draggable="false">` : "";
+const forteSrc = (F, j) => F && F[j] && F[j][0] ? "official/forte/" + String(F[j][0]).split("/").pop() + ".png" : "";
+// the game's picture of a resonator's Resonance Chain node i (0 to 5)
+const chainSrc = (n, i) => { const A = ((DATA && DATA.chainIcons) || {})[nameKey(n)]; return Array.isArray(A) && A[i] ? "official/forte/" + String(A[i]).split("/").pop() + ".png" : ""; };
+const forteIc = (F, j) => { const p = forteSrc(F, j); return p ? `<img class="fi" src="${esc(p)}" alt="" draggable="false">` : ""; };
 const treeShort = l => l.replace(/ DMG Bonus$/, " DMG").replace(/^Healing Bonus$/, "Healing");
 function treeVec(name, b) {
   const T = treeOf(name), v = {};
@@ -9459,12 +9528,59 @@ function weaponSwitch(Wl, G) {
 }
 const STAR_G = String.fromCharCode(9733);
 const pctS = x => (x >= 0 ? "+" : "") + (x * 100).toFixed(1) + "%";
+// what's finished on a build, for the Recommendations checklist and the tick in Collection. sets: the best-rated Sonata
+// sets with their main echo worn (null when the guide has none), wpn: the equipped weapon when it's first in the guide's
+// ranking, skills: every skill the guide rates at Lv 10 and the whole tree unlocked, eGood: echoes Good or better
+const CK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5.5 12.5 4.2 4.2 8.8-9.4"/></svg>';
+function buildStatus(name, b, kit, P, I) {
+  const G = g8Build(name), out = { sets: null, wpn: "", wBest: "", skills: false, skLeft: 0, nodes: 0, eN: b.echoes.length, eGood: 0, lv: false, all: false };
+  const GS = ((g8Char(name) || {}).sets || []).filter(o => (o.p || []).length).slice(0, 6);
+  if (GS.length) {
+    const cnt = {}; b.echoes.forEach(q => { if (q.set) cnt[nameKey(q.set)] = (cnt[nameKey(q.set)] || 0) + 1; });
+    const cur = GS.findIndex(o => o.p.every(([n, pc]) => (cnt[nameKey(n)] || 0) >= pc));
+    const top = cur >= 0 && !GS.some(o => (o.r || 0) > (GS[cur].r || 0)), e = cur >= 0 && GS[cur].e;
+    out.sets = top && (!e || b.echoes.some(q => q.echo && nameKey(q.echo) === nameKey(e))) ? GS[cur].p.map(([n, pc]) => `${pc}pc ${n}`).join(" + ") : "";
+  }
+  try {
+    const Wl = adviseWeapons(name, b, kit, P, I), curW = Wl.find(x => x.cur), ranked = G ? Wl.filter(x => x.g8r >= 0) : Wl;
+    const top = G && ranked.length ? Wl.find(x => x.g8r === 0) : Wl[0];
+    if (top) out.wBest = top.n;
+    if (curW && (G && ranked.length ? curW.g8r === 0 : curW === Wl[0])) out.wpn = curW.n;
+  } catch (e) { }
+  const SP = ((g8Char(name) || {}).skills) || {}, TRa = treeOf(name);
+  out.nodes = [0, 1].filter(u => !nodeOn(b, "forte" + u)).length + (TRa ? Object.keys(TREE_COL).reduce((a, k) => a + [0, 1].filter(u => !nodeOn(b, k + u)).length, 0) : 0);
+  out.skLeft = SKILLS.filter(([k]) => SP[k] && Math.min(10, +(b.skills || {})[k] || 10) < 10).length;
+  out.skills = !out.nodes && !out.skLeft;
+  try { const cut = gradeCut("Good") - 1e-9; out.eGood = adviseEchoes(name, b, kit, P).filter(x => x.e.subs.some(q => q.k && parseFloat(q.v) > 0) && x.score >= cut).length; } catch (e) { }
+  out.lv = lvParse(b.lv).lv >= 90 && (!b.wpn || lvParse(b.wlv).lv >= 90);
+  out.all = out.sets !== "" && !!out.wpn && out.skills && out.eN >= 5 && out.eGood >= out.eN && out.lv;
+  return out;
+}
+// the same for a saved build by its key, worked out again only when the build changes (Collection draws them all)
+const bstMemo = new Map();
+function buildStatusOf(k) {
+  const b = BUILDS[k]; if (!b || !Array.isArray(b.echoes) || b.echoes.length < 5) return null;
+  const mk = JSON.stringify(b) + "|" + !!(G8() && G8().chars), m = bstMemo.get(k);
+  if (m && m.mk === mk) return m.v;
+  let v = null;
+  try {
+    const I = buildInfoFor(k, b), kit = Object.assign({}, EC.kits[nameKey(I.name)] || defaultKit(I.name), { el: I.el }), P = bParts(I.name, b, kit, I.wr);
+    if (P.base > 0) v = buildStatus(I.name, b, kit, P, I);
+  } catch (e) { }
+  bstMemo.set(k, { mk, v }); return v;
+}
 function renderAdvice() {
   const box = $("bdAdvice"); if (!box || !bld.b) return;
+  // a checklist item jumps to its part, below the sticky bars
+  if (!box.dataset.go) { box.dataset.go = 1; box.addEventListener("click", e => {
+    const t = e.target.closest("[data-go]"), h = t && box.querySelector(`[data-sec="${t.dataset.go}"]`); if (!h) return;
+    const j = document.querySelector("nav.jump");
+    window.scrollTo({ top: Math.max(0, h.getBoundingClientRect().top + scrollY - jumpTop() - ((j && j.offsetHeight) || 0) - 22), behavior: REDUCED ? "auto" : "smooth" });
+  }); }
   const b = bld.b, I = buildInfo(), name = I.name, key = nameKey(name);
   const kit = Object.assign({}, EC.kits[key] || defaultKit(name), { el: I.el });
   const d = defaultKit(name), mE = snapMotion(box), G = g8Build(name);
-  const head = G ? `<div class="panel-head"><h2 class="hq">Recommendations${qi(`Follows ${name}'s recommended build: substat priority (the stars), the main stat for each echo cost, the weapon ranking${G.er ? " and the " + G.er + "% Energy Regen goal" : ""}.\n\nUses the stats you typed into Stats when there are any. Otherwise they're worked out from the weapon and echoes, without skill-tree stat bonuses.`)}</h2>${G.id ? g8Btn(G.id) : ""}</div>`
+  const head = G ? `<div class="panel-head"><h2 class="hq">Recommendations${qi(`Follows ${name}'s recommended build: substat priority (the stars), the main stat for each echo cost, the weapon ranking${G.er ? " and the " + G.er + "% Energy Regen goal" : ""}.\n\nUses the stats you typed into Stats when there are any. Otherwise they're worked out from the weapon and echoes, without skill-tree stat bonuses.`)}</h2>${G.id ? guideBtn(G) : ""}</div>`
     : `<div class="panel-head"><h2 class="hq">Recommendations${qi(`Estimates from a damage formula: ${SCALE_LABEL[kit.stat]} x (1 + DMG Bonus) x average crit${kit.role === "heal" ? " (healing for healers)" : ""}, with ${name}'s attack-type split from the Echo Swap Checker.\n\n`
     + `Uses the stats you typed into Stats when there are any (most exact). Otherwise they're worked out from the weapon and echoes, without skill-tree stat bonuses.\n\nNot counted: weapon and Sonata effects with a condition (they're listed), and buffs from teammates.`)}</h2></div>`;
   if (!d.known && !EC.kits[key]) { box.innerHTML = head + `<p class="note" style="margin:0">There's no kit data for ${esc(name)} yet, so their stats can't be judged.</p>`; return; }
@@ -9484,10 +9600,12 @@ function renderAdvice() {
   const R0 = b.stats || {}, typed = k => R0[k] !== "" && R0[k] != null && isFinite(parseFloat(R0[k])) ? parseFloat(R0[k]) : null;
   const CS = calcStats(name, b, I.wr, I.el), flatNow = k => typed(k) != null ? typed(k) : +CS[k] || 0;
   const r1 = v => Math.round(v * 10) / 10;
+  let gN = 0, gM = 0;   // goals with a target, and how many are met
   const gTile = (l, v, goal, from, pct, tip, warn) => {
     const fm = x => pct ? r1(x) + "%" : fmt(Math.round(x));
     if (!goal) return `<div class="tile goal"><span class="l">${l}${tip ? qi(tip) : ""}</span><span class="v">${fm(v)}</span>`
       + `<span class="s${warn ? " t-bad" : ""}">${warn || "No set target"}</span></div>`;
+    gN++; if (!warn && v >= goal - .05) gM++;
     const f = Math.max(0, Math.min(1, (v - from) / (goal - from))), t = warn ? "bad" : v >= goal - .05 ? "good" : f >= .75 ? "mid" : "bad";
     return `<div class="tile goal"><span class="l">${l}${tip ? qi(tip) : ""}</span><span class="v">${fm(v)}</span>`
       + `<div class="adv-bar ${t}"><i style="width:${(f * 100).toFixed(1)}%"></i></div>`
@@ -9559,8 +9677,8 @@ function renderAdvice() {
   };
   const echoQi = G ? `Each bar is how close an echo's substats come to the best five for ${name} in their substat priority (${Object.keys(G.w).filter(k => ROLLS[k]).map(k => subLabel(k) + " " + STAR_G.repeat(G.w[k])).join(", ")}). A 3-star stat counts three times a 1-star one, and higher rolls count more.${num(kit.er, 0) ? `\n\nEnergy Regen only counts up to ${num(kit.er, 0)}%: an Energy Regen roll you could lose without dropping under that counts as a dead stat.` : ""}\n\nThe line at the top grades all of them together (the average of their %), with the same grades as the echo cards: Divine 80%+, Godly 65%+, Great 55%+, Good 42%+, Usable 30%+, below that Fodder.\n\nThe worst echo always gets a tip, even when everything is good: that's where min-maxing pays off most.`
     : null;
-  const goalHtml = goalT.length ? `<h3 class="hq">Stat goals${qi(`What ${name} has now against the targets in ${src}. Uses the stats you typed into Stats when there are any, otherwise the worked-out ones.`)}</h3><div class="tiles goals">${goalT.join("")}</div>` : "";
-  const echoHtml = goalHtml + `<h3 class="hq">Echoes${qi(echoQi || `Each bar is how close an echo's substats come to the best five ${name} could have on it (100% = five top rolls of their most useful stats). "Worth" is how much ${kit.role === "heal" ? "healing" : "damage"} its substats add.\n\nThe line at the top grades all of them together (the average of their %), with the same grades as the echo cards: Divine 80%+, Godly 65%+, Great 55%+, Good 42%+, Usable 30%+, below that Fodder.\n\nThe worst echo always gets a tip, even when everything is good: that's where min-maxing pays off most.`)}</h3>
+  const goalHtml = goalT.length ? `<h3 class="hq" data-sec="goals">Stat goals${qi(`What ${name} has now against the targets in ${src}. Uses the stats you typed into Stats when there are any, otherwise the worked-out ones.`)}</h3><div class="tiles goals">${goalT.join("")}</div>` : "";
+  const echoHtml = goalHtml + `<h3 class="hq" data-sec="echoes">Echoes${qi(echoQi || `Each bar is how close an echo's substats come to the best five ${name} could have on it (100% = five top rolls of their most useful stats). "Worth" is how much ${kit.role === "heal" ? "healing" : "damage"} its substats add.\n\nThe line at the top grades all of them together (the average of their %), with the same grades as the echo cards: Divine 80%+, Godly 65%+, Great 55%+, Good 42%+, Usable 30%+, below that Fodder.\n\nThe worst echo always gets a tip, even when everything is good: that's where min-maxing pays off most.`)}</h3>
     ${lead}${tips.map(([c, t]) => `<p class="note ${c === "warn" ? "warn" : c === "lv" ? "adv-lv" : ""}" style="margin:0 0 8px">${c === "lv" ? ICON_UP + "<span>" + t + "</span>" : t}</p>`).join("")}
     ${withSubs.length ? `<div class="adv-echoes">${sorted.map(rowHtml).join("")}</div>` : ""}`;
   // ---- Sonata sets: the guide's set combinations (best first) against what this card wears, and the main echo that goes with them
@@ -9586,7 +9704,7 @@ function renderAdvice() {
       const tag = j === cur ? `<span class="adv-tag">On this card</span>` : `<span class="adv-tag dim">${o.r >= 3 ? "Best" : o.r === 2 ? "Good" : "Alt"}</span>`;
       return `<div class="ss-row${j === cur ? " cur" : ""}"><span class="wl-rank${j === 0 ? " top" : ""}">${j + 1}</span><span class="ss-sets">${sets}</span>${me}${tag}</div>`;
     };
-    setHtml = `<h3 class="hq" style="margin-top:28px">Sonata sets${qi(`The Sonata set combinations recommended for ${name}, best first, with the main echo that goes with them when there is one. The one this card wears is highlighted.`)}</h3>
+    setHtml = `<h3 class="hq" data-sec="sets" style="margin-top:28px">Sonata sets${qi(`The Sonata set combinations recommended for ${name}, best first, with the main echo that goes with them when there is one. The one this card wears is highlighted.`)}</h3>
       ${sLead}<div class="ss-list">${GS.map(row).join("")}</div>`;
   }
   // ---- weapon
@@ -9600,7 +9718,7 @@ function renderAdvice() {
     if (weaponSwitch(Wl, G)) wLead = `<p class="adv-lead"><b class="t-good">Use ${esc(bestOwned.n)}</b> (R${bestOwned.r}): it's the ${pos(bestOwned)} for ${name}${curW.g8r >= 0 ? `, above ${esc(curW.n)} (${pos(curW)})` : `; ${esc(curW.n)} isn't a recommended one`}.</p>`;
     else if (curW.g8r >= 0) wLead = `<p class="adv-lead"><b class="t-good">${esc(curW.n)} is the best weapon you own for ${name}</b>: the ${pos(curW)}.</p>`;
     else wLead = `<p class="adv-lead"><b class="t-bad">None of your weapons are recommended for ${name}.</b></p>`;
-    if (top && !top.own) wLead += `<p class="note" style="margin:-4px 0 12px">The top pick is ${esc(top.n)}${top.sig ? `, made for ${name}` : ""} (you don't have it).</p>`;
+    if (top && !top.own) wLead += `<p class="note" style="margin:-4px 0 12px">The top pick is ${esc(top.n)}${top.sig ? `, made for ${name}` : ""} (${esc(wMissing(top.n, name))}).</p>`;
   }
   else {
     const bestOwned = Wl.find(x => x.own);
@@ -9611,7 +9729,7 @@ function renderAdvice() {
     else if (weaponSwitch(Wl, G)) wLead = `<p class="adv-lead"><b class="t-good">Use ${esc(bestOwned.n)}</b> (R${bestOwned.r}): about ${pctS(bestOwned.gain)} ${noun} over ${esc(curW.n)}${bestOwned.W.cond.length || curW.W.cond.length ? ", before effects with a condition" : ""}.</p>`;
     else wLead = `<p class="adv-lead"><b class="t-good">${esc(curW.n)} is the best weapon you own for ${name}</b>${Wl.length > 1 ? "" : ""}.</p>`;
     const sig = Wl.find(x => x.sig && !x.own);
-    if (sig) wLead += `<p class="note" style="margin:-4px 0 12px">${esc(sig.n)}, the weapon ${name}'s builds use, would be ${pctS(sig.gain)} at R1 (you don't have it)${sig.W.cond.length ? ", before its effects with a condition, which usually make it better still" : ""}.</p>`;
+    if (sig) wLead += `<p class="note" style="margin:-4px 0 12px">${esc(sig.n)}, the weapon ${name}'s builds use, would be ${pctS(sig.gain)} at R1 (${esc(wMissing(sig.n, name))})${sig.W.cond.length ? ", before its effects with a condition, which usually make it better still" : ""}.</p>`;
   }
   // one row per weapon: the guide's rank first, then the weapon with its tags under the name, its 2nd stat and the
   // difference against the equipped one
@@ -9620,7 +9738,7 @@ function renderAdvice() {
     const tip = `${x.n} R${x.r}: ${x.W.st && x.W.sv ? x.W.st.replace(/\.$/, "") + " " + x.W.sv + "%" : "no 2nd stat"}${x.W.atk ? ", Base ATK " + x.W.atk : ""}.`
       + (x.W.plain.length ? `\n\nCounted: ${x.W.plain.join(" ")}` : "") + (x.W.cond.length ? `\n\nNot counted (has a condition): ${x.W.cond.join(" ")}` : "");
     const tags = (x.sig ? `<span class="adv-tag">Their pick</span>` : "") + (x.cur ? `<span class="adv-tag">Equipped</span>` : "")
-      + (x.own ? `<span class="adv-tag dim">R${x.r}</span>` : `<span class="adv-tag dim">Not owned</span>`);
+      + (x.own ? `<span class="adv-tag dim">R${x.r}</span>` : `<span class="adv-tag dim">${esc(wMissing(x.n, name).replace(/^./, c => c.toUpperCase()))}</span>`);
     const gain = x.cur ? `<span class="muted">&ndash;</span>` : `<span class="${G ? "muted" : x.gain > .005 ? "t-good" : x.gain < -.005 ? "t-bad" : "muted"}">${pctS(x.gain)}</span>`;
     return `<div class="wl-row${x.cur ? " cur" : ""}${x.own ? "" : " off"}">
       ${G ? `<span class="wl-rank${x.g8r === 0 ? " top" : ""}">${x.g8r >= 0 ? x.g8r + 1 : ""}</span>` : ""}
@@ -9631,7 +9749,7 @@ function renderAdvice() {
   const wQi = G ? `The recommended weapons for ${name}, best first (their own weapon at the top), then the other weapons you own. The best one you own is the one to use. The % on the right is ${kit.role === "heal" ? "healing" : "damage"} compared with the equipped weapon, from Base ATK, the 2nd stat and effects without a condition. The ranking also counts effects that need a condition, so a top pick can show lower here than it really is. Hover a weapon's "?" for its stats and effects.` : null;
   const ranked = G ? Wl.filter(x => x.g8r >= 0) : Wl, others = G ? Wl.filter(x => x.g8r < 0) : [];
   const wHead = (t, cls) => `<div class="wl-head${cls ? " " + cls : ""}${G ? "" : " norank"}"><span>${t}</span><span class="wl-stat">2nd stat</span><span class="wl-gain">vs equipped</span></div>`;
-  const weaponHtml = `<h3 class="hq" style="margin-top:28px">Weapon${qi(wQi || `Weapons you own that ${name} can equip, at the rank your pulls give them, plus the weapon their builds use. The % is ${kit.role === "heal" ? "healing" : "damage"} compared with the equipped one: Base ATK, the 2nd stat and passive effects without a condition. Hover a weapon's "?" for what was and wasn't counted.`)}</h3>
+  const weaponHtml = `<h3 class="hq" data-sec="weapon" style="margin-top:28px">Weapon${qi(wQi || `Weapons you own that ${name} can equip, at the rank your pulls give them, plus the weapon their builds use. The % is ${kit.role === "heal" ? "healing" : "damage"} compared with the equipped one: Base ATK, the 2nd stat and passive effects without a condition. Hover a weapon's "?" for what was and wasn't counted.`)}</h3>
     ${wLead}${Wl.length ? `<div class="wl${G ? "" : " norank"}">${ranked.length ? wHead(G ? "Recommended" : "Weapon") + ranked.map(wRow).join("") : ""}
       ${others.length ? wHead(others.every(x => x.own) ? "Other weapons you own" : "Other weapons", "sub") + others.map(wRow).join("") : ""}</div>` : ""}`;
   // ---- skills: their guide's levelling priority against the levels on this card
@@ -9644,7 +9762,7 @@ function renderAdvice() {
     const [l, st, lo, hi] = TRa[TREE_COL[k]]; return { l, st, v: u ? +hi : +lo, sk: SKILLS.find(x => x[0] === k)[1] };
   })).sort((a, c) => ((G && G.w[c.st]) || 0) - ((G && G.w[a.st]) || 0) || c.v - a.v));
   const nodeHtml = lockedN.length ? `<p class="adv-lead"${Object.keys(SP).length >= 4 ? ' style="margin-top:14px"' : ""}><b class="t-bad">Unlock</b> ${lockedN.map(n => n.inh ? `<b>${n.l}</b> (on ${n.sk})` : `<b>${n.l} +${n.v}%</b> (above ${n.sk})`).join(lockedN.length > 2 ? ", " : " and ").replace(/, (?=[^,]*$)/, " and ")} on the skill tree: ${lockedI.length ? "one-time unlocks you keep for good" : lockedN.length === 1 ? "a stat bonus you unlock once and keep" : "stat bonuses you unlock once and keep"}.</p>` : "";
-  if (Object.keys(SP).length < 4 && nodeHtml) skillHtml = `<h3 class="hq" style="margin-top:28px">Skill tree</h3>${nodeHtml}`;
+  if (Object.keys(SP).length < 4 && nodeHtml) skillHtml = `<h3 class="hq" data-sec="skills" style="margin-top:28px">Skill tree</h3>${nodeHtml}`;
   if (Object.keys(SP).length >= 4) {
     const rows = SKILLS.filter(([k]) => SP[k]).map(([k, l]) => ({ k, l, st: +SP[k], lv: Math.max(1, Math.min(10, +(b.skills || {})[k] || 10)) }))
       .sort((a, c) => c.st - a.st || SKILLS.findIndex(x => x[0] === a.k) - SKILLS.findIndex(x => x[0] === c.k));
@@ -9654,8 +9772,8 @@ function renderAdvice() {
       : next.length ? `<p class="adv-lead"><b class="t-good">The key skills are maxed.</b> Next up: ${list(next)}.</p>`
       : `<p class="adv-lead"><b class="t-good">Every skill that matters is maxed.</b></p>`;
     const pips = n => `<span class="sk-stars">${STAR_G.repeat(n)}<i>${STAR_G.repeat(5 - n)}</i></span>`;
-    skillHtml = `<h3 class="hq" style="margin-top:28px">Skill levels${qi(`How much each skill is worth levelling for ${name}, from their build guide: 5 stars first, 1 star last. The levels are the ones set on this card under Skills; change them to match the game.`)}</h3>${sLead}
-      <div class="sk-rows">${rows.map(r => `<div class="sk-row"><span class="sk-name">${r.l}</span>${pips(r.st)}<span class="sk-lv ${r.lv >= 10 ? "max" : ""}">Lv ${r.lv}<small>/10</small></span>
+    skillHtml = `<h3 class="hq" data-sec="skills" style="margin-top:28px">Skill levels${qi(`How much each skill is worth levelling for ${name}, from their build guide: 5 stars first, 1 star last. The levels are the ones set on this card under Skills; change them to match the game.`)}</h3>${sLead}
+      <div class="sk-rows">${rows.map(r => `<div class="sk-row"><span class="sk-name">${(p => p ? `<span class="sk-ic">${p}</span>` : "")(forteIc(forteOf(name), SKILLS.findIndex(x => x[0] === r.k)))}${r.l}</span>${pips(r.st)}<span class="sk-lv ${r.lv >= 10 ? "max" : ""}">Lv ${r.lv}<small>/10</small></span>
         <span>${r.lv >= 10 ? `<span class="adv-tag dim">Maxed</span>` : r.st >= 4 ? `<span class="adv-tag bad">Level up</span>` : r.st === 3 ? `<span class="adv-tag">After those</span>` : `<span class="adv-tag dim">Low priority</span>`}</span></div>`).join("")}</div>${nodeHtml}`;
   }
   // ---- levels: a character or weapon under Lv 90 loses more than any echo tuning gets back
@@ -9663,9 +9781,23 @@ function renderAdvice() {
   const less = f => Math.round((1 - f) * 100);
   if (cL.lv < 90) lowL.push(`<b>${esc(name)}</b> (Lv ${cL.txt}, base ${SL} ${less(charLv(b.lv)[kit.stat] || 1)}% lower than at 90)`);
   if (b.wpn && wL.lv < 90) lowL.push(`<b>${esc(b.wpn)}</b> (Lv ${wL.txt}, its ATK ${less(wpnLv(b.wlv).atk)}% and 2nd stat ${less(wpnLv(b.wlv).sub)}% lower)`);
-  const lvHtml = lowL.length ? `<p class="adv-lead adv-lv">${ICON_UP}<span><b class="t-bad">Level up</b> ${lowL.join(" and ")} to 90 first: that's more than any echo tuning gets back.</span></p>` : "";
-  const html = head + (P.real ? "" : `<p class="note" style="margin:-16px 0 16px">Worked out from the card's weapon and echoes. Type ${name}'s stats into Stats above for exact numbers.</p>`) + lvHtml + echoHtml + setHtml + weaponHtml + skillHtml;
-  if (box.dataset.k !== key) { box.dataset.k = key; box.innerHTML = html; popIn(box.querySelectorAll(".adv-echo, .ss-row, .wl-row, .sk-row")); }
+  const lvHtml = lowL.length ? `<p class="adv-lead adv-lv" data-sec="levels">${ICON_UP}<span><b class="t-bad">Level up</b> ${lowL.join(" and ")} to 90 first: that's more than any echo tuning gets back.</span></p>` : "";
+  // the checklist up top: what's done and what's left, in the order the parts sit below. A part that's done and has
+  // nothing more to say (the best sets, the best weapon, maxed skills) goes, and its item says so
+  const st = buildStatus(name, b, kit, P, I);
+  const ckItem = (sec, ok, l, sub, go) => { const t = go ? "button" : "span"; return `<${t}${go ? ` type="button" data-go="${sec}"` : ""} class="adv-ck${ok ? " ok" : ""}"><i>${ok ? CK_SVG : ""}</i><span><b>${l}</b><small>${esc(sub)}</small></span></${t}>`; };
+  const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s"), chk = [];
+  if (lowL.length) chk.push(ckItem("levels", false, "Levels", "Under Lv 90", true));
+  if (gN) chk.push(ckItem("goals", gM >= gN, "Stat goals", gM >= gN ? "All met" : `${gM} of ${gN} met`, true));
+  if (withSubs.length) chk.push(ckItem("echoes", st.eGood >= st.eN, "Echoes", st.eGood >= st.eN ? "All Good or better" : `${st.eGood} of ${st.eN} Good or better`, true));
+  if (st.sets !== null) chk.push(ckItem("sets", !!st.sets, "Sonata sets", st.sets || "Not the best yet", !st.sets));
+  const wSw = weaponSwitch(Wl, G);   // a better one they could wear right now
+  if (curW) chk.push(ckItem("weapon", !!st.wpn, "Weapon", st.wpn || (wSw ? "Switch to " + wSw.n : st.wBest ? `Best is ${st.wBest} (${wMissing(st.wBest, name)})` : "Not the best yet"), !st.wpn));
+  if (skillHtml || st.skills) chk.push(ckItem("skills", st.skills, "Skills", st.skills ? "Maxed, tree unlocked"
+    : [st.skLeft ? plural(st.skLeft, "skill") + " to level" : "", st.nodes ? plural(st.nodes, "node") + " locked" : ""].filter(Boolean).join(", "), !st.skills && !!skillHtml));
+  const chkHtml = chk.length > 1 ? `<div class="adv-chk">${chk.join("")}</div>` : "";
+  const html = head + (P.real ? "" : `<p class="note" style="margin:-16px 0 16px">Worked out from the card's weapon and echoes. Type ${name}'s stats into Stats above for exact numbers.</p>`) + chkHtml + lvHtml + echoHtml + (st.sets ? "" : setHtml) + (st.wpn ? "" : weaponHtml) + (st.skills ? "" : skillHtml);
+  if (box.dataset.k !== key) { box.dataset.k = key; box.innerHTML = html; popIn(box.querySelectorAll(".adv-ck, .adv-echo, .ss-row, .wl-row, .sk-row")); }
   else if (box.innerHTML !== html) { box.innerHTML = html; playMotion(box, mE); }
 }
 function renderBuild() {
@@ -10132,9 +10264,13 @@ async function drawBuild() {
   const want = { art: ART[I.name] || ICONS[I.name], wpn: b.wpn ? ART[b.wpn] || ICONS[b.wpn] : "", el: typeIcon(I.el) };
   [...b.echoes.map(e => e.set), ...sets.map(s => s.n)].forEach(n => { if (n) want["set:" + n] = setIcon(n); });
   b.echoes.forEach(e => { const x = echoByName(e.echo); if (x && x.i) want["echo:" + x.n] = x.i; });
+  const FT = forteOf(I.name); if (FT) for (let j = 0; j < 11; j++) if (j !== 7 && j !== 8) want["fi:" + j] = forteSrc(FT, j);
+  for (let i = 0; i < 6; i++) { const p = chainSrc(I.name, i); if (p) want["fi:c" + i] = p; }
   const got = {};
   await Promise.all(Object.entries(want).map(([k, s]) => cardImage(s).then(r => { got[k] = r; })));
   if (seq !== drawSeq) return;
+  // a skill or chain icon the page may not export yet (the script saves those copies) falls back to the plain node
+  Object.keys(got).forEach(k => { if (k.startsWith("fi:") && !got[k].safe) got[k] = { img: null, safe: true }; });
   bld.safe = Object.values(got).every(r => r.safe);
   $("bdNote").textContent = bld.safe ? "" : "Run the script once more so the pictures are ready for the PNG (it saves a copy the page is allowed to export).";
   const img = k => got[k] && got[k].img;
@@ -10211,11 +10347,29 @@ async function drawBuild() {
   ctx.fillText("Lv. " + I.lv + DOT + I.el + DOT + (I.seq < 0 ? "Not owned" : "S" + I.seq), RX + 68, 124);
   ctx.font = `700 15px ${F}`; ctx.fillStyle = wht(.6); spacing("3px"); right("WUWA COMPANION", W - 36, 58); spacing("0px");
 
-  // ---- stats panel with the sequence nodes down its left side
+  // the game's nodes: unlocked ones white with a dark icon, the others dark and faded
+  const INK = "#17141f";
+  const shape = (cx, y, r, dia) => { if (!dia) { ctx.beginPath(); ctx.arc(cx, y, r, 0, Math.PI * 2); return; }
+    ctx.save(); ctx.translate(cx, y); ctx.rotate(Math.PI / 4); const h = r * .74; rr(ctx, -h, -h, h * 2, h * 2, 5); ctx.restore(); };
+  const icon = (im, cx, y, sz, col, a) => {   // the game's white icon in another colour
+    const t = document.createElement("canvas"), q = t.getContext("2d"); t.width = t.height = 96;
+    drawContain(q, im, 0, 0, 96, 96); q.globalCompositeOperation = "source-in"; q.fillStyle = col; q.fillRect(0, 0, 96, 96);
+    ctx.save(); ctx.globalAlpha = a; ctx.drawImage(t, cx - sz / 2, y - sz / 2, sz, sz); ctx.restore();
+  };
+  const node = (im, cx, y, r, dia, on, sz) => {
+    shape(cx, y, r, dia); ctx.save(); if (on) { ctx.shadowColor = "rgba(255,255,255,.4)"; ctx.shadowBlur = 14; }
+    ctx.fillStyle = on ? "#fff" : "rgba(13,12,19,.6)"; ctx.fill(); ctx.restore();
+    shape(cx, y, r + 4, dia); ctx.strokeStyle = on ? hexA(C, .85) : wht(.25); ctx.lineWidth = 2; ctx.stroke();
+    if (im) icon(im, cx, y, sz, on ? INK : "#fff", on ? .95 : .5);
+    else { ctx.beginPath(); ctx.moveTo(cx, y - 8); ctx.lineTo(cx + 3, y - 3); ctx.lineTo(cx + 8, y); ctx.lineTo(cx + 3, y + 3); ctx.lineTo(cx, y + 8);
+      ctx.lineTo(cx - 3, y + 3); ctx.lineTo(cx - 8, y); ctx.lineTo(cx - 3, y - 3); ctx.closePath(); ctx.fillStyle = on ? INK : wht(.3); ctx.fill(); }
+  };
+  // ---- stats panel with the Resonance Chain down its left side
   const SY = 150, SW = 880, SH = 330;
   glass(RX, SY, SW, SH, 18, "rgba(255,255,255,.07)");
   for (let i = 0; i < 6; i++) {
-    const cy = SY + 40 + i * 50, on = i < I.seq;
+    const cy = SY + 40 + i * 50, on = i < I.seq, ci = img("fi:c" + i);
+    if (ci) { node(ci, RX + 44, cy, 19, false, on, 34); continue; }
     ctx.beginPath(); ctx.arc(RX + 44, cy, 18, 0, Math.PI * 2);
     ctx.fillStyle = on ? hexA(C, .3) : "rgba(13,12,19,.35)"; ctx.fill();
     ctx.strokeStyle = on ? C : wht(.18); ctx.lineWidth = on ? 2 : 1.5; ctx.stroke();
@@ -10248,24 +10402,17 @@ async function drawBuild() {
     if (x + lw + 14 < x + colW - vw - 14) { ctx.fillStyle = wht(.14); ctx.fillRect(x + lw + 14, y - 7, colW - lw - vw - 28, 1); }
   }));
 
-  // ---- skill levels as a little skill tree
+  // ---- skill levels as the game's skill tree, like the one under the card: unlocked nodes white with a dark icon
   const TX = RX + SW + 24, TW = W - 36 - TX;
-  const tree = [["na", "Normal", [196, 286]], ["skill", "Skill", [172, 262]], ["forte", "Forte", [150, 244]], ["lib", "Liberation", [172, 262]], ["intro", "Intro", [196, 286]]];
+  const tree = [["na", "Normal", [196, 282]], ["skill", "Skill", [172, 258]], ["forte", "Forte", [150, 236]], ["lib", "Liberation", [172, 258]], ["intro", "Intro", [196, 282]]];
   tree.forEach(([k, label, ys], i) => {
-    const cx = TX + TW / 10 + i * TW / 5, lv = b.skills[k] || 10, forte = k === "forte";
-    ctx.strokeStyle = wht(.35); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx, ys[0]); ctx.lineTo(cx, 372); ctx.stroke();
-    ys.forEach((y, yi) => {
-      const lit = nodeOn(b, k + (yi ? "0" : "1"));
-      ctx.beginPath();
-      if (forte) { ctx.moveTo(cx, y - 26); ctx.lineTo(cx + 26, y); ctx.lineTo(cx, y + 26); ctx.lineTo(cx - 26, y); ctx.closePath(); }
-      else ctx.arc(cx, y, 21, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(13,12,19,.55)"; ctx.fill(); ctx.strokeStyle = lit ? hexA(C, .9) : wht(.22); ctx.lineWidth = 2; ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(cx, y - 8); ctx.lineTo(cx + 3, y - 3); ctx.lineTo(cx + 8, y); ctx.lineTo(cx + 3, y + 3); ctx.lineTo(cx, y + 8);
-      ctx.lineTo(cx - 3, y + 3); ctx.lineTo(cx - 8, y); ctx.lineTo(cx - 3, y - 3); ctx.closePath(); ctx.fillStyle = lit ? "#fff" : wht(.25); ctx.fill();
-    });
-    ctx.beginPath(); ctx.arc(cx, 372, 7, 0, Math.PI * 2); ctx.fillStyle = C; ctx.fill();
-    ctx.font = `700 19px ${F}`; ctx.fillStyle = lv >= 10 ? "#fff" : wht(.75); center("Lv. " + lv, cx, 414);
-    ctx.font = `500 16px ${F}`; ctx.fillStyle = wht(.7); center(label, cx, 438);
+    const cx = TX + TW / 10 + i * TW / 5, lv = b.skills[k] || 10, forte = k === "forte", SKY = 354, nr = forte ? 24 : 20;
+    const seg = (y0, y1) => { ctx.strokeStyle = wht(.35); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx, y0); ctx.lineTo(cx, y1); ctx.stroke(); };
+    seg(ys[0] + nr + 5, ys[1] - nr - 5); seg(ys[1] + nr + 5, SKY - 35);
+    ys.forEach((y, yi) => node(img("fi:" + (forte ? (yi ? 5 : 6) : 9 + TREE_COL[k])), cx, y, nr, forte, nodeOn(b, k + (yi ? "0" : "1")), forte ? 27 : 28));
+    node(img("fi:" + i), cx, SKY, 30, true, true, 36);
+    ctx.font = `700 19px ${F}`; ctx.fillStyle = lv >= 10 ? "#fff" : wht(.75); center("Lv. " + lv, cx, 416);
+    ctx.font = `500 16px ${F}`; ctx.fillStyle = wht(.7); center(label, cx, 439);
   });
 
   // ---- crit value pill + active Sonata sets
