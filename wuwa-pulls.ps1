@@ -29,7 +29,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.5.3"
+$AppVersion = "1.5.4"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -990,16 +990,19 @@ function Get-WeaponTypes([string]$outDir, [switch]$CacheOnly) {
 # Resonance Liberation and Intro Skill), from encore.moe's game data. Two stats per resonator: A sits on the Normal
 # Attack and Intro Skill columns, B on Resonance Skill and Liberation; the lower node gives the small value, the upper
 # one the big value. Also each resonator's Resonance Chain: six nodes, [name, effect], from the same game data.
-# Cached in official\skill-trees.json as { trees: { key: [[label, stat, low, high] x2] }, chains: { key: [[name, text] x6] }, fetched }.
+# Cached in official\skill-trees.json as { trees: { key: [[label, stat, low, high] x2] }, chains: { key: [[name, text] x6] }, icons, fetched }.
+# icons: key -> 11 x [game picture path, name]: Normal Attack, Resonance Skill, Forte Circuit, Liberation, Intro, Inherent 1 and 2, Outro, Tune Break,
+# then the two stat nodes. The pictures themselves are saved by Sync-ForteIcons.
 function Get-SkillTrees([string]$outDir, [switch]$CacheOnly) {
     $dir = [IO.Path]::Combine($outDir, "official")
     $index = [IO.Path]::Combine($dir, "skill-trees.json")
     $old = $null
     if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
-    if ($CacheOnly -or ($old -and $old.chains -and [string]$old.fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    if ($CacheOnly -or ($old -and $old.chains -and $old.icons -and [string]$old.fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
     try {
         $enc = "https://api-v2.encore.moe/api/en/character"
-        $out = [ordered]@{}; $chains = [ordered]@{}
+        $out = [ordered]@{}; $chains = [ordered]@{}; $icons = [ordered]@{}
+        $cp = { param($u) if ([string]$u -match 'UIResources/Common/(.+?)(\.webp|\.png)?$') { $Matches[1] } else { "" } }
         foreach ($c in @((Get-OfficialText $enc | ConvertFrom-Json).roleList)) {
             $nm = ([string]$c.Name) -replace '^Rover:\s*(.+)$', 'Rover ($1)'
             $k = Get-NameKey $nm
@@ -1010,7 +1013,7 @@ function Get-SkillTrees([string]$outDir, [switch]$CacheOnly) {
                     , @((([string]$_.NodeName) -replace '\s+', ' ').Trim(), (([string]$_.AttributesDescription -replace '<[^>]+>', '') -replace '\s+', ' ').Trim()) })
                 if ($rc.Count -eq 6 -and -not $chains.Contains($k)) { $chains[$k] = @($rc) }
                 $nodes = @($d.SkillTree | ForEach-Object {
-                    [pscustomobject]@{ id = [int]$_.Id; t = ([string]$_.PropertyNodeTitle -replace '\s*(\+|Up)\s*$', '' -replace 'Crit\.', 'Crit').Trim()
+                    [pscustomobject]@{ id = [int]$_.Id; ic = [string]$_.PropertyNodeIcon; t = ([string]$_.PropertyNodeTitle -replace '\s*(\+|Up)\s*$', '' -replace 'Crit\.', 'Crit').Trim()
                                        v = [double]([regex]::Match([string]$_.PropertyNodeDescribe, '([\d.]+)%').Groups[1].Value) } })
                 if ($nodes.Count -ne 8) { continue }
                 $nodes = @($nodes | Sort-Object v, id)
@@ -1022,14 +1025,34 @@ function Get-SkillTrees([string]$outDir, [switch]$CacheOnly) {
                     , @($t, $s, $lo[$i].v, $hi[$i].v)
                 }
                 $out[$k] = @($pair)
+                $sk = @($d.Skills | Sort-Object { [int]$_.SkillId })
+                $one = { param($t, $n) $s = @($sk | Where-Object { [string]$_.SkillType -eq $t }); if ($s.Count -gt $n) { , @((& $cp $s[$n].Icon), ((([string]$s[$n].SkillName) -replace '<[^>]+>', '') -replace '\s+', ' ').Trim()) } else { , @("", "") } }
+                $icons[$k] = @((& $one 'Normal Attack' 0), (& $one 'Resonance Skill' 0), (& $one 'Forte Circuit' 0), (& $one 'Resonance Liberation' 0), (& $one 'Intro Skill' 0),
+                    (& $one 'Inherent Skill' 0), (& $one 'Inherent Skill' 1), (& $one 'Outro Skill' 0), (& $one 'Tune Break' 0), @((& $cp $lo[0].ic), $lo[0].t), @((& $cp $lo[1].ic), $lo[1].t))
             } catch { }
             Start-Sleep -Milliseconds 150
         }
         if ($out.Count -lt 30) { throw "only $($out.Count) resonators came back" }
         New-Item -ItemType Directory -Force $dir | Out-Null
-        [pscustomobject]@{ trees = $out; chains = $chains; fetched = (Get-Date -Format "yyyy-MM-dd") } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $index -Encoding UTF8
+        [pscustomobject]@{ trees = $out; chains = $chains; icons = $icons; fetched = (Get-Date -Format "yyyy-MM-dd") } | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath $index -Encoding UTF8
         return (Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json)
     } catch { Write-Host "Couldn't load skill trees ($($_.Exception.Message)) - using the saved ones." -ForegroundColor DarkGray; return $old }
+}
+# The skill tree pictures (skills, inherent skills, stat nodes) from the game files on encore.moe, saved once to official\forte
+function Sync-ForteIcons([string]$outDir, $trees) {
+    if (-not $trees -or -not $trees.icons) { return }
+    $dir = [IO.Path]::Combine($outDir, "official", "forte")
+    $file = { param($p) [IO.Path]::Combine($dir, [IO.Path]::GetFileName($p) + ".png") }
+    $paths = @($trees.icons.PSObject.Properties | ForEach-Object { @($_.Value) | ForEach-Object { [string]$_[0] } } | Where-Object { $_ } | Select-Object -Unique)
+    $todo = @($paths | Where-Object { -not (Test-Path -LiteralPath (& $file $_)) })
+    if (-not $todo.Count) { return }
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    Set-Status "loading" "Downloading skill icons, just this once..."
+    $wc = New-Object Net.WebClient
+    foreach ($p in $todo) {
+        try { $wc.Headers["User-Agent"] = "Mozilla/5.0"; $b = $wc.DownloadData("https://s3-storage-api.encore.moe/resource/Data/Game/Aki/UI/UIResources/Common/" + $p + ".png")
+              if ($b.Length -gt 8 -and $b[0] -eq 0x89) { [IO.File]::WriteAllBytes((& $file $p), $b) } } catch { }
+    }
 }
 # The redemption codes that work right now, from game8's Redeem Codes List: each code with its rewards. Livestream codes
 # only last a few days, so the list is checked once a day. Cached in official\codes.json as { codes: [{ c, r: [[item, n]], ast }], fetched }.
@@ -1476,10 +1499,10 @@ function Get-UpcomingChars([string]$outDir, [switch]$CacheOnly) {
         return (Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json)
     } catch { Write-Host "Couldn't load upcoming characters ($($_.Exception.Message)) - using the saved ones." -ForegroundColor DarkGray; return $old }
 }
-# currency pictures (Astrite, Lunite, Tides, Corals, the Transducer, the Tuner) from the wiki, saved once in official\items -> key = path from the page
+# currency pictures (Astrite, Lunite, Tides, Corals, the Transducer, the Tuner, the Lunite Subscription) from the wiki, saved once in official\items -> key = path from the page
 function Get-ItemIcons([string]$outDir, [switch]$CacheOnly) {
     $dir = [IO.Path]::Combine($outDir, "official", "items")
-    $want = [ordered]@{ ast = "Astrite"; lun = "Lunite"; rt = "Radiant Tide"; ft = "Forging Tide"; lt = "Lustrous Tide"; osc = "Oscillated Coral"; ag = "Afterglow Coral"; td = "Transducer"; tun = "Premium Tuner" }
+    $want = [ordered]@{ ast = "Astrite"; lun = "Lunite"; rt = "Radiant Tide"; ft = "Forging Tide"; lt = "Lustrous Tide"; osc = "Oscillated Coral"; ag = "Afterglow Coral"; td = "Transducer"; tun = "Premium Tuner"; sub = "Lunite Subscription" }
     $have = { param($k) @(Get-ChildItem -LiteralPath $dir -Filter "$k.*" -File -ErrorAction SilentlyContinue) }
     if (-not $CacheOnly -and @($want.Keys | Where-Object { -not (& $have $_).Count }).Count) {
         try {
@@ -1502,6 +1525,248 @@ function Get-ItemIcons([string]$outDir, [switch]$CacheOnly) {
     $out = [ordered]@{}
     foreach ($k in $want.Keys) { $f = @(& $have $k); if ($f.Count) { $out[$k] = "official/items/" + $f[0].Name } }
     return [pscustomobject]$out
+}
+# profile cards: the game's namecards and titles (lists from encore.moe), each picture saved once in official\namecards and official\titles
+# namecard: id, name, number of its T_Card picture; title: id, name, background, left decoration, character, right decoration, text size, animated
+$NameCards = @(
+    , @(80060000, 'Sigil of the Wanderer', 1)
+    , @(80060001, 'You''tan', 2)
+    , @(80060002, 'Perceptive Eyes', 3)
+    , @(80060003, 'Qingloong', 5)
+    , @(80060004, 'Mirrors of Clarity', 6)
+    , @(80060005, 'Exploration', 7)
+    , @(80060006, 'Fiamma', 8)
+    , @(80060007, 'Justice Served', 9)
+    , @(80060008, 'Falling Snow', 10)
+    , @(80060009, 'Napping Time', 11)
+    , @(80060010, 'Breeze', 12)
+    , @(80060011, 'Healthy Lifestyle', 13)
+    , @(80060012, 'Fairytale', 14)
+    , @(80060013, 'Fangs', 15)
+    , @(80060014, 'Fiery Dance', 16)
+    , @(80060015, 'Crimson Fury', 17)
+    , @(80060016, 'Zapstring', 19)
+    , @(80069001, 'Jinzhou Records', 18)
+    , @(80061002, 'Footprints in Huanglong I', 20)
+    , @(80063002, 'Battle Skills I', 22)
+    , @(80063003, 'Battle Skills II', 23)
+    , @(80064002, 'Echo Collection', 21)
+    , @(80065001, 'En Route', 25)
+    , @(80065002, 'Rhythmic Echoes', 24)
+    , @(80069002, 'Among the Clouds', 26)
+    , @(80069003, 'Moonlit Haven', 27)
+    , @(80065003, 'Cross-Realm Ties', 29)
+    , @(80069004, 'Sound of Tides', 30)
+    , @(80069005, 'To the Next Dream', 31)
+    , @(80063006, 'Battle Skills III', 28)
+    , @(80069006, 'A Three-act Play for the Sea Breeze', 32)
+    , @(80061008, 'Traveler From Afar', 33)
+    , @(80063007, 'Art of Sword Fighting: Replay', 34)
+    , @(80065004, 'Memories about the Isles', 35)
+    , @(80065005, 'Sigil: Peach Blossom', 37)
+    , @(80065006, 'Waves of Flavor', 38)
+    , @(80061009, 'Land of Lantern', 36)
+    , @(80069007, 'A Whale''s Song', 39)
+    , @(80069008, 'Noble Exhortation', 40)
+    , @(80069009, 'Cube, Cubic n Cubie', 41)
+    , @(80065008, 'Once Together', 43)
+    , @(80069010, 'Destiny Reclaimed', 46)
+    , @(80061010, 'Septimont Fighter', 45)
+    , @(80065009, 'Card Duelist', 44)
+    , @(80069011, 'She and Her Dream', 47)
+    , @(80065010, 'The Dreamland', 48)
+    , @(80065007, 'Deep Dreams Film Festival', 42)
+    , @(80069012, 'Burning Hunt', 49)
+    , @(80069013, 'Twilight of Tomorrow', 50)
+    , @(80065012, '"Lighthouse and Blake Bloom" Medal', 51)
+    , @(80069014, 'Dawn Within Amber', 52)
+    , @(80065013, 'Voyager of the World', 54)
+    , @(80061011, 'Iron Symphony', 55)
+    , @(80061012, 'Knight of the Wilds', 56)
+    , @(80069015, 'Pioneers', 53)
+    , @(80069016, 'Fly, Until Snow Melts', 57)
+    , @(80065014, 'A Night to Remember', 58)
+    , @(80065015, 'Favor of Stars', 59)
+    , @(80065016, 'Concealed Starlight', 60)
+    , @(80069017, 'Sunlit Pursuit', 62)
+    , @(80065017, 'Astral Flight', 61)
+    , @(80065018, 'Past the Endstate: Doomsday Cycle', 63)
+    , @(80069018, 'I, Lahai-Roi', 65)
+    , @(80065019, 'Irreplaceable Memories', 64)
+    , @(80065020, 'Golden Tide', 66)
+    , @(80065021, 'Mellow Shorelight', 67)
+    , @(80065022, 'Offshore Echoes', 68)
+    , @(80065023, 'Where Did Your Love Go?', 70)
+    , @(80069019, 'We Choose the Sky', 69)
+    , @(80065024, 'From Reality to Virtuality', 71)
+    , @(80065025, 'Paths and Possibilities', 74)
+    , @(80069020, 'Mountains and Waters Ring the Hold', 73)
+    , @(80065026, 'Past the Endstate: Adversity Vanguard', 76)
+    , @(80065027, 'Space and Blake Bloom Medal', 72)
+    , @(80065028, 'Xuanfang Wonder', 75)
+    , @(80065029, 'Starlit Encore', 77)
+    , @(80069021, 'A Song for Quiet Dreams', 78)
+    , @(80069022, 'Heart''s Nature', 79)
+    , @(80061013, 'All Forms in One Heart', 81)
+    , @(80065030, 'Showtime!', 80)
+    , @(80065031, 'Not Even Close', 82)
+    , @(80069023, 'Lullaby of Dreams', 83)
+    , @(80065032, 'Graduation Season', 84)
+)
+$TitleCards = @(
+    , @(100063, 'Spectrum of the Dark', 'TitleDesc/CardBg/T_TitleCardBg_DaNiYa', '', 'TitleDesc/Avatar/T_ActivityRoleDaNiYa', '', 25, 1)
+    , @(100064, 'Till the Moonlight Dims', 'TitleDesc/CardBg/T_TitleCardBg_Luxi', '', 'TitleDesc/Avatar/T_ActivityRoleLuxi', '', 23, 1)
+    , @(100065, 'Rowdy Rebel', 'TitleDesc/CardBg/T_TitleCardBg_LiBeiKa', '', 'TitleDesc/Avatar/T_ActivityRoleLiBeiKa', '', 36, 1)
+    , @(100066, 'The Witness', 'TitleDesc/CardBg/T_TitleCardBg_LuoSeLa', '', 'TitleDesc/Avatar/T_ActivityRoleLuoSeLa', '', 36, 1)
+    , @(100067, 'Votary of the Voice', 'TitleDesc/CardBg/T_TitleCardBg_xuanling', '', 'TitleDesc/Avatar/T_ActivityRolexuanling', '', 28, 1)
+    , @(100068, 'Mist and Verdure', 'TitleDesc/CardBg/T_TitleCardBg_SuiSui', '', 'TitleDesc/Avatar/T_ActivityRoleSuiSui', '', 31, 1)
+    , @(100069, 'Lightning in Prism', 'TitleDesc/CardBg/T_TitleCardBg_Thunderzhu', '', 'TitleDesc/Avatar/T_ActivityRoleNanzhu', '', 30, 1)
+    , @(100070, 'Immortal''s Mortal Dream', 'TitleDesc/CardBg/T_TitleCardBg_qingxiao', '', 'TitleDesc/Avatar/T_ActivityRoleqingxiao', '', 21, 1)
+    , @(100071, 'Dust and Nether', 'TitleDesc/CardBg/T_TitleCardBg_jingran', '', 'TitleDesc/Avatar/T_ActivityRolejingran', '', 32, 1)
+    , @(100072, 'A Heart Goes On', 'TitleDesc/CardBg/T_TitleCardBg_xin', '', 'TitleDesc/Avatar/T_ActivityRolexin', '', 32, 1)
+    , @(100073, 'Everlasting Seal', 'TitleDesc/CardBg/T_TitleCardBg_suoming', '', 'TitleDesc/Avatar/T_ActivityRolesuoming', '', 33, 1)
+    , @(100074, 'Lullaby of the Dream Cradle', 'TitleDesc/CardBg/T_TitleCardBg_lili', '', 'TitleDesc/Avatar/T_ActivityRolelili', '', 19, 1)
+    , @(100062, 'Scorching Frost', 'TitleDesc/CardBg/T_TitleCardBg_FeiXue', '', 'TitleDesc/Avatar/T_ActivityRoleFeiXue', '', 34, 1)
+    , @(100061, 'Yogurt, Oranges, and Frosting', 'TitleDesc/CardBg/T_TitleCardBg_XiGeLiKa', '', 'TitleDesc/Avatar/T_ActivityRoleXiGeLiKa', '', 18, 1)
+    , @(100059, 'Wings to Spring', 'TitleDesc/CardBg/T_TitleCardBg_AiMiSi', '', 'TitleDesc/Avatar/T_ActivityRoleAIMiSi', '', 34, 1)
+    , @(100060, 'Golden Diagnosis', 'TitleDesc/CardBg/T_TitleCardBg_LuHeSi', '', 'TitleDesc/Avatar/T_ActivityRoleLuHeSi', '', 30, 1)
+    , @(100057, 'Colorful Dawn', 'TitleDesc/CardBg/T_TitleCardBg_linNai', '', 'TitleDesc/Avatar/T_ActivityRoleLinNai', '', 36, 1)
+    , @(100058, 'Anchor of Ideals', 'TitleDesc/CardBg/T_TitleCardBg_MoNing', '', 'TitleDesc/Avatar/T_ActivityRoleMoNing', '', 32, 1)
+    , @(100046, 'The Nevermore', 'TitleDesc/CardBg/T_TitleCardBg_Fuluoluo', '', 'TitleDesc/Avatar/T_ActivityRoleFuluoluo', '', 34, 1)
+    , @(100047, 'Eternal Blazing Sun', 'TitleDesc/CardBg/T_TitleCardBg_Aogusita', '', 'TitleDesc/Avatar/T_ActivityRoleAogusita', '', 27, 1)
+    , @(100048, 'Defier of Fated End', 'TitleDesc/CardBg/T_TitleCardBg_Younuo', '', 'TitleDesc/Avatar/T_ActivityRoleYounuo', '', 28, 1)
+    , @(100050, 'Flame Undying', 'TitleDesc/CardBg/T_TitleCardBg_Jiabeilina', '', 'TitleDesc/Avatar/T_ActivityRoleJiabeilina', '', 36, 1)
+    , @(100051, 'Blade Within Bamboo', 'TitleDesc/CardBg/T_TitleCardBg_Qiuyuan', '', 'TitleDesc/Avatar/T_ActivityRoleQiuyuan', '', 24, 1)
+    , @(100053, 'Where the Red Thread Binds', 'TitleDesc/CardBg/T_TitleCardBg_QianXiao', '', 'TitleDesc/Avatar/T_ActivityRoleQianXiao', '', 18, 1)
+    , @(100044, 'The Death Defier', 'TitleDesc/CardBg/T_TitleCardBg_Katixiya', '', 'TitleDesc/Avatar/T_ActivityRoleKatixiya', '', 31, 1)
+    , @(100045, 'Lupus Firestar', 'TitleDesc/CardBg/T_TitleCardBg_Lupa', '', 'TitleDesc/Avatar/T_ActivityRoleLupa', '', 36, 1)
+    , @(100019, 'Whispers Amidst the Blooms', 'TitleDesc/CardBg/T_TitleCardBg_Weilinai', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_Weilinai', 'TitleDesc/Avatar/T_ActivityRoleWeilinai', 'TitleDesc/CardDecorateRight/T_DecorateRight_Weilinai', 18, 1)
+    , @(100020, 'Wooly Warrior', 'TitleDesc/CardBg/T_TitleCardBg_Anke', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_Anke', 'TitleDesc/Avatar/T_ActivityRoleAnke', 'TitleDesc/CardDecorateRight/T_DecorateRight_Anke', 36, 1)
+    , @(100021, 'Fangs in Shadow', 'TitleDesc/CardBg/T_TitleCardBg_Kakaluo', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_Kakaluo', 'TitleDesc/Avatar/T_ActivityRoleKakaluo', 'TitleDesc/CardDecorateRight/T_DecorateRight_Kakaluo', 32, 1)
+    , @(100022, 'Lion Dancer', 'TitleDesc/CardBg/T_TitleCardBg_Lingyang', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_Lingyang', 'TitleDesc/Avatar/T_ActivityRoleLingyang', 'TitleDesc/CardDecorateRight/T_DecorateRight_Lingyang', 36, 1)
+    , @(100023, 'Heart of Clear Mirror', 'TitleDesc/CardBg/T_TitleCardBg_Jianxin', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_Jianxin', 'TitleDesc/Avatar/T_ActivityRoleJianxin', 'TitleDesc/CardDecorateRight/T_DecorateRight_Jianxin', 25, 1)
+    , @(100024, 'Loong with the Wind', 'TitleDesc/CardBg/T_TitleCardBg_Jiyan', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_Jiyan', 'TitleDesc/Avatar/T_ActivityRoleJiyan', 'TitleDesc/CardDecorateRight/T_DecorateRight_Jiyan', 26, 1)
+    , @(100025, 'Silent Judge', 'TitleDesc/CardBg/T_TitleCardBg_Yinlin', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_Yinlin', 'TitleDesc/Avatar/T_ActivityRoleYinlin', 'TitleDesc/CardDecorateRight/T_DecorateRight_Yinlin', 36, 1)
+    , @(100026, 'Chrono Thawbringer', 'TitleDesc/CardBg/T_TitleCardBg_Jinxi', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_Jinxi', 'TitleDesc/Avatar/T_ActivityRoleJinxi', 'TitleDesc/CardDecorateRight/T_DecorateRight_Jinxi', 25, 1)
+    , @(100027, 'Eternal Fire', 'TitleDesc/CardBg/T_TitleCardBg_Changli', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_Changli', 'TitleDesc/Avatar/T_ActivityRoleChangli', 'TitleDesc/CardDecorateRight/T_DecorateRight_Changli', 36, 1)
+    , @(100028, 'Vision of Truth', 'TitleDesc/CardBg/T_TitleCardBg_Xiangliyao', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_Xiangliyao', 'TitleDesc/Avatar/T_ActivityRoleXiangliyao', 'TitleDesc/CardDecorateRight/T_DecorateRight_Xiangliyao', 36, 1)
+    , @(100029, 'Ink Dyed Nature', 'TitleDesc/CardBg/T_TitleCardBg_ZheZhi', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_ZheZhi', 'TitleDesc/Avatar/T_ActivityRoleZheZhi', 'TitleDesc/CardDecorateRight/T_DecorateRight_ZheZhi', 32, 1)
+    , @(100030, 'Stellar Roamer', 'TitleDesc/CardBg/T_TitleCardBg_Shouanren', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_Shouanren', 'TitleDesc/Avatar/T_ActivityRoleShouanren', 'TitleDesc/CardDecorateRight/T_DecorateRight_Shouanren', 35, 1)
+    , @(100032, 'Camellya Rouge', 'TitleDesc/CardBg/T_TitleCardBg_Chun', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_Chun', 'TitleDesc/Avatar/T_ActivityRoleChun', 'TitleDesc/CardDecorateRight/T_DecorateRight_Chun', 33, 1)
+    , @(100034, 'Overflowing Opal', 'TitleDesc/CardBg/T_TitleCardBg_Kelaita', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_Kelaita', 'TitleDesc/Avatar/T_ActivityRoleKelaita', 'TitleDesc/CardDecorateRight/T_DecorateRight_Kelaita', 30, 1)
+    , @(100035, 'Dancer in the Starlight', 'TitleDesc/CardBg/T_TitleCardBg_Luokeke', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_Luokeke', 'TitleDesc/Avatar/T_ActivityRoleLuokeke', 'TitleDesc/CardDecorateRight/T_DecorateRight_Luokeke', 24, 1)
+    , @(100036, 'The Merry Fool', 'TitleDesc/CardBg/T_TitleCardBg_Bulante', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_Bulante', 'TitleDesc/Avatar/T_ActivityRoleBulante', 'TitleDesc/CardDecorateRight/T_DecorateRight_Bulante', 35, 1)
+    , @(100037, 'Envoy of Light', 'TitleDesc/CardBg/T_TitleCardBg_Feibi', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_Feibi', 'TitleDesc/Avatar/T_ActivityRoleFeibi', 'TitleDesc/CardDecorateRight/T_DecorateRight_Feibi', 36, 1)
+    , @(100038, 'Diver of Dreams', 'TitleDesc/CardBg/T_TitleCardBg_Kanteleila', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_Kanteleila', 'TitleDesc/Avatar/T_ActivityRoleKanteleila', 'TitleDesc/CardDecorateRight/T_DecorateRight_Kanteleila', 33, 1)
+    , @(100039, 'Soloist of Fate', 'TitleDesc/CardBg/T_TitleCardBg_Xiakong', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_Xiakong', 'TitleDesc/Avatar/T_ActivityRoleXiakong', 'TitleDesc/CardDecorateRight/T_DecorateRight_Xiakong', 36, 1)
+    , @(100040, 'Night Aflame', 'TitleDesc/CardBg/T_TitleCardBg_Zanni', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_Zanni', 'TitleDesc/Avatar/T_ActivityRoleZanni', 'TitleDesc/CardDecorateRight/T_DecorateRight_Zanni', 36, 1)
+    , @(100009, 'Astral Modulator', 'TitleDesc/CardBg/T_TitleCardBg_RoleMain', 'TitleDesc/CardDecorateLeft/T_DecorateLeft_RoleMain', 'TitleDesc/Avatar/T_ActivityRoleNanzhu', 'TitleDesc/CardDecorateRight/T_DecorateRight_RoleMain', 31, 1)
+    , @(100041, 'Havoc Reaper', 'TitleDesc/CardBg/T_TitleCardBg_Yanmiewanlv', '', 'TitleDesc/Avatar/T_ActivityRoleNanzhu', '', 36, 1)
+    , @(100042, 'The Vanguard Gale', 'TitleDesc/CardBg/T_TitleCardBg_Yongsuiwujian', '', 'TitleDesc/Avatar/T_ActivityRoleNanzhu', '', 28, 1)
+    , @(100054, 'Heeded by Divinities and Demons', 'Com/Titles/T_TitlesComBgGlod', '', 'TitleDesc/Avatar/T_ActivityRoleBuLing', '', 15, 0)
+    , @(100010, 'Lark Among Clouds', 'Com/Titles/T_TitlesComBgGlod', '', 'TitleDesc/Avatar/T_ActivityRoleYangyang', '', 27, 0)
+    , @(100011, 'Hero Play Hero', 'Com/Titles/T_TitlesComBgGlod', '', 'TitleDesc/Avatar/T_ActivityRoleZhixia', '', 35, 0)
+    , @(100012, 'Bloom in Snow', 'Com/Titles/T_TitlesComBgGlod', '', 'TitleDesc/Avatar/T_ActivityRoleBaizhi', '', 36, 0)
+    , @(100013, 'Crimson Jadeite', 'Com/Titles/T_TitlesComBgGlod', '', 'TitleDesc/Avatar/T_ActivityRoleDanjin', '', 32, 0)
+    , @(100014, 'Unhindered Perception', 'Com/Titles/T_TitlesComBgGlod', '', 'TitleDesc/Avatar/T_ActivityRoleSanhua', '', 23, 0)
+    , @(100015, 'Leisurely Observer', 'Com/Titles/T_TitlesComBgGlod', '', 'TitleDesc/Avatar/T_ActivityRoleTaoqi', '', 28, 0)
+    , @(100016, 'Flaming Intellect', 'Com/Titles/T_TitlesComBgGlod', '', 'TitleDesc/Avatar/T_ActivityRoleMofeite', '', 31, 0)
+    , @(100017, 'Grand Master', 'Com/Titles/T_TitlesComBgGlod', '', 'TitleDesc/Avatar/T_ActivityRoleYuanwu', '', 36, 0)
+    , @(100018, 'Market Maker', 'Com/Titles/T_TitlesComBgGlod', '', 'TitleDesc/Avatar/T_ActivityRoleQiushui', '', 36, 0)
+    , @(100031, 'Keen Conservator', 'Com/Titles/T_TitlesComBgGlod', '', 'TitleDesc/Avatar/T_ActivityRoleYouhu', '', 29, 0)
+    , @(100033, 'Courier of Dawn', 'Com/Titles/T_TitlesComBgGlod', '', 'TitleDesc/Avatar/T_ActivityRoleDengdeng', '', 32, 0)
+    , @(110010, 'Beyond the Dreamfield', 'Com/Titles/T_TitlesComBgSilver', '', '', '', 30, 0)
+    , @(110005, 'Legend Smasher', 'Com/Titles/T_TitlesComBgSilver', '', '', '', 36, 0)
+    , @(110006, 'Knock on Gate Fissure', 'Com/Titles/T_TitlesComBgSilver', '', '', '', 31, 0)
+    , @(110009, 'Resonance! Best Combo', 'Com/Titles/T_TitlesComBgSilver', '', '', '', 28, 0)
+    , @(110004, 'Fantasy Weaver', 'TitleDesc/CardBg/T_TitleCardBg_Rogue', '', 'TitleDesc/Avatar/T_ActivityRoleRogue', '', 33, 0)
+    , @(110003, 'Supernova Launcher', 'Com/Titles/T_TitlesComBgSilver', '', '', '', 33, 0)
+    , @(110002, 'Matrix Ranger', 'TitleDesc/CardBg/T_TitleCardBg_Tower', '', '', '', 36, 1)
+    , @(110008, '"Until We Meet Again"', 'TitleDesc/CardBg/T_TitleCardBg_MTSeeYouNext', '', '', '', 32, 1)
+    , @(110000, 'Law of Stars', 'TitleDesc/CardBg/T_TitleCardBg_HuanXing', '', '', '', 36, 1)
+    , @(110001, 'Roving Lodestar', 'Com/Titles/T_TitlesComBgSilver', '', '', '', 36, 0)
+    , @(100055, 'Calamity Ender', 'TitleDesc/CardBg/T_TitleCardBg_Lordgym1', '', '', '', 36, 1)
+    , @(100056, 'Bathed in Pain', 'TitleDesc/CardBg/T_TitleCardBg_Lordgym2', '', '', '', 36, 1)
+    , @(100052, 'Honami Doom Walker', 'TitleDesc/CardBg/T_TitleCardBg_Bozai', '', 'TitleDesc/Avatar/T_ActivityRoleBozai', '', 24, 0)
+    , @(100049, 'Catcher in the Tide', 'Com/Titles/T_TitlesComBgSilver', '', '', '', 36, 0)
+    , @(100043, 'Virtual Vanquisher', 'Com/Titles/T_TitlesComBgSilver', '', '', '', 36, 0)
+    , @(100001, 'Virtual Trailblazer', 'Com/Titles/T_TitlesComBgSilver', '', '', '', 36, 0)
+    , @(110007, 'Virtual Beacon', 'Com/Titles/T_TitlesComBgSilver', '', '', '', 36, 0)
+    , @(100003, 'Legend of the Deep', 'Com/Titles/T_TitlesComBgGlod', '', '', '', 36, 0)
+    , @(100008, 'Nightkeeper of Oceans', 'Com/Titles/T_TitlesComBgSilver', '', '', '', 30, 0)
+    , @(100007, 'Overwatcher of Tides', 'Com/Titles/T_TitlesComBgCopper', '', '', '', 31, 0)
+    , @(100002, 'Ruler of the Tower', 'Com/Titles/T_TitlesComBgGlod', '', '', '', 36, 0)
+    , @(100006, 'Darkness Repeller', 'Com/Titles/T_TitlesComBgSilver', '', '', '', 36, 0)
+    , @(100005, 'Adversity Expeditioner', 'Com/Titles/T_TitlesComBgCopper', '', '', '', 30, 0)
+)
+function Get-CardArt([string]$outDir, [switch]$CacheOnly) {
+    $ncDir = [IO.Path]::Combine($outDir, "official", "namecards"); $ttDir = [IO.Path]::Combine($outDir, "official", "titles"); $fxDir = [IO.Path]::Combine($outDir, "official", "titlefx")
+    $base = "https://s3-storage-api.encore.moe/resource/Data/Game/Aki/UI/UIResources/Common/Image/"
+    $tFile = { param($p) if ($p) { [IO.Path]::GetFileName($p) + ".png" } else { "" } }
+    if (-not $CacheOnly) {
+        $wc = New-Object Net.WebClient
+        $get = { param($u) $wc.Headers["User-Agent"] = "Mozilla/5.0"; $wc.DownloadData($u) }
+        # titles: small see-through pictures, kept as they are
+        $parts = @($TitleCards | ForEach-Object { $_[2], $_[3], $_[4], $_[5] } | Where-Object { $_ } | Select-Object -Unique)
+        $todo = @($parts | Where-Object { -not (Test-Path -LiteralPath ([IO.Path]::Combine($ttDir, (& $tFile $_)))) })
+        if ($todo.Count) {
+            New-Item -ItemType Directory -Force $ttDir | Out-Null
+            Set-Status "loading" "Downloading title pictures, just this once..."
+            foreach ($p in $todo) { try { $b = & $get ($base + $p + ".png"); if ($b[0] -eq 0x89) { [IO.File]::WriteAllBytes([IO.Path]::Combine($ttDir, (& $tFile $p)), $b) } } catch { } }
+        }
+        # namecards: big pictures, saved smaller as JPG
+        $todo = @($NameCards | Where-Object { -not (Test-Path -LiteralPath ([IO.Path]::Combine($ncDir, "$($_[0]).jpg"))) })
+        if ($todo.Count) {
+            New-Item -ItemType Directory -Force $ncDir | Out-Null
+            Add-Type -AssemblyName PresentationCore, WindowsBase
+            $i = 0
+            foreach ($c in $todo) {
+                $i++; if ($i -eq 1 -or ($i % 10) -eq 0) { Set-Status "loading" "Downloading namecards $i/$($todo.Count), just this once..." }
+                try {
+                    $b = & $get ($base + "Card/T_Card$($c[2]).png"); if ($b[0] -ne 0x89) { continue }
+                    $ms = New-Object IO.MemoryStream (, $b)
+                    $src = New-Object Windows.Media.Imaging.BitmapImage
+                    $src.BeginInit(); $src.CacheOption = [Windows.Media.Imaging.BitmapCacheOption]::OnLoad; $src.StreamSource = $ms; $src.EndInit()
+                    $enc = New-Object Windows.Media.Imaging.JpegBitmapEncoder; $enc.QualityLevel = 86
+                    $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create((New-Object Windows.Media.Imaging.FormatConvertedBitmap $src, ([Windows.Media.PixelFormats]::Bgr24), $null, 0)))
+                    $fs = [IO.File]::Create([IO.Path]::Combine($ncDir, "$($c[0]).jpg")); try { $enc.Save($fs) } finally { $fs.Close() }
+                } catch { }
+            }
+        }
+        # the animated titles' effects, recorded as picture strips and kept in the app's repo (titlefx\index.json lists them).
+        # Each file is fetched once; a newer index (its "v") fetches them all again.
+        if ($UpdateRepo) {
+            try {
+                $fxUrl = "https://raw.githubusercontent.com/$UpdateRepo/main/titlefx/"
+                $ixB = & $get ($fxUrl + "index.json"); $ix = [Text.Encoding]::UTF8.GetString($ixB) | ConvertFrom-Json
+                $ixFile = [IO.Path]::Combine($fxDir, "index.json"); $oldV = 0
+                if (Test-Path -LiteralPath $ixFile) { try { $oldV = [int](Get-Content -LiteralPath $ixFile -Raw | ConvertFrom-Json).v } catch { } }
+                New-Item -ItemType Directory -Force $fxDir | Out-Null
+                $want = @($ix.t.PSObject.Properties | ForEach-Object { $id = $_.Name; $k = @($_.Value); if ($k[0]) { "$id-b.webp" }; if ($k[1]) { "$id-f.webp" } })
+                $todo = @($want | Where-Object { [int]$ix.v -gt $oldV -or -not (Test-Path -LiteralPath ([IO.Path]::Combine($fxDir, $_))) })
+                if ($todo.Count) { Set-Status "loading" "Downloading title effects, just this once..." }
+                foreach ($f in $todo) { try { $b = & $get ($fxUrl + $f); if ($b.Length -gt 12 -and $b[8] -eq 0x57) { [IO.File]::WriteAllBytes([IO.Path]::Combine($fxDir, $f), $b) } } catch { } }
+                [IO.File]::WriteAllBytes($ixFile, $ixB)
+            } catch { }
+        }
+    }
+    $has = { param($dir, $f) $f -and (Test-Path -LiteralPath ([IO.Path]::Combine($dir, $f))) }
+    $tp = { param($p) $f = & $tFile $p; if (& $has $ttDir $f) { "official/titles/" + $f } else { "" } }
+    $nc = @($NameCards | Where-Object { & $has $ncDir "$($_[0]).jpg" } | ForEach-Object { , @($_[0], $_[1], "official/namecards/$($_[0]).jpg") })
+    $tt = @($TitleCards | ForEach-Object { $bg = & $tp $_[2]; if ($bg) { , @($_[0], $_[1], $bg, (& $tp $_[3]), (& $tp $_[4]), (& $tp $_[5]), $_[6], $_[7]) } })
+    # the recorded effects on disk: { g: strip layout, t: { id: [back, front] } }, each "sh" (a strip), "st" (one still picture) or ""
+    $fx = $null; $ixFile = [IO.Path]::Combine($fxDir, "index.json")
+    if (Test-Path -LiteralPath $ixFile) {
+        try {
+            $ix = Get-Content -LiteralPath $ixFile -Raw | ConvertFrom-Json; $t = [ordered]@{}
+            foreach ($p in $ix.t.PSObject.Properties) {
+                $k = @($p.Value); $l = @(0, 1 | ForEach-Object { if ($k[$_] -and (& $has $fxDir "$($p.Name)-$(@('b', 'f')[$_]).webp")) { [string]$k[$_] } else { "" } })
+                if ($l[0] -or $l[1]) { $t[$p.Name] = $l }
+            }
+            if ($t.Count) { $fx = [pscustomobject]@{ g = $ix.g; t = $t } }
+        } catch { }
+    }
+    return [pscustomobject]@{ nc = $nc; tt = $tt; fx = $fx }
 }
 function Get-Game8([string]$outDir, $wstats, $setFx, $echoList, [switch]$CacheOnly) {
     $dir = [IO.Path]::Combine($outDir, "official")
@@ -1585,6 +1850,7 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
     $upd = Get-UpdateInfo $outDir -CacheOnly
     $leaks = Get-UpcomingChars $outDir -CacheOnly
     $items = Get-ItemIcons $outDir -CacheOnly
+    $cards = Get-CardArt $outDir -CacheOnly
     if (-not $Quick) {
         try { $imgs = Sync-Images $outDir } catch { Write-Host "Images skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
         $setFx = Get-SonataSets $outDir
@@ -1593,6 +1859,7 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
         $echoes = Get-EchoList $outDir
         $wstats = Get-WeaponStats $outDir
         $trees = Get-SkillTrees $outDir
+        try { Sync-ForteIcons $outDir $trees } catch { }
         $codes = Get-RedeemCodes $outDir
         $upd = Get-UpdateInfo $outDir
         $script:UpdateInfo = $upd
@@ -1604,6 +1871,7 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
         $official = Get-OfficialData $outDir
         $leaks = Get-UpcomingChars $outDir
         $items = Get-ItemIcons $outDir
+        try { $cards = Get-CardArt $outDir } catch { Write-Host "Namecards and titles skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
         Set-Status "loading" "Building report..."
     } else {
         $banners = Get-CurrentBanners $outDir -CacheOnly
@@ -1640,9 +1908,9 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
     $stamp = [string](Get-Date).Ticks
     $data = [pscustomobject]@{ player = [string]$player; fresh = [bool]$Fresh; generated = (Get-Date -Format "yyyy-MM-dd HH:mm"); t = $stamp
                                accounts = $accounts; icons = $imgs.icons; art = $imgs.art; roster = $imgs.names; banners = $banners; official = $official
-                               sonata = $sonata; wtypes = $wtypes; echoes = $echoes; thumbs = $thumbs; setFx = $setFx; wstats = $wstats; g8 = $game8; trees = $(if ($trees) { $trees.trees } else { $null }); chains = $(if ($trees -and $trees.chains) { $trees.chains } else { $null })
+                               sonata = $sonata; wtypes = $wtypes; echoes = $echoes; thumbs = $thumbs; setFx = $setFx; wstats = $wstats; g8 = $game8; trees = $(if ($trees) { $trees.trees } else { $null }); chains = $(if ($trees -and $trees.chains) { $trees.chains } else { $null }); forte = $(if ($trees -and $trees.icons) { $trees.icons } else { $null })
                                codes = $(if ($codes) { @($codes.codes) } else { @() })
-                               app = [pscustomobject]@{ version = $AppVersion; repo = $UpdateRepo }; update = $upd; leaks = $leaks; items = $items }
+                               app = [pscustomobject]@{ version = $AppVersion; repo = $UpdateRepo }; update = $upd; leaks = $leaks; items = $items; cards = $cards }
     $json = ($data | ConvertTo-Json -Depth 8 -Compress).Replace('</', '<\/')
     Write-JsFile ([IO.Path]::Combine($outDir, "data.js")) ("window.__wuwaData(" + $json + ");")
     return $stamp
@@ -2472,13 +2740,14 @@ $ReportTemplate = @'
   .panel-head.ph3 > .seg{justify-self:center}
   .panel-head.ph3 > .ev-right{justify-self:end;flex-wrap:nowrap}
   @media (max-width:980px){.panel-head.ph3{grid-template-columns:minmax(0,1fr) auto}.panel-head.ph3 > .ev-right{flex-wrap:wrap}.panel-head.ph3 > .seg{grid-row:2;grid-column:1/-1}}
-  .row2{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:24px} .row2[hidden]{display:none}
   /* overview card (256px tall, 16px rows) */
   .panel.ov{padding:14px 16px;min-height:256px;display:flex;flex-direction:column}
   .panel.ov .panel-head{margin-bottom:22px}
   #overview{flex:1;display:flex;flex-direction:column;gap:8px}
   .kv{display:flex;justify-content:space-between;align-items:baseline;font-size:16px;line-height:24px}
   .kv b{font-weight:400;font-variant-numeric:tabular-nums}
+  .kv-v{display:inline-flex;align-items:center;gap:6px} .kv-v .it{width:20px;height:20px;margin:0}
   .kv.g,.kv.g b{color:var(--five)} .kv.p,.kv.p b{color:var(--four)}
   .ov-foot{margin-top:auto;padding-top:16px;align-self:flex-end;font-size:16px;line-height:24px;color:var(--fg-75)}
   .ov-foot b{font-weight:500;color:var(--primary)}
@@ -2535,6 +2804,25 @@ $ReportTemplate = @'
   .pill svg{width:13px;height:13px}
   .pill:hover{background:var(--accent)}
   .pill.on{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
+  .pill.on:hover{background:color-mix(in oklab,var(--primary) 86%,var(--fg));border-color:color-mix(in oklab,var(--primary) 86%,var(--fg))}
+  .pill:active{transform:scale(.97)} .pill{transition:background .15s,border-color .15s,color .15s,transform .1s}
+  /* Collection filters */
+  .co-filt{display:flex;flex-wrap:wrap;gap:12px 32px;margin-bottom:24px}
+  .co-filt[hidden]{display:none}
+  .cf-g{display:flex;flex-direction:column;gap:7px;min-width:0}
+  .cf-l{font-size:12.5px;font-weight:600;color:var(--fg-50)}
+  .co-filt .pill{gap:6px}
+  .co-filt .pill img{width:16px;height:16px;object-fit:contain}
+  /* a picked element: its icon takes the pill's text colour, so orange Fusion doesn't vanish on a yellow pill */
+  .cf-ic{display:inline-flex;width:16px;height:16px;flex:none} .cf-ic img{width:100%;height:100%;object-fit:contain}
+  /* a selected pill draws its icon in the pill's text colour: dark, or white on themes with light text on the accent (filters, not masks: masks don't load from disk) */
+  .pill.on .cf-ic img{filter:brightness(0);opacity:.85} :root.onp-lt .pill.on .cf-ic img{filter:brightness(0) invert(1);opacity:1}
+  /* weapon type pictures are a dark glyph on a light tile: blend the tile away */
+  .co-filt .pill img.wt{width:18px;height:18px;filter:invert(1) contrast(1.6);mix-blend-mode:screen}
+  .light .co-filt .pill img.wt,.co-filt .pill.on img.wt{filter:contrast(1.6);mix-blend-mode:multiply}
+  .cf-st{letter-spacing:1px;font-size:12px;line-height:1}
+  .cf-st.q5{color:var(--five)} .cf-st.q4{color:var(--four)}
+  .pill.on .cf-st{color:inherit}
   .head-right:has(> #ecBagBtn){flex:1 1 100%;justify-content:flex-start}
   #ecTabs{gap:10px}
   #ecTabs .pill{height:40px;padding:0 18px;font-size:15px;border-radius:calc(var(--r) + 2px)}
@@ -2707,8 +2995,19 @@ $ReportTemplate = @'
     -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M4 21c.8-4 4-6 8-6s7.2 2 8 6'/%3E%3C/svg%3E") center/contain no-repeat;
             mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M4 21c.8-4 4-6 8-6s7.2 2 8 6'/%3E%3C/svg%3E") center/contain no-repeat}
   .prof-dd .dd-menu{min-width:190px}
-  .prof-dd li[data-v="__manage"]{border-top:1px solid var(--accent);margin-top:4px}
-  .prof-dd li[data-v="__manage"],.prof-dd li[data-v="__out"]{color:var(--fg-50)}
+  /* who you are at the top, then your card and Settings, then Sign out on its own */
+  .dd-menu li.dd-head{display:flex;align-items:center;gap:10px;padding:8px 8px 11px;margin-bottom:4px;border-bottom:1px solid var(--accent);border-radius:0;cursor:default;white-space:normal}
+  .dd-menu li.dd-head:hover{background:none}
+  .dd-menu li.gone{display:none}
+  .dd-menu li.dd-head{justify-content:flex-start;text-align:left}
+  .dd-head .prof-av{width:34px;height:34px;margin:0;font-size:14px;animation:none}
+  .dd-head > span:last-child{display:flex;flex-direction:column;min-width:0}
+  .dd-head b{color:var(--fg);font-size:14px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .dd-head small{color:var(--fg-50);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .prof-dd.multi li:not([data-v^="__"]) + li[data-v^="__"]{border-top:1px solid var(--accent);margin-top:4px;padding-top:9px}
+  .prof-dd li[data-v="__out"]{border-top:1px solid var(--accent);margin-top:4px;border-radius:0 0 4px 4px}
+  .prof-dd li[data-v="__out"]:hover{color:var(--bad-t)}
+  .prof-dd li[data-v="__card"]{--ic:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='5' width='18' height='14' rx='2.5'/%3E%3Ccircle cx='9' cy='11' r='2.2'/%3E%3Cpath d='M5.8 16.2c.6-1.5 1.8-2.3 3.2-2.3s2.6.8 3.2 2.3M14.5 10h4M14.5 13.5h3'/%3E%3C/svg%3E")}
   .prof-dd li[data-v^="__"]{display:flex;align-items:center;justify-content:flex-start;gap:9px}
   .prof-dd li[data-v^="__"]::before{content:"";width:15px;height:15px;flex:none;background:currentColor;-webkit-mask:var(--ic) center/contain no-repeat;mask:var(--ic) center/contain no-repeat}
   .prof-dd li[data-v="__friends"]{--ic:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='8' r='3.2'/%3E%3Cpath d='M3.5 19.5c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5'/%3E%3Ccircle cx='17' cy='9' r='2.6'/%3E%3Cpath d='M15.8 14.6c2.4-.3 4.3 1.2 4.8 4.4'/%3E%3C/svg%3E")}
@@ -2914,7 +3213,7 @@ $ReportTemplate = @'
   .fr-box #olBody{padding:0;gap:21px;overflow:auto;max-height:min(90vh,720px);scrollbar-width:none}
   .fr-box #olBody::-webkit-scrollbar{display:none}
   .fr-card{position:relative;padding:21px 22.5px;border-radius:16px;border:1px solid var(--accent);background:var(--card);box-shadow:var(--hl-lg);display:flex;flex-direction:column;gap:16px}
-  .fr-addc{width:calc(100% - 96px);align-self:center}
+  .fr-addc{width:100%}
   .fr-x{position:absolute;top:13px;right:13px;width:32px;height:32px;border-radius:9.5px;border:1px solid var(--accent)}
   .fr-hd{display:flex;align-items:center;gap:17.5px}
   .fr-hi{width:35px;height:35px;flex:none;color:var(--primary)}
@@ -2955,6 +3254,12 @@ $ReportTemplate = @'
   .fr-row:last-child{border-radius:0 0 11px 11px}
   .fr-row:only-child{border-radius:11px}
   .ol-row.fr-row:hover{background:color-mix(in oklab,var(--accent) 30%,transparent)}
+  /* a friend's namecard shows faintly at the right end of their row */
+  .ol-row.fr-row.nc{--rt:color-mix(in oklab,var(--accent) 12%,transparent);
+    background:linear-gradient(var(--rt),var(--rt)),linear-gradient(90deg,var(--card) 42%,color-mix(in oklab,var(--card) 62%,transparent) 74%,color-mix(in oklab,var(--card) 38%,transparent)),var(--nc) right 30%/60% auto no-repeat,var(--card)}
+  .ol-row.fr-row.nc:hover{--rt:color-mix(in oklab,var(--accent) 30%,transparent)}
+  .fr-dot.ld i{animation:frPulse 1.1s ease-in-out infinite alternate}
+  @keyframes frPulse{to{opacity:.3}}
   .ol-row.fr-row .av{--s:51px;border-radius:50%;overflow:hidden}
   .ol-row.fr-row .ol-who b{font-size:15px}
   .ol-row.fr-row .ol-who small{font-size:12.5px}
@@ -3042,6 +3347,94 @@ $ReportTemplate = @'
   .lb-own{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px 0 2px;border-radius:99px;flex:none;white-space:nowrap;max-width:140px;
           background:color-mix(in oklab,var(--primary) 14%,transparent);color:var(--fg-75);font-size:11.5px;font-weight:600;line-height:1}
   .lb-own > span{overflow:hidden;text-overflow:ellipsis}
+  /* profile cards */
+  .fr-pc{grid-column:1/3;display:grid;grid-template-columns:auto minmax(0,1fr);gap:17.5px;align-items:center;min-width:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;border-radius:10px}
+  .fr-pc:hover .ol-who b,.fr-pc:focus-visible .ol-who b{color:var(--primary)}
+  .fr-pc:focus-visible{outline:2px solid var(--primary);outline-offset:4px}
+  .lb-own[data-pcid]{cursor:pointer} .lb-own[data-pcid]:hover{box-shadow:0 0 0 1px var(--primary)}
+  .pc-box{width:min(620px,100%)} .pc-box.pc-wide{width:min(880px,100%)}
+  .pc-hero{position:relative;aspect-ratio:3/1;border-radius:14px;overflow:hidden;background:linear-gradient(135deg,oklch(32% .05 260),oklch(22% .03 260))}
+  .pc-hero.plain{aspect-ratio:auto;height:150px}
+  .pc-nc{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 30%;animation:pcIn .6s var(--ease) both}
+  .pc-hero::after{content:"";position:absolute;inset:0;background:linear-gradient(to top,rgb(0 0 0 / .78),rgb(0 0 0 / .25) 45%,transparent 70%);pointer-events:none}
+  .pc-id{position:absolute;left:16px;right:16px;bottom:12px;z-index:1;display:flex;align-items:flex-end;gap:14px;min-width:0}
+  .pc-id .av{--s:68px;flex:none;border-radius:50%;box-shadow:0 0 0 3px rgb(255 255 255 / .85),0 6px 18px rgb(0 0 0 / .45)}
+  .pc-nm{display:flex;flex-direction:column;gap:2px;min-width:0;color:#fff}
+  .pc-nm b{font-size:23px;line-height:28px;font-weight:800;text-shadow:0 2px 8px rgb(0 0 0 / .5);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pc-nm small{font-size:13px;color:rgb(255 255 255 / .75)}
+  .pc-nm .tt{margin-top:6px}
+  @keyframes pcIn{from{opacity:0;transform:scale(1.04)}}
+  .pc-meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+  .pc-chip{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 12px;border-radius:99px;background:var(--bg);border:1px solid var(--accent);font-size:13px;white-space:nowrap}
+  .pc-chip small{color:var(--fg-50);font-size:12.5px} .pc-chip b{font-variant-numeric:tabular-nums}
+  .pc-chip > svg{width:15px;height:15px;color:var(--primary)}
+  .pc-copy{display:grid;place-items:center;width:24px;height:24px;margin-right:-6px;padding:0;border:0;border-radius:6px;background:none;color:var(--fg-50);cursor:pointer}
+  .pc-copy:hover{background:var(--accent);color:var(--fg)} .pc-copy svg{width:14px;height:14px}
+  .pc-sec h3{margin:14px 0 8px;font-size:13px;font-weight:700}
+  .pc-favs{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  .pc-fav{position:relative;height:150px;border-radius:12px;overflow:hidden;background:radial-gradient(120% 80% at 50% 25%,oklch(32% .05 280 / .9),oklch(18% .02 260))}
+  .pc-fav img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 8%;transition:transform .4s var(--ease)}
+  .pc-fav:hover img{transform:scale(1.05)}
+  .pc-fav span{position:absolute;left:0;right:0;bottom:0;padding:22px 10px 9px;color:#fff;font-size:13.5px;font-weight:700;background:linear-gradient(to top,rgb(0 0 0 / .8),transparent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pc-two{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
+  .pc-tops{display:flex;flex-direction:column;gap:6px}
+  .pc-top{display:flex;align-items:center;gap:10px;min-width:0;padding:5px 10px;border-radius:10px;background:var(--bg)}
+  .pc-top .av{--s:30px;flex:none}
+  .pc-ec{flex:none;width:30px;height:30px;border-radius:50%;overflow:hidden;background:var(--accent)} .pc-ec img{width:100%;height:100%;object-fit:cover}
+  .pc-tn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;flex:1;min-width:0}
+  .pc-tn b{font-size:13.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .pc-tn small{font-size:12px;color:var(--fg-50)}
+  .pc-pct{font-size:16px;font-weight:800;font-variant-numeric:tabular-nums;flex:none} .pc-pct small{font-size:11px;margin-left:1px}
+  .pc-none{padding:14px;border-radius:10px;background:var(--bg);color:var(--fg-50);font-size:13px;text-align:center}
+  .pc-foot{display:flex;align-items:center;justify-content:flex-end;gap:14px;margin-top:14px;flex-wrap:wrap}
+  .pc-foot .btn-pri{display:inline-flex;align-items:center;gap:7px} .pc-foot .btn-pri svg{width:14px;height:14px}
+  .pc-hedit{position:absolute;top:10px;right:10px;z-index:2;display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:99px;border:1px solid rgb(255 255 255 / .25);
+            background:rgb(10 12 20 / .55);backdrop-filter:blur(6px);color:#fff;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;transition:background .15s,border-color .15s,transform .15s}
+  .pc-hedit svg{width:13px;height:13px} .pc-hedit:hover{background:rgb(10 12 20 / .75);border-color:rgb(255 255 255 / .5);transform:translateY(-1px)}
+  .pc-off{display:inline-flex;align-items:center;gap:6px;margin-right:auto;font-size:13px;color:var(--fg-50)} .pc-off svg{width:15px;height:15px}
+  /* titles, built like the game's: background, decorations, character and text on a 380 x 64 card */
+  .tt{position:relative;display:inline-block;flex:none;vertical-align:middle;--tc:#d9defa;transition:scale .3s var(--ease)}
+  .tt:hover,.pc-tto:hover .tt{scale:1.05}
+  .tt-in{position:absolute;left:0;top:0;width:380px;height:64px;transform-origin:0 0}
+  .tt-in img{position:absolute;pointer-events:none;user-select:none}
+  .tt-t{position:absolute;top:0;height:64px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:600;line-height:1;white-space:nowrap;
+        -webkit-text-stroke:3px rgb(20 16 28 / .85);paint-order:stroke fill;text-shadow:0 1px 4px rgb(0 0 0 / .6)}
+  /* animated ones (like the game's particle effects): a glow pulsing at both ends, sparks drifting off them and a flare */
+  .tt-fx{position:absolute;inset:0;pointer-events:none}
+  .tt-fx i{position:absolute;display:block}
+  .tt-gl{top:-24px;width:150px;height:112px;border-radius:50%;opacity:.5;mix-blend-mode:screen;
+         background:radial-gradient(closest-side,color-mix(in srgb,var(--tc) 90%,transparent),color-mix(in srgb,var(--tc) 32%,transparent) 55%,transparent);animation:ttPulse 3.2s ease-in-out infinite}
+  .tt-gl.l{left:-56px} .tt-gl.r{right:-56px;animation-delay:-1.6s}
+  @keyframes ttPulse{50%{opacity:.95;transform:scale(1.14)}}
+  .tt-sp{left:var(--x);top:var(--y);width:var(--s);height:var(--s);margin:calc(var(--s) / -2);border-radius:50%;opacity:0;
+         background:radial-gradient(circle,#fff 0 20%,var(--tc) 42%,transparent 70%);animation:ttSp var(--d) var(--dl) ease-out infinite}
+  @keyframes ttSp{0%{opacity:0;transform:translate(0,0) scale(.3)}22%{opacity:1;transform:translate(calc(var(--dx) * .2),calc(var(--dy) * .2)) scale(1)}
+                  100%{opacity:0;transform:translate(var(--dx),var(--dy)) scale(.15)}}
+  .tt-fl{right:22px;top:2px;width:60px;height:60px;opacity:0;filter:drop-shadow(0 0 5px var(--tc));animation:ttFl 3.2s ease-in-out infinite;
+         background:linear-gradient(90deg,transparent,#fff 50%,transparent) center/100% 2px no-repeat,linear-gradient(transparent,#fff 50%,transparent) center/2px 100% no-repeat}
+  @keyframes ttFl{0%,100%{opacity:0;transform:scale(.3) rotate(0)}50%{opacity:1;transform:scale(1) rotate(90deg)}}
+  @media (prefers-reduced-motion:reduce){.tt-fx i{animation:none} .tt-sp,.tt-fl{display:none} .tt{transition:none}}
+  /* editing your card */
+  .pc-ed{display:flex;flex-direction:column;gap:18px}
+  .pc-ncs[hidden],.pc-tts[hidden]{display:none}
+  .pc-ncs{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;max-height:272px;overflow:auto;padding:3px}
+  .pc-nco,.pc-tto{position:relative;padding:0;border-radius:9px;border:2px solid transparent;background:var(--bg);cursor:pointer;overflow:hidden;transition:border-color .15s,box-shadow .15s,transform .15s}
+  .pc-nco{aspect-ratio:728/360} .pc-nco img{width:100%;height:100%;object-fit:cover;display:block}
+  .pc-nco > span,.pc-tto > span:only-child{display:grid;place-items:center;height:100%;color:var(--fg-50);font-size:13px;font-weight:600}
+  .pc-nco:hover,.pc-tto:hover{border-color:var(--accent);transform:translateY(-1px)}
+  .pc-nco.on,.pc-tto.on{border-color:var(--primary);box-shadow:0 0 0 3px color-mix(in oklab,var(--primary) 25%,transparent)}
+  .pc-nco.pop,.pc-tto.pop{animation:pop .3s var(--ease)}
+  .pc-tts{display:grid;grid-template-columns:repeat(auto-fill,minmax(206px,1fr));gap:6px;max-height:232px;overflow:auto;padding:3px}
+  .pc-tto{display:grid;place-items:center;height:46px;overflow:visible}
+  .pc-tto:not(.on):not(:hover) .tt-fx{display:none}
+  /* recorded effects: drawn over a 560 x 200 area around the 380 x 64 card, as in the game */
+  .tfx{position:absolute;left:-90px;top:-68px;width:560px;height:200px;pointer-events:none;background:no-repeat 0 0/100% 100%}
+  .pc-tto:not(.on):not(:hover) .tfx{display:none}
+  @media (prefers-reduced-motion:reduce){.tfx.sh{animation:none!important}}
+  .pc-fsel{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .pc-row2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  .pc-bd{display:grid;grid-template-columns:1.5fr 1fr;gap:8px}
+  @media (max-width:640px){.pc-two,.pc-row2,.pc-fsel{grid-template-columns:minmax(0,1fr)} .pc-id .av{--s:60px} .pc-nm b{font-size:19px} .pc-hero{aspect-ratio:2/1} .pc-fav{height:120px}
+    .pc-nm .tt{transform:scale(.56);transform-origin:0 0;margin-bottom:-24px;margin-right:-141px}}
   .lb-own .av,.bb-pc .lb-own .av,.bb-pc.p1 .lb-own .av,.bb-row .rk-who .lb-own .av,.rk-who .lb-own .av{--s:16px}
   .lb-own .av .ini{font-size:7.5px}
   .lb-own.me{padding:0 8px;background:color-mix(in oklab,var(--primary) 18%,transparent);color:var(--primary)}
@@ -3595,6 +3988,29 @@ $ReportTemplate = @'
   .st-node.on i{border:2px solid var(--primary);background:color-mix(in oklab,var(--primary) 18%,transparent);box-shadow:0 0 14px color-mix(in oklab,var(--primary) 30%,transparent)}
   .st-node.on i::before{background:var(--fg);border-color:var(--fg)}
   .st-node.bump{animation:bump .3s var(--ease)}
+  /* with the game's icons: white nodes with dark pictures (in dark themes), like the game */
+  /* the game icons are white: shown dimmed on locked nodes, dark on the filled ones (and the other way round on light themes) */
+  .fi{display:block;width:62%;height:62%;object-fit:contain;pointer-events:none;opacity:.55;transition:opacity .2s,filter .2s}
+  :root.light .fi{filter:brightness(0);opacity:.5}
+  .st-node.ic:hover .fi{opacity:.85}
+  .st-node.ic.on .fi,.st-sk .fi{filter:brightness(0);opacity:.85}
+  :root.light .st-node.ic.on .fi,:root.light .st-sk .fi{filter:none;opacity:1}
+  .st-node.ic i{width:42px;height:42px;margin-bottom:0;color:var(--fg-50);border-style:solid;border-color:color-mix(in oklab,var(--fg) 22%,transparent);background:color-mix(in oklab,var(--fg) 4%,transparent)}
+  .st-node.ic i::before{display:none}
+  .st-node.ic:hover i{border-color:var(--primary);color:var(--fg-75)}
+  .st-node.ic.on i{color:var(--card);background:var(--fg);border-color:var(--fg);box-shadow:0 0 0 3px color-mix(in oklab,var(--fg) 13%,transparent),0 0 16px color-mix(in oklab,var(--fg) 22%,transparent)}
+  .st-node.ic.on:hover i{box-shadow:0 0 0 3px color-mix(in oklab,var(--primary) 45%,transparent),0 0 16px color-mix(in oklab,var(--fg) 22%,transparent)}
+  .st-node.dia.ic i{width:34px;height:34px;margin:4px 0;border-radius:6px}
+  .st-node.dia.ic .fi{transform:rotate(-45deg);width:74%;height:74%}
+  .st-wrap.gm .st-lk{width:1px;margin:4px 0;background:linear-gradient(var(--fg-25,color-mix(in oklab,var(--fg) 25%,transparent)),color-mix(in oklab,var(--fg) 8%,transparent))}
+  .st-sk{position:relative;display:grid;place-items:center;width:44px;height:44px;margin:6px auto 12px;border-radius:7px;transform:rotate(45deg);color:var(--card);background:var(--fg);cursor:default;
+         box-shadow:0 0 0 3px color-mix(in oklab,var(--fg) 15%,transparent),0 0 20px color-mix(in oklab,var(--fg) 24%,transparent);transition:transform .2s var(--ease)}
+  .st-sk .fi{transform:rotate(-45deg);width:76%;height:76%}
+  .st-sk:hover{transform:rotate(45deg) scale(1.06)}
+  .st-sk.sm{width:38px;height:38px;margin:0;border-radius:50%;transform:none} .st-sk.sm .fi{transform:none;width:70%;height:70%}
+  .st-exi:hover .st-sk.sm{transform:scale(1.06)}
+  .st-ex{display:flex;justify-content:center;gap:44px;margin-top:18px}
+  .st-exi{display:flex;flex-direction:column;align-items:center;gap:7px;cursor:default} .st-exi small{font-size:12px;color:var(--fg-75);white-space:nowrap}
   .st-skill{display:flex;flex-direction:column;gap:6px;width:100%;text-align:center}
   .st-name{font-size:13px;line-height:18px;font-weight:600;color:var(--fg-75);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .st-name .lg{display:none}
@@ -3637,13 +4053,12 @@ $ReportTemplate = @'
   .ci .adj button:disabled{opacity:.35;cursor:default;background:var(--card)}
   .ci .rk-adj{margin-top:-2px}
   /* Collection Edit: a card opens its chain / rank window */
-  .ci[data-cho]{cursor:pointer;transition:background .15s,box-shadow .15s,transform .15s,opacity .15s}
-  .ci[data-cho]:hover,.ci[data-cho]:focus-visible{background:var(--accent);outline:none;transform:translateY(-2px)}
-  .ci-st{font-size:12px;line-height:18px;min-height:18px;color:var(--fg-50);font-variant-numeric:tabular-nums}
-  .ci-st.ed{color:var(--primary)}
-  .ci-pen{position:absolute;top:8px;left:8px;width:22px;height:22px;border-radius:6px;display:grid;place-items:center;color:var(--fg-75);background:var(--card);opacity:0;transition:opacity .15s}
-  .ci-pen svg{width:12px;height:12px}
-  .ci[data-cho]:hover .ci-pen,.ci[data-cho]:focus-visible .ci-pen{opacity:1}
+  .cv[data-cho]{cursor:pointer;transition:transform .15s,box-shadow .15s}
+  .cv[data-cho]:hover,.cv[data-cho]:focus-visible{transform:translateY(-3px);box-shadow:var(--hl-lg),0 0 0 2px var(--primary);outline:none}
+  .cv .ci-pen{position:absolute;top:8px;left:8px;z-index:2;width:26px;height:26px;border-radius:7px;display:grid;place-items:center;color:#fff;background:rgb(0 0 0 / .55);
+        backdrop-filter:blur(4px);transition:background .15s,color .15s}
+  .cv .ci-pen svg{width:13px;height:13px}
+  .cv[data-cho]:hover .ci-pen,.cv[data-cho]:focus-visible .ci-pen{background:var(--primary);color:var(--on-primary)}
   /* the chain / rank window and the build page's strip */
   .ch-box{width:min(640px,100%)}
   .ch-hd{display:flex;align-items:center;gap:12px;margin:0;min-width:0} .ch-hd .av{--s:44px;flex:none}
@@ -3651,16 +4066,15 @@ $ReportTemplate = @'
   .ch-seg{display:flex;gap:4px;flex-wrap:wrap}
   .ch-s{position:relative;flex:1 1 0;min-width:42px;height:38px;padding:0 8px;border-radius:9px;border:1px solid var(--accent);background:var(--bg);color:var(--fg-75);
         font:inherit;font-size:13.5px;font-weight:700;cursor:pointer;transition:background .15s,border-color .15s,color .15s,transform .15s}
-  .ch-s.no{flex:1.9 1 0;font-weight:600;white-space:nowrap}
+  .ch-s.no{flex:none;padding:0 14px;font-weight:600;white-space:nowrap}
   .ch-gap{visibility:hidden;pointer-events:none}
   .ch-s:hover{border-color:color-mix(in oklab,var(--primary) 55%,transparent);color:var(--fg)}
   .ch-s:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
   .ch-s.lit{background:color-mix(in oklab,var(--primary) 14%,var(--bg));border-color:color-mix(in oklab,var(--primary) 30%,transparent);color:var(--fg)}
   .ch-s.on{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
-  .ch-s.pull::after{content:"";position:absolute;left:50%;bottom:4px;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:currentColor;opacity:.55}
   .ch-s.pop{animation:pop .35s var(--ease) both}
   .ch-seg.sm .ch-s{height:30px;min-width:36px;font-size:12.5px;border-radius:8px}
-  .ch-seg.sm .ch-s.no{flex:1.9 1 0}
+  .ch-seg.sm .ch-s.no{padding:0 12px}
   .ch-list{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:14px}
   .ch-r{display:flex;align-items:center;gap:10px;min-width:0;padding:8px 10px;border-radius:9px;border:1px solid transparent;background:var(--bg);color:var(--fg-50);
         font:inherit;font-size:13px;text-align:left;cursor:pointer;transition:background .15s,color .15s,border-color .15s}
@@ -3681,7 +4095,7 @@ $ReportTemplate = @'
   .bd-chl{font-size:12.5px;font-weight:600;color:var(--fg-50);white-space:nowrap}
   .bd-chain .ch-seg{flex:1;min-width:300px}
   .bd-chain .ch-s:not(.on):not(.lit){background:var(--card)}   /* on the page itself, not inside a panel */
-  @media (max-width:640px){.ch-list{grid-template-columns:1fr} .ch-el{grid-template-columns:1fr;gap:6px} .ch-seg{flex-wrap:nowrap;gap:3px} .ch-s{min-width:0;padding:0 2px;font-size:12.5px} .ch-s.no{font-size:11.5px}
+  @media (max-width:640px){.ch-list{grid-template-columns:1fr} .ch-el{grid-template-columns:1fr;gap:6px} .ch-seg{flex-wrap:nowrap;gap:3px} .ch-s{min-width:0;padding:0 2px;font-size:12.5px} .ch-s.no,.ch-seg.sm .ch-s.no{padding:0 8px;font-size:11.5px}
     .bd-chain{flex-direction:column;align-items:stretch;gap:6px} .bd-chain .ch-seg{min-width:0;width:100%}}
   /* edit mode cards: roomier, so names and the steppers fit */
   .ci{gap:10px;padding:22px 10px 14px}
@@ -4245,6 +4659,20 @@ $ReportTemplate = @'
   .inv-ob{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
   #coPanel.inv-mode .tools > :not(#coKind){display:none}
   .inv-saved{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:20px;font-size:12px;color:var(--fg-50)}
+  /* the saved status: a soft green pill with a tick, amber with a clock when it's out of date */
+  .inv-at{display:inline-flex;align-items:center;gap:7px;min-width:0;padding:4px 12px 4px 5px;border-radius:999px;font-size:12.5px;color:var(--fg-75);cursor:default;
+          background:color-mix(in oklab,var(--good) 13%,transparent);border:1px solid color-mix(in oklab,var(--good) 32%,transparent);transition:background .25s,border-color .25s}
+  .inv-at:empty{display:none}
+  .inv-at b{color:var(--fg);font-weight:700}
+  .inv-at span{color:var(--fg-50);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .inv-ck{display:grid;place-items:center;flex:none;width:18px;height:18px;border-radius:50%;background:var(--good);color:#fff;transition:background .25s}
+  .inv-ck svg{width:11px;height:11px}
+  .inv-ck.hit{animation:invHit .45s var(--ease)}
+  @keyframes invHit{0%{transform:scale(1)}35%{transform:scale(1.3)}100%{transform:scale(1)}}
+  .inv-at.stale{background:color-mix(in oklab,var(--mid) 13%,transparent);border-color:color-mix(in oklab,var(--mid) 34%,transparent)}
+  .inv-at.stale .inv-ck{background:var(--mid)}
+  .inv-at.stale span{color:var(--mid-t)}
+  @media (prefers-reduced-motion:reduce){.inv-ck.hit{animation:none}}
   .pl-have{margin:-12px 0 22px;padding-bottom:20px;border-bottom:1px solid var(--accent)}
   .pl-hv-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
   .pl-hv-head h3{margin:0}
@@ -4293,12 +4721,15 @@ $ReportTemplate = @'
   .hn-chance .td-go{margin-left:auto}
   .hn-meta{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:14px;font-size:12.5px;line-height:18px;color:var(--fg-75)}
   .hn-meta b{color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums}
-  .hn-meta svg{vertical-align:-2px;margin-right:6px;opacity:.85}
+  .hn-meta > span{display:inline-flex;align-items:center;gap:5px}
+  .hn-meta svg{flex:none;margin-right:1px;opacity:.85}
+  .hn-meta .it{width:18px;height:18px;margin:0 1px 0 0}
   .hn-none{font-size:13px;line-height:20px;color:var(--fg-75);padding:12px 14px;border-radius:12px;border:1px dashed var(--accent)}
   .td{grid-template-columns:36px minmax(0,1fr) auto;gap:12px}
   .td-ic{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;overflow:hidden;color:var(--primary);background:color-mix(in oklab,var(--primary) 15%,transparent)}
   .td-ic.pic{border-radius:50%;background:var(--card);border:2px solid var(--accent)}
   .td-ic img{width:100%;height:100%;object-fit:cover;display:block}
+  .td-ic.it-pic{padding:5px} .td-ic.it-pic img{object-fit:contain;filter:drop-shadow(0 1px 1px rgba(0,0,0,.35))}
   .td-go{display:grid;place-items:center;color:var(--fg-50);transition:transform .2s,color .2s}
   .td:hover .td-go,.hn-chance:hover .td-go{color:var(--primary);transform:translateX(2px)}
   .td-done{display:flex;align-items:center;gap:10px;padding:16px;border-radius:12px;font-weight:600;color:var(--good-t);background:color-mix(in oklab,var(--good) 12%,transparent)}
@@ -4486,6 +4917,12 @@ $ReportTemplate = @'
       <div class="modal-body" id="eiBody"></div>
     </div>
   </div>
+  <div class="modal" id="pcModal" hidden>
+    <div class="modal-box pc-box" role="dialog" aria-modal="true" aria-labelledby="pcHead">
+      <div class="modal-head"><h2 id="pcHead"></h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
+      <div class="modal-body" id="pcBody"></div>
+    </div>
+  </div>
   <div class="modal" id="chModal" hidden>
     <div class="modal-box ch-box" role="dialog" aria-modal="true" aria-labelledby="chHead">
       <div class="modal-head"><h2 class="ch-hd" id="chHead"></h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
@@ -4641,7 +5078,7 @@ $ReportTemplate = @'
     <div class="head-right" id="coChips"></div>
   </div>
   <div class="panel" id="coPanel">
-    <div class="tools" style="margin-bottom:24px">
+    <div class="tools" style="margin-bottom:16px">
       <div class="pills" id="coKind"><button class="pill" data-k="res">Resonators</button><button class="pill" data-k="wp">Weapons</button><button class="pill" data-k="inv">Inventory</button></div>
       <label class="search">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -4653,6 +5090,7 @@ $ReportTemplate = @'
       <button class="pill" id="coEdit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span>Edit</span></button>
       <i class="qi" tabindex="0" role="img" aria-label="Help" style="margin-left:4px" data-tip="Counts come from your pull history and the Wavebands you bought with Corals. Click Edit, then a resonator to set their Resonance Chain (S0 to S6) or a weapon to set its rank, for copies you got elsewhere (events, shop, free characters). Extra copies past S6 from your pulls are kept. Done keeps your changes, Cancel drops them. Your changes are saved with your other settings (see the save status in the top bar).">?</i>
     </div>
+    <div class="co-filt" id="coFilt"></div>
     <div id="coList"></div>
     <div id="coInv" hidden></div>
   </div>
@@ -4763,7 +5201,7 @@ $ReportTemplate = @'
       <dt>Builds &amp; teams</dt><dd><a href="https://game8.co/games/Wuthering-Waves/archives/454729" target="_blank" rel="noopener">game8.co</a>: tier list, teams, substat priority, main stats, Sonata sets, main echoes, weapon ranking, Energy Regen and stat goals, damage types, scaling stat, skill priority, Lv 90 base stats, redemption codes, upcoming characters</dd>
       <dt>Damage numbers</dt><dd><a href="https://www.prydwen.gg/wuthering-waves/characters" target="_blank" rel="noopener">prydwen.gg</a>: simulated damage at each Resonance Chain level, and Mornye's and Iuno's builds: weapons, Sonata sets, main stats, substat priority, skill order and stat goals (version 3.8, copied once: they don't update by themselves)</dd>
       <dt>Game data</dt><dd><a href="https://wutheringwaves.fandom.com/wiki/Wuthering_Waves_Wiki" target="_blank" rel="noopener">Wuthering Waves fandom wiki</a>: substat roll odds (as published by Kuro), echoes, Sonata effects and icons, weapon stats, effects and types</dd>
-      <dt>Newest additions</dt><dd><a href="https://encore.moe/" target="_blank" rel="noopener">encore.moe</a>: weapons the wiki has no stats for yet, base stats a build guide doesn't list, skill tree stat nodes and how stats grow with level</dd>
+      <dt>Newest additions</dt><dd><a href="https://encore.moe/" target="_blank" rel="noopener">encore.moe</a>: weapons the wiki has no stats for yet, base stats a build guide doesn't list, skill tree stat nodes and how stats grow with level, the skill tree icons, namecards and titles</dd>
       <dt>Screenshots</dt><dd><a href="https://github.com/naptha/tesseract.js" target="_blank" rel="noopener">Tesseract.js</a>: reads echo screenshots on your PC (nothing is uploaded)</dd>
       <dt>Portraits</dt><dd><a href="https://wuwatracker.com/" target="_blank" rel="noopener">wuwatracker.com</a></dd>
     </dl>
@@ -5183,7 +5621,7 @@ playMotion($("chips"), mChips);
   $("theme").addEventListener("change", e => {
     const root = document.documentElement;
     if (!REDUCED) { root.classList.add("theme-fade"); clearTimeout(themes.t); themes.t = setTimeout(() => root.classList.remove("theme-fade"), 450); }
-    root.dataset.theme = e.target.value; root.classList.toggle("light", LIGHT.includes(e.target.value)); store.set("wuwa.theme", e.target.value);
+    root.dataset.theme = e.target.value; root.classList.toggle("light", LIGHT.includes(e.target.value)); store.set("wuwa.theme", e.target.value); onpSync();
     homeWelcomeSync();
     document.querySelectorAll("#pfBody .st-th").forEach(b => b.classList.toggle("on", b.dataset.theme === e.target.value));
     stDirty();
@@ -5281,12 +5719,26 @@ function csel(attrs, options, val, opts = {}) {
   // opts.icon(value) -> picture shown before the label (e.g. Sonata set icons); opts.lead: a fixed icon at the start of the button
   const lab = (v, l) => { if (!opts.icon) return esc(l); const s = opts.icon(v); return `<span class="li-l">${s ? `<img src="${esc(s)}" alt="">` : ""}${esc(l)}</span>`; };
   return `<div class="dd cs ${opts.cls || ""}" ${attrs} data-v="${esc(cur[0])}"><button class="dd-btn" type="button">${opts.lead || ""}${opts.icon ? lab(cur[0], cur[1]) : `<span>${esc(cur[1])}</span>`}${ICON.down}</button>` +
-    `<ul class="dd-menu">${find}${options.map(([v, l]) => `<li data-v="${esc(v)}" class="${String(v) === String(cur[0]) ? "sel" : ""}${opts.rec && opts.rec[v] ? " is-rec" : ""}">${lab(v, l)}${opts.rec && opts.rec[v] ? `<em class="rec">${esc(opts.rec[v])}</em>` : ""}</li>`).join("")}</ul></div>`;
+    `<ul class="dd-menu">${opts.head || ""}${find}${options.map(([v, l]) => `<li data-v="${esc(v)}" class="${String(v) === String(cur[0]) ? "sel" : ""}${opts.rec && opts.rec[v] ? " is-rec" : ""}">${lab(v, l)}${opts.rec && opts.rec[v] ? `<em class="rec">${esc(opts.rec[v])}</em>` : ""}</li>`).join("")}</ul></div>`;
 }
+// themes with light text on the accent colour: pictures on selected pills are drawn white there
+function onpSync() {
+  const c = getComputedStyle(document.documentElement).getPropertyValue("--on-primary").trim(), m = c.match(/^#([0-9a-f]{6})$/i);
+  let lt = false; if (m) { const v = parseInt(m[1], 16); lt = (0.299 * (v >> 16) + 0.587 * (v >> 8 & 255) + 0.114 * (v & 255)) / 255 > .55; }
+  document.documentElement.classList.toggle("onp-lt", lt);
+}
+onpSync();
 function cselOpen(el) {
   document.querySelectorAll(".dd.open").forEach(d => d.classList.remove("open"));
   const btn = el.querySelector(".dd-btn"), menu = el.querySelector(".dd-menu"), r = btn.getBoundingClientRect();
-  el.classList.toggle("up", r.bottom + Math.min(300, menu.scrollHeight) + 12 > innerHeight && r.top > 320);
+  // room above and below inside whatever clips it (a window's scrolling body, or the page): open towards the bigger side if it doesn't fit below
+  let top = 0, bot = innerHeight;
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    if (/(auto|scroll|hidden)/.test(getComputedStyle(p).overflowY)) { const q = p.getBoundingClientRect(); top = Math.max(top, q.top); bot = Math.min(bot, q.bottom); break; }
+  }
+  const below = bot - r.bottom - 12, above = r.top - top - 12, need = Math.min(300, menu.scrollHeight), up = below < need && above > below;
+  el.classList.toggle("up", up);
+  if (el.classList.contains("cs")) menu.style.maxHeight = (need > (up ? above : below) ? Math.max(150, up ? above : below) + "px" : "");
   el.classList.toggle("rt", r.left + menu.offsetWidth > document.documentElement.clientWidth - 8);   // no room on the right: open leftwards
   el.classList.add("open");
   menu.querySelectorAll("li").forEach(li => li.classList.remove("hide", "act"));
@@ -5339,7 +5791,7 @@ document.addEventListener("keydown", e => {
   const open = el.classList.contains("open");
   if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp") && e.target.classList.contains("dd-btn")) { e.preventDefault(); cselOpen(el); return; }
   if (!open) return;
-  const items = [...el.querySelectorAll("li[data-v]:not(.hide)")];
+  const items = [...el.querySelectorAll("li[data-v]:not(.hide):not(.gone)")];
   let i = items.findIndex(li => li.classList.contains("act"));
   if (i < 0) i = items.findIndex(li => li.classList.contains("sel"));
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -5548,12 +6000,13 @@ function renderPanels() {
   $("ovTitle").textContent = p.name;
   $("overview").innerHTML = `
     <div class="kv"><span>Total Pulls</span><b>${fmt(p.total)}</b></div>
-    <div class="kv"><span>Total Astrites</span><b>${FREE_POOLS.includes(p.type) ? "Free" : fmt(astOf(p))}</b></div>
+    <div class="kv"><span>Total Astrites</span><span class="kv-v">${FREE_POOLS.includes(p.type) ? "" : `<i class="it" data-ico="ast"></i>`}<b>${FREE_POOLS.includes(p.type) ? "Free" : fmt(astOf(p))}</b></span></div>
     <div class="kv g"><span>5${STAR} Pulls</span><b>${p.fives.length}</b></div>
     <div class="kv p"><span>4${STAR} Pulls</span><b>${p.fours.length}</b></div>
     <div class="ov-foot">Next 5${STAR} <b>${p.type === FEATURED_RES ? (p.guaranteed ? "Guaranteed" : "50/50") : "-"}</b></div>`;
 
   const free = FREE_POOLS.includes(p.type), q = free ? 5 : state.luck;   // the free selector has no luck to rate, and no 4-stars
+  itemIcons($("overview"));
   $("luckTitle").innerHTML = `${q}&#10022; Luck Rating`;
   $("luckPrev").innerHTML = ICON.prev; $("luckNext").innerHTML = ICON.next;
   $("luckPrev").disabled = q === 5; $("luckNext").disabled = q === 4 || free;
@@ -5998,7 +6451,7 @@ $("view-planner").addEventListener("change", e => {
 // Rarity for characters you haven't pulled (pulled ones use the rarity from your history). Add new 4-stars here.
 const FOUR_STAR_RES = ["Aalto", "Baizhi", "Buling", "Chixia", "Danjin", "Lumi", "Mortefi", "Sanhua", "Taoqi", "Yangyang", "Yuanwu", "Youhu"];
 const NOT_UNITS = /stay tuned|powershell/i;
-const coll = { kind: "res", unowned: false, edit: false, q: "", adj: JSON.parse(store.get("wuwa.collection") || "{}"), wr: JSON.parse(store.get("wuwa.wrank") || "{}") };
+const coll = { kind: "res", unowned: false, edit: false, q: "", el: "", wt: "", qf: 0, adj: JSON.parse(store.get("wuwa.collection") || "{}"), wr: JSON.parse(store.get("wuwa.wrank") || "{}") };
 // Rover used to have one count for every element: each element gets it once, then they're set apart
 if (coll.adj.rover != null) {
   ["spectro", "havoc", "aero", "electro"].forEach(e => { if (coll.adj["rover" + e] == null) coll.adj["rover" + e] = coll.adj.rover; });
@@ -6062,7 +6515,7 @@ function renderPlHave(W, subLeft, subAst) {
   const subTip = plan.subEnd ? (plan.renew && subLeft ? "Renews " : subLeft ? "Ends " : "Ended ") + new Date(plan.subEnd).toLocaleDateString("en-US", { month: "short", day: "numeric" }) + (subAst ? DOT + "+" + fmt(subAst) + " Astrites while you save" : "") : "";
   $("plHave").innerHTML = `<div class="pl-hv-head"><h3 class="hq">What you have${qi("From your Inventory (a tab in Collection). Edit it there or here: the Planner always uses what's in it.")}</h3>
       <button class="btn-sm" type="button" data-inv>Edit inventory</button></div>
-    <div class="pl-hv-row"><span class="pl-hv now" data-tip="${esc(pullsNowTip(W ? 2 : 1))}"><i class="it" data-ico="${W ? "ft" : "rt"}"></i><b>${fmt(pullsNow(W ? 2 : 1).n)}</b><span>pulls now</span></span>${chip("ast", fmt(Math.max(0, num(plan.ast))), "Astrites")}${chip("lun", fmt(Math.max(0, num(plan.lun))), "Lunite")}${chip(W ? "ft" : "rt", fmt(Math.max(0, num(plan[tideKey()]))), W ? "Forging Tides" : "Radiant Tides")}${chip("ag", ag == null ? "-" : fmt(ag), "Afterglow")}${chip("osc", osc == null ? "-" : fmt(osc), "Oscillated")}${plan.subEnd ? `<span class="pl-hv" data-tip="${esc(subTip)}">${hmSvg(HM_P.moon, 15)}<b>${subLeft}</b><span>day${subLeft === 1 ? "" : "s"} of Subscription</span></span>` : ""}</div>
+    <div class="pl-hv-row"><span class="pl-hv now" data-tip="${esc(pullsNowTip(W ? 2 : 1))}"><i class="it" data-ico="${W ? "ft" : "rt"}"></i><b>${fmt(pullsNow(W ? 2 : 1).n)}</b><span>pulls now</span></span>${chip("ast", fmt(Math.max(0, num(plan.ast))), "Astrites")}${chip("lun", fmt(Math.max(0, num(plan.lun))), "Lunite")}${chip(W ? "ft" : "rt", fmt(Math.max(0, num(plan[tideKey()]))), W ? "Forging Tides" : "Radiant Tides")}${chip("ag", ag == null ? "-" : fmt(ag), "Afterglow")}${chip("osc", osc == null ? "-" : fmt(osc), "Oscillated")}${plan.subEnd ? `<span class="pl-hv" data-tip="${esc(subTip)}">${((DATA && DATA.items) || {}).sub ? `<i class="it" data-ico="sub"></i>` : hmSvg(HM_P.moon, 15)}<b>${subLeft}</b><span>day${subLeft === 1 ? "" : "s"} of Subscription</span></span>` : ""}</div>
     ${n ? `<p class="pl-hv-at t-mid">${n} pull${n === 1 ? "" : "s"} since you last updated your Astrites and Tides</p>` : inv.at ? `<p class="pl-hv-at">Updated ${invAgo(inv.at)}</p>` : `<p class="pl-hv-at">Nothing in your Inventory yet</p>`}`;
   itemIcons($("plHave"));
 }
@@ -6083,7 +6536,7 @@ function invFormHtml(inModal) {
   const ob = b => csel(`data-oscb="${b}"`, Array.from({ length: 8 }, (_, i) => [String(i), i + " of 7"]), String(plan.oscB[b] || 0));
   return `<div class="inv-tiles">${invTile("ast", "ast", "Astrites", plan.ast)}${invTile("lun", "lun", "Lunite", plan.lun, "It trades 1:1 for Astrites, so the Planner counts it the same way.")}${invTile("tides", "rt", "Radiant Tides", plan.tides)}${invTile("tidesW", "ft", "Forging Tides", plan.tidesW)}${invTile("lt", "lt", "Lustrous Tides", inv.lt, "For the standard banners. The Planner doesn't use them.")}${invTile("ag", "ag", "Afterglow Coral", ag, "The number at the top of the Afterglow Coral store. " + AG_TIDE + " buys a Tide (no limit) and a Waveband costs " + AG_WAVEBAND + ".\n\nIt keeps up by itself: the Coral your new pulls earn is added for you.")}${invTile("osc", "osc", "Oscillated Coral", osc, "The number at the top of the Oscillated Coral store. 70 buys a Tide, up to 7 Radiant and 7 Forging Tides per version update. Every 3" + STAR + " weapon you pull gives 15.\n\nIt keeps up by itself: the Coral your new pulls earn is added for you.")}</div>
     <div class="inv-more">
-      <div><h3 class="hq">Lunite Subscription${qi("It gives 90 Astrites a day for 30 days. Each renewal also gives 300 Lunite, counted as 300 Astrites since you can trade them 1:1.\n\nEnter the days left shown in the game once: it counts down on its own after that. Leave it empty if you don't have one.")}</h3>
+      <div><h3 class="hq"><i class="it" data-ico="sub"></i>Lunite Subscription${qi("It gives 90 Astrites a day for 30 days. Each renewal also gives 300 Lunite, counted as 300 Astrites since you can trade them 1:1.\n\nEnter the days left shown in the game once: it counts down on its own after that. Leave it empty if you don't have one.")}</h3>
         <div class="field"><span>Days left</span><input class="inp" type="number" min="0" step="1" data-inv-k="sub" value="${plan.subEnd ? sl : ""}" placeholder="No subscription">
         <button type="button" class="sw inv-renew" role="switch" aria-checked="${!!plan.renew}"><i></i><span>Renew when it ends<small class="inv-subh"></small></span></button></div></div>
       <div><h3 class="hq">Bought with Oscillated Coral this version${qi("The Oscillated Coral store sells 7 Radiant and 7 Forging Tides per version update, so the Planner only counts the ones still left.")}</h3>
@@ -6096,7 +6549,14 @@ function invStatus() {
   const sub = !plan.subEnd ? "" : (plan.renew && sl ? "Renews " : sl ? "Ends " : "Ended ") + new Date(plan.subEnd).toLocaleDateString("en-US", { month: "short", day: "numeric" }) + (C.subAst ? DOT + "+" + fmt(C.subAst) + " Astrites while you save" : "");
   document.querySelectorAll(".inv-subh").forEach(x => x.textContent = sub);
   document.querySelectorAll(".inv-renew").forEach(x => x.setAttribute("aria-checked", String(!!plan.renew)));
-  document.querySelectorAll(".inv-at").forEach(x => { x.textContent = "Saved as you type" + (n ? DOT + n + " pull" + (n === 1 ? "" : "s") + " since you last updated your Astrites and Tides" : inv.at ? DOT + "updated " + invAgo(inv.at) : ""); x.classList.toggle("t-mid", !!n); });
+  // a green tick and "Saved"; amber with a clock once pulls were made after the last update
+  const sv = n ? n + " pull" + (n === 1 ? "" : "s") + " since you last updated your Astrites and Tides" : inv.at ? "updated " + invAgo(inv.at) : "";
+  const ic = n ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>'
+              : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5.5 12.5 4.2 4.2 8.8-9.4"/></svg>';
+  document.querySelectorAll(".inv-at").forEach(x => {
+    x.innerHTML = `<i class="inv-ck">${ic}</i><b>Saved</b>${sv ? `<span>${DOT}${esc(sv)}</span>` : ""}`;
+    x.classList.toggle("stale", !!n); x.dataset.tip = "Changes save as you type";
+  });
 }
 // the window, for editing it from the Planner without leaving
 function openInventory() {
@@ -6121,6 +6581,8 @@ function invChanged() {
   if ($("crTiles")) renderCoral();
   if (DATA && $("hmWallet")) { $("hmWallet").innerHTML = homeWallet(); itemIcons($("hmWallet")); }
   invStatus();
+  // the tick gives a small bounce each time something is saved
+  document.querySelectorAll(".inv-at:not(.stale) .inv-ck").forEach(x => { x.classList.remove("hit"); void x.offsetWidth; x.classList.add("hit"); });
 }
 function bindInv(el) {
   el.addEventListener("input", e => {
@@ -6183,7 +6645,7 @@ function renderCollection() {
   ].map(([b, s, c]) => `<div class="chip ${c}"><b>${b}</b><small>${s}</small></div>`).join("");
   // Inventory tab: what you own, then the Corals and the Wavebands bought with them
   const IV = coll.kind === "inv";
-  $("coPanel").classList.toggle("inv-mode", IV); $("coList").hidden = IV; $("coInv").hidden = !IV; $("coInvRow").hidden = !IV;
+  $("coPanel").classList.toggle("inv-mode", IV); $("coList").hidden = IV; $("coFilt").hidden = IV; $("coInv").hidden = !IV; $("coInvRow").hidden = !IV;
   if (IV) {
     playMotion($("coChips"), mC);
     if (coll.sig !== "inv" || !$("coInv").innerHTML) { $("coInv").innerHTML = invFormHtml(false); itemIcons($("coInv")); invStatus(); popIn($("coInv").querySelectorAll(".inv-tile")); }
@@ -6192,21 +6654,16 @@ function renderCollection() {
     return;
   }
   $("coInv").innerHTML = "";
-  const list = (W ? wps : res).filter(x => (x.count > 0 || coll.unowned) && (!q || x.name.toLowerCase().includes(q)));
+  // filters: element (resonators only) and 5 / 4 stars
+  const cfP = (at, v, on, html, tip) => `<button class="pill${on ? " on" : ""}" type="button" ${at}="${v}"${tip ? ` aria-label="${tip}"` : ""}>${html}</button>`;
+  const mF = snapMotion($("coFilt"));
+  const WT = W ? weaponTable() : {}, wType = x => (WT[x.k] || {}).t || "";
+  $("coFilt").innerHTML = (W ? `<div class="cf-g"><span class="cf-l">Type</span><div class="pills">${cfP("data-cft", "", !coll.wt, "All")}${CO_WTS.map(t => cfP("data-cft", t, coll.wt === t, `${typeIcon(t) ? `<img class="wt" src="${esc(typeIcon(t))}" alt="">` : ""}${t}`)).join("")}</div></div>` : `<div class="cf-g"><span class="cf-l">Element</span><div class="pills">${cfP("data-cfe", "", !coll.el, "All")}${CO_ELS.map(e => cfP("data-cfe", e, coll.el === e, `${typeIcon(e) ? `<span class="cf-ic" style="--m:url(&quot;${esc(typeIcon(e))}&quot;)"><img src="${esc(typeIcon(e))}" alt=""></span>` : ""}${e}`)).join("")}</div></div>`) +
+    `<div class="cf-g"><span class="cf-l">Quality</span><div class="pills">${cfP("data-cfq", 0, !coll.qf, "All")}${[5, 4].map(n => cfP("data-cfq", n, coll.qf === n, `<span class="cf-st q${n}">${STAR.repeat(n)}</span>`, n + " stars")).join("")}</div></div>`;
+  playMotion($("coFilt"), mF);
+  const list = (W ? wps : res).filter(x => (x.count > 0 || coll.unowned) && (!q || x.name.toLowerCase().includes(q)) && (W ? !coll.wt || wType(x) === coll.wt : !coll.el || (x.el || elOf(x.name)) === coll.el) && (!coll.qf || x.q === coll.qf));
   const max = W ? 5 : 7;
-  const card = x => {
-    const rank = x.count ? (W ? "R" + wRank(x) : "S" + Math.min(6, x.count - 1)) : "";
-    const extra = W ? 0 : Math.max(0, x.count - max), a = coll.adj[x.k] || 0;
-    const tip = `${x.name} - ${x.free ? (x.pulled ? "everyone starts with this one" : "unlocked in the story") : "pulled " + x.pulled}${x.wb ? ", " + x.wb + " bought with Coral" : ""}${a ? ", manual " + (a > 0 ? "+" : "") + a : ""}${extra ? ", " + extra + " extra beyond max" : ""}`;
-    return `<div class="ci q${x.q} ${x.count ? "" : "off"}" role="button" tabindex="0" data-cho="${esc(x.k)}" data-tip="${esc(tip + DOT + "click to set its " + (W ? "rank" : "Resonance Chain"))}">
-      ${rank ? `<span class="rk ${(W ? wRank(x) >= 5 : x.count >= max) ? "max" : ""}">${rank}</span>` : ""}
-      ${avatar(x.name, x.q)}
-      <div class="nm">${esc(x.name)}</div>
-      <div class="ci-st${a || (W && coll.wr[x.k] > 1) ? " ed" : ""}">${!x.count ? "Not owned" : W ? (wSpare(x) ? wSpare(x) + " spare" : x.count === 1 ? "1 copy" : "") : x.free ? "" : x.count + (x.count === 1 ? " copy" : " copies")}${extra ? " (+" + extra + ")" : ""}</div>
-      <span class="ci-pen" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></span>
-    </div>`;
-  };
-  // view mode: big portrait card, S-level up top, one pip per chain / rank
+  // big portrait card, S-level up top, one pip per chain / rank (in Edit, a click opens its chain / rank window)
   const big = x => {
     const rank = x.count ? (W ? "R" + wRank(x) : "S" + Math.min(6, x.count - 1)) : "";
     const lit = W ? (x.count ? wRank(x) : 0) : Math.max(0, Math.min(6, x.count - 1));
@@ -6219,9 +6676,10 @@ function renderCollection() {
       : `<span class="ini">${esc(x.name.slice(0, 1))}</span>`;
     const tip = W && !x.count ? `${x.name} - not owned` : W ? `${x.name} - ${x.count === 1 ? "1 copy" : x.count + " copies"}: ${rank}${spare ? " and " + spare + " more at R1" : ""}. Set the rank you refined it to in Edit.`
       : `${x.name}${rank ? " - " + rank : " - not owned"}${x.count ? " (" + x.count + (x.count === 1 ? " copy" : " copies") + ")" : ""}`;
-    const bdAttr = W ? "" : ` data-build="${esc(x.k)}"`, bdTag = !W && BUILDS[x.k] ? `<span class="cv-bd">Build</span>` : "";
+    const ed = coll.edit, pen = `<span class="ci-pen" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></span>`;
+    const bdAttr = ed ? ` role="button" tabindex="0" data-cho="${esc(x.k)}"` : W ? "" : ` data-build="${esc(x.k)}"`, bdTag = !W && BUILDS[x.k] ? `<span class="cv-bd">Build</span>` : "";
     const elI = x.el && typeIcon(x.el) ? `<img class="cv-el" src="${esc(typeIcon(x.el))}" alt="${esc(x.el)}">` : "";
-    return `<div class="cv q${x.q} ${x.count ? "" : "off"}" title="${esc(W ? tip : tip + DOT + "click to edit their build")}"${bdAttr}>${pic}${bdTag}
+    return `<div class="cv q${x.q} ${x.count ? "" : "off"}" data-tip="${esc(ed ? tip + DOT + "click to set its " + (W ? "rank" : "Resonance Chain") : W ? tip : tip + DOT + "click to edit their build")}"${bdAttr}>${pic}${ed ? pen : bdTag}
       ${rank ? `<span class="cv-rank ${(W ? wRank(x) >= 5 : x.count >= max) ? "max" : ""}">${rank}</span>` : ""}
       <div class="cv-foot"><div class="cv-name">${elI}${esc(x.name)}</div>
         <div class="pips">${Array.from({ length: W ? 5 : 6 }, (_, i) => `<i class="${i < lit ? "on" : ""}"></i>`).join("")}</div>
@@ -6235,7 +6693,7 @@ function renderCollection() {
     if (!l.length) return "";
     const got = own(l).length;
     return `<div class="coll-sec"><h3>${q5}${STAR} ${W ? "Weapons" : "Resonators"} &middot; ${got}${coll.unowned ? " / " + l.length : ""}</h3>
-      <div class="coll ${coll.edit ? "" : "big"}">${l.map(coll.edit ? card : big).join("")}</div></div>`;
+      <div class="coll big">${l.map(big).join("")}</div></div>`;
   };
   $("coList").innerHTML = sec(5) + sec(4) || `<div class="empty" style="text-align:center">Nothing to show.</div>`;
   playMotion($("coChips"), mC);
@@ -6250,10 +6708,10 @@ $("coList").addEventListener("click", e => {   // view mode: a resonator card op
   if (c) location.hash = "#build/" + c.dataset.build;
 });
 $("coList").addEventListener("click", e => {   // Edit: a card opens its Resonance Chain / rank window
-  const c = coll.edit && e.target.closest(".ci[data-cho]"); if (c) chOpen(c.dataset.cho);
+  const c = coll.edit && e.target.closest("[data-cho]"); if (c) chOpen(c.dataset.cho);
 });
 $("coList").addEventListener("keydown", e => {
-  const c = coll.edit && (e.key === "Enter" || e.key === " ") && e.target.closest(".ci[data-cho]"); if (c) { e.preventDefault(); chOpen(c.dataset.cho); }
+  const c = coll.edit && (e.key === "Enter" || e.key === " ") && e.target.closest("[data-cho]"); if (c) { e.preventDefault(); chOpen(c.dataset.cho); }
 });
 $("coKind").querySelectorAll(".pill").forEach(b => b.onclick = () => { coll.kind = b.dataset.k; renderCollection(); });
 $("coUnowned").onclick = () => { coll.unowned = !coll.unowned; renderCollection(); };
@@ -6383,6 +6841,12 @@ document.addEventListener("keydown", e => {
   const s = e.target.closest && e.target.closest(".ch-s"); if (!s || !/^Arrow(Left|Right)$/.test(e.key)) return;
   const all = [...s.parentNode.querySelectorAll(".ch-s")], n = all[all.indexOf(s) + (e.key === "ArrowRight" ? 1 : -1)];
   if (n) { e.preventDefault(); n.click(); const k = n.dataset.chs || n.dataset.chr; setTimeout(() => { const m = document.querySelector(`[data-chs="${k}"], [data-chr="${k}"]`); if (m) m.focus(); }, 0); }
+});
+const CO_ELS = ["Glacio", "Fusion", "Electro", "Aero", "Spectro", "Havoc"], CO_WTS = ["Broadblade", "Sword", "Pistols", "Gauntlets", "Rectifier"];
+$("coFilt").addEventListener("click", e => {
+  const b = e.target.closest("button[data-cfe], button[data-cft], button[data-cfq]"); if (!b) return;
+  if (b.dataset.cfe !== undefined) coll.el = b.dataset.cfe; else if (b.dataset.cft !== undefined) coll.wt = b.dataset.cft; else coll.qf = +b.dataset.cfq;
+  renderCollection();
 });
 $("coSearch").addEventListener("input", e => { coll.q = e.target.value.trim(); renderCollection(); });
 
@@ -8696,6 +9160,10 @@ const negVec = v => Object.fromEntries(Object.entries(v || {}).map(([k, x]) => [
 const TREE_COL = { na: 0, skill: 1, lib: 1, intro: 0 };
 const treeOf = name => { const T = ((DATA && DATA.trees) || {})[nameKey(name)]; return Array.isArray(T) && T.length === 2 ? T : null; };
 const nodeOn = (b, id) => !(b.locked || []).includes(id);
+// the game's skill tree pictures: [path, name] x 11 = Normal Attack, Resonance Skill, Forte Circuit, Liberation, Intro, Inherent 1, Inherent 2, Outro, Tune Break, stat A, stat B
+const forteOf = name => { const F = ((DATA && DATA.forte) || {})[nameKey(name)]; return Array.isArray(F) && F.length >= 11 ? F : null; };
+// a white game icon drawn in the current colour (so it follows the theme)
+const forteIc = (F, j) => F && F[j] && F[j][0] ? `<img class="fi" src="official/forte/${esc(String(F[j][0]).split("/").pop())}.png" alt="" draggable="false">` : "";
 const treeShort = l => l.replace(/ DMG Bonus$/, " DMG").replace(/^Healing Bonus$/, "Healing");
 function treeVec(name, b) {
   const T = treeOf(name), v = {};
@@ -9212,14 +9680,14 @@ function renderBuild() {
   olShareBtn();
   // Rover: which element this build is for, and the look used on the card
   const rv = roverName(bld.key), mR = snapMotion($("bdRover"));
-  $("bdRover").innerHTML = rv ? `<div class="pills">${roverEls().map(e => `<button class="pill${roverKey(e) === bld.key ? " on" : ""}" data-rel="${roverKey(e)}">${typeIcon(e) ? `<img class="el-ico" src="${esc(typeIcon(e))}" alt="">` : `<i class="el-dot" style="background:${EL_COLOR[e] || "var(--fg-50)"}"></i>`}${e}</button>`).join("")}</div>
+  $("bdRover").innerHTML = rv ? `<div class="pills">${roverEls().map(e => `<button class="pill${roverKey(e) === bld.key ? " on" : ""}" data-rel="${roverKey(e)}">${typeIcon(e) ? `<span class="cf-ic" style="--m:url(&quot;${esc(typeIcon(e))}&quot;)"><img src="${esc(typeIcon(e))}" alt=""></span>` : `<i class="el-dot" style="background:${EL_COLOR[e] || "var(--fg-50)"}"></i>`}${e}</button>`).join("")}</div>
     <div class="pills">${[["f", "Female"], ["m", "Male"]].map(([v, l]) => `<button class="pill${roverLook() === v ? " on" : ""}" data-rlook="${v}">${l}</button>`).join("")}${qi("Each element of Rover has its own build. The look is the picture used for Rover everywhere in the app, and on the build card.")}</div>` : "";
   $("bdRover").hidden = !rv; playMotion($("bdRover"), mR);
   // their Resonance Chain, the same setting as in Collection
   const chI = items.find(x => x.k === bld.key && !x.weapon);
   $("bdChain").innerHTML = chI ? `<span class="bd-chl">Resonance Chain${qi("The same as in Collection: set it here or there. Point at a step for that chain's effect. The advice and damage on this page count it.")}</span>${chSteps(chI, true)}` : "";
   $("bdChain").hidden = !chI;
-  const TR = treeOf(I.name);
+  const TR = treeOf(I.name), FT = forteOf(I.name);
   // the skill tree as the game draws it: each skill at the bottom, its lower node above, the upper node on top.
   // Forte Circuit's two diamonds are the inherent skills; the others are stat bonuses
   const tNode = (k, u, l) => {
@@ -9227,7 +9695,8 @@ function renderBuild() {
     if (!forte && !TR) return "";
     const st = forte ? null : TR[TREE_COL[k]], name = forte ? "Inherent" : treeShort(st[0]), val = forte ? "Skill " + (u + 1) : "+" + (u ? st[3] : st[2]) + "%";
     const full = forte ? "Inherent Skill " + (u + 1) : st[0] + " " + val;
-    return `<button type="button" class="st-node${forte ? " dia" : ""}${on ? " on" : ""}" data-node="${id}" aria-pressed="${on}" aria-label="${esc(full)}, ${esc(l)} column"><i></i><span>${esc(name)}</span><b>${val}</b></button><span class="st-lk"></span>`;
+    const ic = forteIc(FT, forte ? 5 + u : 9 + TREE_COL[k]), tip = forte && ic && FT[5 + u][1] ? full + ": " + FT[5 + u][1] : full;
+    return `<button type="button" class="st-node${forte ? " dia" : ""}${on ? " on" : ""}${ic ? " ic" : ""}" data-node="${id}" aria-pressed="${on}" aria-label="${esc(full)}, ${esc(l)} column"${ic ? ` data-tip="${esc(tip + (on ? "" : " (not unlocked)"))}"` : ""}><i>${ic}</i>${ic ? "" : `<span>${esc(name)}</span><b>${val}</b>`}</button><span class="st-lk"></span>`;
   };
   const LINK = { na: 6, skill: 18, forte: 30, lib: 18, intro: 6 };
   // character panel: element, weapon, rank, skill levels
@@ -9249,10 +9718,11 @@ function renderBuild() {
       <div class="field"><span>Rank</span>${bSel("wr", [1, 2, 3, 4, 5].map(r => [String(r), "R" + r + (r === I.autoR && !b.wr && I.fromPulls ? " (from your Collection)" : "")]), String(I.wr))}</div>
     </div>
     <h3 class="hq">Skill levels${qi("Laid out like the game's skill tree. Set each skill's level with - and +. The nodes above a skill are unlocked only once: they count as unlocked, so click any you haven't got yet to turn them off, and the stats and tips leave them out. The upper node needs the one below it.")}</h3>
-    <div class="st-wrap"><div class="stree">${SKILLS.map(([k, l, sh]) => { const lv = b.skills[k] || 10; return `<div class="st-col" style="--lk:${LINK[k]}px">${tNode(k, 1, l)}${tNode(k, 0, l)}
-      <div class="st-skill"><span class="st-name" title="${esc(l)}"><span class="lg">${l}</span><span class="sm">${sh}</span></span><div class="step">
+    <div class="st-wrap${FT ? " gm" : ""}"><div class="stree">${SKILLS.map(([k, l, sh], j) => { const lv = b.skills[k] || 10, sic = forteIc(FT, j); return `<div class="st-col" style="--lk:${LINK[k]}px">${tNode(k, 1, l)}${tNode(k, 0, l)}
+      <div class="st-skill">${sic ? `<span class="st-sk" data-tip="${esc(l + (FT[j][1] ? ": " + FT[j][1] : ""))}">${sic}</span>` : ""}<span class="st-name" title="${esc(l)}"><span class="lg">${l}</span><span class="sm">${sh}</span></span><div class="step">
       <button type="button" data-step="${k}" data-d="-1" aria-label="Lower ${esc(l)}"${lv <= 1 ? " disabled" : ""}>&minus;</button><input class="step-n" type="text" inputmode="numeric" maxlength="2" autocomplete="off" value="${lv}" data-skn="${k}" aria-label="${esc(l)} level (1 to 10)">
-      <button type="button" data-step="${k}" data-d="1" aria-label="Raise ${esc(l)}"${lv >= 10 ? " disabled" : ""}>+</button></div></div></div>`; }).join("")}</div></div>`;
+      <button type="button" data-step="${k}" data-d="1" aria-label="Raise ${esc(l)}"${lv >= 10 ? " disabled" : ""}>+</button></div></div></div>`; }).join("")}</div>
+    ${FT ? `<div class="st-ex">${[[7, "Outro Skill"], [8, "Tune Break"]].filter(([j]) => FT[j] && FT[j][0]).map(([j, l]) => `<span class="st-exi" data-tip="${esc(l + (FT[j][1] && FT[j][1] !== l ? ": " + FT[j][1] : ""))}"><span class="st-sk sm">${forteIc(FT, j)}</span><small>${l}</small></span>`).join("")}</div>` : ""}</div>`;
   // stats panel (optional, from the Attributes screen)
   const S = b.stats || (b.stats = {});
   const typed = Object.values(S).some(v => v !== "" && v != null);
@@ -9914,7 +10384,8 @@ function homeNow(C) {
   const cls = C.chance >= .9 ? "t-good" : C.chance >= .5 ? "t-mid" : "t-bad";
   const what = goalLabel(C.W, C.goal) + (C.W ? " featured weapon" : C.goal > 1 ? " featured resonator" : "");
   const meta = [];   // the daily and weekly resets are in the top bar already
-  if (plan.subEnd) meta.push(`${hmSvg(HM_P.moon, 13)}Lunite Subscription <b>${C.subLeft ? C.subLeft + " day" + (C.subLeft === 1 ? "" : "s") + " left" : "ended"}</b>`);
+  const subPic = ((DATA && DATA.items) || {}).sub;
+  if (plan.subEnd) meta.push(`${subPic ? `<i class="it"><img src="${esc(subPic)}" alt=""></i>` : hmSvg(HM_P.moon, 13)}Lunite Subscription <b>${C.subLeft ? C.subLeft + " day" + (C.subLeft === 1 ? "" : "s") + " left" : "ended"}</b>`);
   return `<div class="panel-head"><h2>Right now</h2></div>
     ${rows.length ? `<div class="hn-list">${rows.map(ban).join("")}</div>` : `<p class="note" style="margin:0">The banners on now show up once the tracker has run while online.</p>`}
     <a class="hn-chance" href="#planner"><span class="v ${cls}">${planPct(C.chance)}</span>
@@ -10249,7 +10720,7 @@ function homeTodo(C, F) {
     const a = codes.reduce((s, x) => s + x.ast, 0);
     add(100, icon("code"), codes.length === 1 ? "Redeem a code" : "Redeem " + codes.length + " codes", codes.slice(0, 3).map(x => esc(x.c)).join(", ") + (a ? DOT + "+" + fmt(a) + " Astrites" : ""), "#planner/codes");
   }
-  if (plan.subEnd && !plan.renew && C.subLeft > 0 && C.subLeft <= 3) add(90, icon("moon"), "Your Lunite Subscription runs out", C.subLeft + " day" + (C.subLeft === 1 ? "" : "s") + " left", "#collection/inv");
+  if (plan.subEnd && !plan.renew && C.subLeft > 0 && C.subLeft <= 3) add(90, ((DATA && DATA.items) || {}).sub ? `<span class="td-ic it-pic"><img src="${esc(DATA.items.sub)}" alt=""></span>` : icon("moon"), "Your Lunite Subscription runs out", C.subLeft + " day" + (C.subLeft === 1 ? "" : "s") + " left", "#collection/inv");
   const ob = plan.b === 2 ? 2 : 1, osc = invOsc() || 0, left = Math.max(0, 7 - (plan.oscB[ob] || 0)), k = Math.min(left, Math.floor(osc / 70));
   if (k > 0) add(80, icon("coral"), `Buy ${k} ${ob === 2 ? "Forging" : "Radiant"} Tide${k === 1 ? "" : "s"} with Oscillated Coral`, `You have ${fmt(osc)}${DOT}${left} left in the shop this version`, "#collection/inv");
   const now = Date.now();
@@ -11196,6 +11667,19 @@ const WN_ICON = {
   fix: wnSvg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>')
 };
 const WHATS_NEW = [
+  { v: "1.5.4", items: [
+    ["Profile cards", "Click a friend to see their card: their namecard and title, favourite resonators, best builds and echoes, birthday and how long you've been friends. Make yours with Edit card, or open it from Your card in the profile menu. Your UID only shows if you switch it on.", "", "new"],
+    ["Titles with their game effects", "Animated titles play their effects from the game, like the purple lightning on Lightning in Prism. They download once, the first time the app runs.", "", "new"],
+    ["Skill tree icons", "The skill tree on each build uses the game's icons, with each skill's name when you point at it, plus Outro Skill and Tune Break.", "", "new"],
+    ["Collection filters", "Filter resonators by element and by 4 or 5 stars. Edit shows the same big portrait cards.", "#collection", "imp"],
+    ["New pulls show sooner", "After a run, your new pulls show right away; banners, build guides and pictures are checked afterwards.", "#tracker", "imp"],
+    ["Profile menu", "Shows who you are at the top, then Your card, Settings and Sign out. The profile list only shows when this PC has more than one profile.", "", "imp"],
+    ["Friends", "Each friend's namecard shows in their row, and the list says when it's checking their builds.", "", "imp"],
+    ["Saved status", "Inventory shows a green tick when your changes are saved, and turns amber once you've pulled since your last update.", "#collection", "imp"],
+    ["Item pictures", "Lunite Subscription and Astrites show their game pictures on Home, in the Planner and in Inventory.", "#home", "imp"],
+    ["Element icons", "The icon on a selected element pill no longer goes blank.", "#collection", "fix"],
+    ["Dropdowns in windows", "Dropdowns near the bottom of a window open upwards instead of being cut off.", "", "fix"],
+  ] },
   { v: "1.5.3", items: [
     ["Set Resonance Chains directly", "In Collection, press Edit and click a resonator: pick Not owned or S0 to S6, like the game's Resonance Chain screen, with each chain's name and effect. No more counting copies. Weapons work the same way with R1 to R5, plus spare copies. Extra copies past S6 from your pulls are kept.", "#collection", "new"],
     ["Resonance Chain on the build page", "Each build shows the same S0 to S6 steps under the name, so you can change their chain without leaving the page. The advice and damage there count it.", "", "new"],
@@ -12119,7 +12603,12 @@ function renderProfBox() {
   const P = profs(), nNew = olNew(), me = olMeNow();
   // signed in: the profile in use shows your username and avatar
   const opts = P.list.map(p => [p.id, p.id === P.cur && me ? me.username : profLabel(p)]).concat([["__manage", "Settings"]], me ? [["__out", "Sign out"]] : []);
-  const html = csel('id="prof" title="Profile"', opts, P.cur, { cls: "srv-dd prof-dd" + (me ? " has-av" : ""), lead: me ? olBadge(me) : "" });
+  if (me && !ol.cardsOff) opts.splice(P.list.length, 0, ["__card", "Your card"]);
+  // a header with who you are; the profile list only shows when this PC has more than one profile
+  const cp = P.list.find(p => p.id === P.cur), uid = cp && cp.uid;
+  const head = `<li class="dd-head">${me ? olBadge(me) : `<span class="prof-av">${esc((cp ? profLabel(cp) : "?").slice(0, 1).toUpperCase())}</span>`}<span><b>${esc(me ? olName(me) : cp ? profLabel(cp) : "")}</b><small>${esc(me ? olAt(me) : uid ? "UID " + uid : "Not signed in")}</small></span></li>`;
+  let html = csel('id="prof" title="Profile"', opts, P.cur, { cls: "srv-dd prof-dd" + (me ? " has-av" : "") + (P.list.length > 1 ? " multi" : ""), lead: me ? olBadge(me) : "", head });
+  if (P.list.length < 2) html = html.replace(`<li data-v="${esc(P.cur)}" class="sel">`, `<li data-v="${esc(P.cur)}" class="sel gone">`);
   if ($("profBox").innerHTML !== html && !$("profBox").querySelector(".dd.open")) $("profBox").innerHTML = html;
   navDot.fr = nNew; navDots();
 }
@@ -12127,6 +12616,7 @@ $("profBox").addEventListener("change", e => {
   if (e.target.id !== "prof") return;
   if (e.target.value === "__manage") { $("profBox").innerHTML = ""; renderProfBox(); openProfiles(); }
   else if (e.target.value === "__friends") { $("profBox").innerHTML = ""; renderProfBox(); openOl(); }
+  else if (e.target.value === "__card") { $("profBox").innerHTML = ""; renderProfBox(); const me = olMeNow(); if (me) openPc(me.id); }
   else if (e.target.value === "__out") { $("profBox").innerHTML = ""; renderProfBox(); olSignOut(); }
   else profSwitch(e.target.value);
 });
@@ -12369,7 +12859,7 @@ const ol = { s: null, me: undefined, fr: null, wait: null, busy: false, msg: "",
 const olK = (k, id) => "wuwa._" + k + "." + (id || profs().cur);
 const olGet = k => { try { return JSON.parse(store.get(olK(k)) || "null"); } catch (e) { return null; } };
 const olPut = (k, v) => { try { if (v == null) localStorage.removeItem(olK(k)); else localStorage.setItem(olK(k), JSON.stringify(v)); } catch (e) { } };
-function olForget(id) { ["ol", "olme", "olfr", "olw", "olsync", "olfb"].forEach(k => { try { localStorage.removeItem(olK(k, id)); } catch (e) { } }); }
+function olForget(id) { ["ol", "olme", "olfr", "olw", "olsync", "olfb", "olcards"].forEach(k => { try { localStorage.removeItem(olK(k, id)); } catch (e) { } }); }
 function olMeNow() { try { return ol.s && ol.me ? ol.me : null; } catch (e) { return null; } }
 const olBadge = p => { const src = p.avatar && (ICONS[p.avatar] || resPic(p.avatar));
   return `<span class="prof-av">${src ? `<img src="${esc(src)}" alt="">` : esc(olName(p).slice(0, 1).toUpperCase())}</span>`; };
@@ -12465,15 +12955,16 @@ async function olLoadMe() {
   ol.me = r && r[0] || null; olPut("olme", ol.me);
 }
 async function olLoadFriends() {
-  const L = await olFetch("/rest/v1/friendships?select=requester,addressee,status,created_at") || [];
+  const L = await olFetch("/rest/v1/friendships?select=requester,addressee,status,created_at,accepted_at") || [];
   const me = ol.s.id, ids = [...new Set(L.flatMap(f => [f.requester, f.addressee]).filter(x => x !== me))];
   const P = ids.length ? await olFetch("/rest/v1/profiles?select=id,username,display_name,avatar&id=in.(" + ids.map(encodeURIComponent).join(",") + ")") || [] : [];
   const pm = new Map(P.map(p => [p.id, p])), who = id => pm.get(id) || { id, username: "", display_name: "Someone" };
   const by = (a, b) => String(a.display_name).localeCompare(String(b.display_name));
-  ol.fr = { friends: L.filter(f => f.status === "accepted").map(f => who(f.requester === me ? f.addressee : f.requester)).sort(by),
+  ol.fr = { friends: L.filter(f => f.status === "accepted").map(f => Object.assign({}, who(f.requester === me ? f.addressee : f.requester), { since: f.accepted_at || f.created_at })).sort(by),
             inc: L.filter(f => f.status === "pending" && f.addressee === me).map(f => who(f.requester)).sort(by),
             out: L.filter(f => f.status === "pending" && f.requester === me).map(f => who(f.addressee)).sort(by) };
   olPut("olfr", ol.fr);
+  await olLoadCards();
   olFb.at = 0;   // someone added or removed: fetch their builds again when a leaderboard shows
 }
 // fetch your profile and friends again; quiet: no message if it fails (offline: the copy from last time stays)
@@ -12584,24 +13075,25 @@ function renderOl() {
     const F = ol.fr || { friends: [], inc: [], out: [] }, me = ol.me, nReq = F.inc.length + F.out.length;
     const tab = ol.ftab || (F.inc.length ? "requests" : "friends");
     const cnt = {}; olFb.rows.forEach(r => { if (r && r.owner) cnt[r.owner] = (cnt[r.owner] || 0) + 1; });
-    const row = (p, stat, act) => `<div class="ol-row fr-row" data-id="${esc(p.id)}">${olAv(p)}<div class="ol-who"><b>${esc(olName(p))}</b><small>${esc(olAt(p))}</small></div>
+    const ncOf = p => { const c = ol.cards && ol.cards[p.id], n = c && pcNc(c.namecard); return n ? ` nc" style="--nc:url('${esc(n[2])}')` : ""; };
+    const row = (p, stat, act, card) => `<div class="ol-row fr-row${card ? ncOf(p) : ""}" data-id="${esc(p.id)}">${card ? `<button type="button" class="fr-pc" data-pcid="${esc(p.id)}" data-tip="See ${esc(olName(p))}'s card">` : ""}${olAv(p)}<div class="ol-who"><b>${esc(olName(p))}</b><small>${esc(olAt(p))}</small></div>${card ? "</button>" : ""}
       <div class="fr-st">${stat}</div><div class="ol-act">${act}</div></div>`;
     const dot = (on, t) => `<span class="fr-dot${on ? " on" : ""}"><i></i>${t}</span>`;
-    const builds = p => cnt[p.id] ? dot(true, `${cnt[p.id]} build${cnt[p.id] === 1 ? "" : "s"} shared`) : dot(false, olFb.at ? "No builds shared yet" : "Builds load on the Leaderboard");
+    const builds = p => cnt[p.id] ? dot(true, `${cnt[p.id]} build${cnt[p.id] === 1 ? "" : "s"} shared`) : olFb.at ? dot(false, "No builds shared yet") : olFb.busy ? `<span class="fr-dot ld"><i></i>Checking builds\u2026</span>` : "";
     const list = tab === "requests"
       ? (nReq ? F.inc.map(p => row(p, dot(true, "Wants to be friends"), `<button class="fr-ib go" type="button" data-ol="yes">${FR_IC.ok}<span>Accept</span></button><button class="fr-ib" type="button" data-ol="no">Decline</button>`)).join("")
           + F.out.map(p => row(p, dot(false, "Waiting for them"), `<button class="fr-ib" type="button" data-ol="rm">Cancel</button>`)).join("")
         : `<div class="fr-empty">No requests right now.</div>`)
       : (F.friends.length ? F.friends.map(p => row(p, builds(p), `<button class="fr-ib sq" type="button" data-ol="lb" aria-label="See on the Leaderboard" data-tip="See on the Leaderboard">${FR_IC.trophy}</button>
           <span class="fr-mw"><button class="fr-ib sq" type="button" data-ol="menu" aria-label="More">${FR_IC.more}</button>
-          <span class="fr-menu"><button type="button" data-ol="rm">${FR_IC.rm}Remove friend</button></span></span>`)).join("")
+          <span class="fr-menu"><button type="button" data-ol="rm">${FR_IC.rm}Remove friend</button></span></span>`, true)).join("")
         : `<div class="fr-empty">No friends yet. Ask for their username and add them above.</div>`);
     h = `<div class="fr-card fr-addc"><button class="modal-x fr-x" type="button" data-close aria-label="Close">&times;</button>
         <div class="fr-hd"><span class="fr-hi">${FR_IC.ppl}</span><div><b>Add Friends</b><small>Search for users by their username</small></div></div>
         <div class="fr-add"><span class="fr-inp">${FR_IC.search}<input class="inp" type="text" data-olf="add" value="${esc(ol.addVal || "")}" placeholder="Enter username..." maxlength="21" autocomplete="off" spellcheck="false" aria-label="Friend's username"></span>
           <button class="btn-pri fr-send" type="button" data-ol="add">${FR_IC.add}Send Request</button></div>${msg}
         <div class="fr-or"><span>or</span></div>
-        <div class="fr-info">${FR_IC.info}<span>Friends can add you too: your username is <b>${esc(olAt(me))}</b></span><button class="fr-copy" type="button" data-ol="copyme">${FR_IC.copy}Copy</button></div></div>
+        <div class="fr-info">${FR_IC.info}<span>Friends can add you too: your username is <b>${esc(olAt(me))}</b></span><button class="fr-copy" type="button" data-ol="copyme">${FR_IC.copy}Copy</button><button class="fr-copy" type="button" data-pcid="${esc(me.id)}">${FR_IC.ppl}Your card</button></div></div>
       <div class="fr-card"><div class="fr-top"><div class="fr-hd"><span class="fr-hi">${FR_IC.ppl}</span><div><b class="hq">Friends${qi(OL_HELP)}</b><small>Your friends and friend requests</small></div></div>
         <div class="fr-tabs"><button type="button" class="fr-tab${tab === "friends" ? " on" : ""}" data-ol="tab" data-t="friends">${FR_IC.ppl}Friends<em>${F.friends.length}</em></button>
           <button type="button" class="fr-tab${tab === "requests" ? " on" : ""}" data-ol="tab" data-t="requests">${FR_IC.clock}Requests<em${F.inc.length ? ' class="new"' : ""}>${nReq}</em></button></div></div>
@@ -12804,13 +13296,220 @@ function olFriendBuilds() {
   } catch (e) { return []; }
 }
 
+const PC_IC = { cake: frI('<path d="M4 21h16M5 21v-7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v7"/><path d="M5 16c1.5 1 3 1 4.5 0s3-1 4.5 0 3 1 4.5 0"/><path d="M12 12V8"/><path d="M12 5.5c.8-.6 1-1.5 0-2.5-1 1-.8 1.9 0 2.5Z"/>'),
+  pen: frI('<path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>'), info: frI('<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/>') };
+// ---- profile cards: a friend's (or your) namecard, title, favourite resonators, birthday, UID, top builds and echoes
+// the card details live in profile_cards (only you and accepted friends can read them); without that table cards show name and picture
+const pc = { id: "", edit: false, f: null, saving: false };
+ol.cards = olGet("olcards") || {};
+async function olLoadCards() {
+  if (!ol.s || !ol.me || ol.cardsOff) return;
+  try {
+    const r = await olFetch("/rest/v1/profile_cards?select=owner,namecard,title,favs,bday,uid");
+    const m = {}; (Array.isArray(r) ? r : []).forEach(x => { if (x && x.owner) m[x.owner] = x; });
+    ol.cards = m; olPut("olcards", m);
+  } catch (e) { if (e.status === 404 || /profile_cards/.test(e.message || "")) ol.cardsOff = true; }
+}
+const PC_MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const pcNc = id => ((DATA && DATA.cards && DATA.cards.nc) || []).find(x => x[0] === +id);
+const pcTt = id => ((DATA && DATA.cards && DATA.cards.tt) || []).find(x => x[0] === +id);
+// a title as the game draws it: its background, decorations, character and text on a 380 x 64 card, scaled
+function titleHtml(id, w) {
+  const t = pcTt(id); if (!t) return "";
+  const [, n, bg, dl, av, dr, fs, anim] = t, k = (w || 380) / 380;
+  const im = (src, st) => src ? `<img src="${esc(src)}" alt="" style="${st}" draggable="false">` : "";
+  // animated titles: a glow at both ends behind the card, sparks drifting off the ends and a flare in front, in the title's own colour
+  let fxB = "", fxF = "";
+  if (anim) {
+    let r = id * 9301 % 233280; const rnd = () => (r = (r * 9301 + 49297) % 233280) / 233280;
+    const sp = Array.from({ length: 9 }, (_, i) => { const L = i % 3 === 0, x = L ? 20 + rnd() * 70 : 300 + rnd() * 80, y = 8 + rnd() * 48;
+      return `<i class="tt-sp" style="--x:${x.toFixed(0)}px;--y:${y.toFixed(0)}px;--dx:${((L ? -1 : 1) * (12 + rnd() * 34)).toFixed(0)}px;--dy:${(-14 - rnd() * 30).toFixed(0)}px;--d:${(2.2 + rnd() * 1.8).toFixed(2)}s;--dl:${(-rnd() * 4).toFixed(2)}s;--s:${(9 + rnd() * 9).toFixed(0)}px"></i>`; }).join("");
+    fxB = `<span class="tt-fx"><i class="tt-gl l"></i><i class="tt-gl r"></i></span>`;
+    fxF = `<span class="tt-fx">${sp}<i class="tt-fl"></i></span>`;
+    // the game's own effect, recorded: a layer behind the card and one in front, where the game draws them
+    const R = ttFx(id);
+    if (R) { const lay = (l, j) => R[j] ? `<span class="tfx ${R[j]}" style="background-image:url('official/titlefx/${id}-${l}.webp')"></span>` : ""; fxB = lay("b", 0); fxF = lay("f", 1); }
+  }
+  return `<span class="tt${anim ? " anim" : ""}"${anim && bg ? ` data-tbg="${esc(bg)}"` : ""} style="width:${380 * k}px;height:${64 * k}px" title="${esc(n)}"><span class="tt-in" style="transform:scale(${k})">
+    ${fxB}${im(bg, "left:-3px;top:-3px;width:386px;height:70px")}${im(dl, "left:-1px;top:-3px;width:140px;height:70px;opacity:.78")}
+    ${im(av, "left:10px;top:7px;width:140px;height:50px")}${im(dr, "right:-1px;top:-4px;width:160px;height:72px;opacity:.78")}
+    <span class="tt-t" style="${av ? "left:88px;width:256px" : "left:12px;width:332px"};font-size:${fs || 30}px">${esc(n)}</span>${fxF}</span></span>`;
+}
+// a title's recorded effect layers, if they're on disk; the first one sets up the strip's frame steps
+function ttFx(id) {
+  const fx = DATA && DATA.cards && DATA.cards.fx, r = fx && fx.t && fx.t[id];
+  if (!r) return null;
+  if (!ttFx.done) {
+    ttFx.done = true;
+    const g = fx.g || {}, n = g.n || 54, c = g.cols || 8, rows = Math.ceil(n / c), k = [];
+    for (let i = 0; i < n; i++) k.push(`${(i / n * 100).toFixed(3)}%{background-position:${c > 1 ? (i % c) / (c - 1) * 100 : 0}% ${rows > 1 ? Math.floor(i / c) / (rows - 1) * 100 : 0}%}`);
+    const st = document.createElement("style");
+    st.textContent = `.tfx.sh{background-size:${c * 100}% ${rows * 100}%;animation:tfxRun ${(n / (g.fps || 18)).toFixed(3)}s steps(1,end) infinite}@keyframes tfxRun{${k.join("")}}`;
+    document.head.appendChild(st);
+  }
+  return r;
+}
+// the glow and sparks take each animated title's main colour, read once from its background picture
+const TT_TC = {};
+function ttTint(root) {
+  (root || document).querySelectorAll(".tt.anim[data-tbg]").forEach(el => {
+    const src = el.dataset.tbg, put = c => { if (c) el.style.setProperty("--tc", c); };
+    if (src in TT_TC) { put(TT_TC[src]); return; }
+    TT_TC[src] = "";
+    const im = new Image();
+    im.onload = () => {
+      try {
+        const c = document.createElement("canvas"); c.width = 32; c.height = 6;
+        const x = c.getContext("2d"); x.drawImage(im, 0, 0, 32, 6);
+        const d = x.getImageData(0, 0, 32, 6).data; let R = 0, G = 0, B = 0, n = 0;
+        for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 120) continue; const w = 1 + (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2])) / 12; R += d[i] * w; G += d[i + 1] * w; B += d[i + 2] * w; n += w; }
+        if (!n) return;
+        // its hue, made bright and rich enough to glow
+        const r = R / n / 255, g = G / n / 255, b = B / n / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), dd = mx - mn;
+        let h = 0; if (dd) h = mx === r ? ((g - b) / dd) % 6 : mx === g ? (b - r) / dd + 2 : (r - g) / dd + 4;
+        const sat = dd ? Math.max(55, Math.min(95, dd / (1 - Math.abs(mx + mn - 1)) * 100 + 25)) : 0;
+        TT_TC[src] = `hsl(${Math.round((h * 60 + 360) % 360)} ${Math.round(sat)}% 72%)`;
+        document.querySelectorAll(`.tt.anim[data-tbg="${CSS.escape(src)}"]`).forEach(e => e.style.setProperty("--tc", TT_TC[src]));
+      } catch (e) { }
+    };
+    im.src = src;
+  });
+}
+// who: a friend's profile, or yours (id = your id)
+function pcWho(id) {
+  if (ol.me && id === ol.me.id) return ol.me;
+  return ((ol.fr && ol.fr.friends) || []).find(p => p.id === id) || null;
+}
+const pcMine = () => ol.me && pc.id === ol.me.id;
+const pcArt = n => { const a = ART[n] || (/^Rover/.test(n) ? ART["Female Rover"] || ART["Male Rover"] : ""); return a ? (DATA.thumbs && DATA.thumbs[a]) || a : resPic(n); };
+const pcUidNow = () => { const p = profCur(); return (p && p.uid) || (DATA && DATA.player) || ""; };
+function pcTop(id) {
+  const mine = ol.me && id === ol.me.id, of = x => mine ? !x.who : x.who && x.who.id === id;
+  let B = [], E = [];
+  try { B = buildScores(!mine).filter(of).sort((a, b) => b.use - a.use).slice(0, 3); } catch (e) { }
+  try { E = rareEchoes(!mine).filter(of).filter(x => x.g).sort((a, b) => b.g[2] - a.g[2] || b.r.n - a.r.n).slice(0, 3); } catch (e) { }
+  return { B, E };
+}
+function pcViewHtml() {
+  const p = pcWho(pc.id); if (!p) return `<div class="empty">This friend isn't on your list any more.</div>`;
+  const c = ol.cards[p.id] || {}, mine = pcMine(), nc = pcNc(c.namecard), favs = (c.favs || []).filter(Boolean);
+  const meta = [];
+  if (c.uid) meta.push(`<span class="pc-chip"><small>UID</small><b>${esc(c.uid)}</b><button class="pc-copy" type="button" data-pc="copy" data-v="${esc(c.uid)}" aria-label="Copy UID" data-tip="Copy">${FR_IC.copy}</button></span>`);
+  if (c.bday) { const [m, d] = c.bday.split("-"); meta.push(`<span class="pc-chip">${PC_IC.cake}<b>${PC_MON[+m - 1]} ${+d}</b></span>`); }
+  if (p.since) meta.push(`<span class="pc-chip">${FR_IC.ppl}<small>Friends since</small><b>${esc(new Date(p.since).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }))}</b></span>`);
+  const T = pcTop(p.id), U = x => `<span class="pc-pct" style="color:${x.grade ? x.grade[1] : x.g[1]}">${gPct(x.grade ? x.use : x.g[2])}<small>%</small></span>`;
+  const sec = (h, body, empty) => `<section class="pc-sec"><h3>${h}</h3>${body || `<div class="pc-none">${empty}</div>`}</section>`;
+  const favH = favs.length ? `<div class="pc-favs">${favs.map(n => { const s = pcArt(n); return `<div class="pc-fav">${s ? `<img src="${esc(s)}" alt="" loading="lazy">` : ""}<span>${esc(n)}</span></div>`; }).join("")}</div>` : "";
+  const bH = T.B.length ? `<div class="pc-tops">${T.B.map(x => `<div class="pc-top">${avatar(avName(x.I), x.I.q)}<span class="pc-tn"><b>${esc(x.I.name)}</b>${gradePill(x.grade)}</span>${U(x)}</div>`).join("")}</div>` : "";
+  const eH = T.E.length ? `<div class="pc-tops">${T.E.map(x => { const xi = echoByName(x.q.echo);
+      return `<div class="pc-top"><span class="pc-ec">${xi && xi.i ? `<img src="${esc(xi.i)}" alt="">` : ""}</span><span class="pc-tn"><b>${esc(xi ? xi.n : "Cost " + x.q.cost + " echo")}</b><small>on ${esc(x.I.name)}</small></span>${gradePill(x.g)}${U(x)}</div>`; }).join("")}</div>` : "";
+  const none = mine ? "Fill in echoes on your builds" : (olFb.busy ? "Loading their builds\u2026" : "No builds shared yet");
+  return `<div class="pc-hero${nc ? "" : " plain"}">${nc ? `<img class="pc-nc" src="${esc(nc[2])}" alt="">` : ""}
+      ${mine && !ol.cardsOff ? `<button class="pc-hedit" type="button" data-pc="edit">${PC_IC.pen}Edit card</button>` : ""}
+      <div class="pc-id">${avatar(p.avatar && ICONS[p.avatar] ? p.avatar : olName(p), "", { nohc: true })}
+        <div class="pc-nm"><b>${esc(olName(p))}</b><small>${esc(olAt(p))}</small>${c.title ? titleHtml(c.title, 320) : ""}</div></div></div>
+    ${meta.length ? `<div class="pc-meta">${meta.join("")}</div>` : ""}
+    ${sec("Favourite resonators", favH, mine ? "Pick up to 3 in Edit card" : "None picked yet")}
+    ${bH || eH ? `<div class="pc-two">${sec("Top builds", bH, none)}${sec("Top echoes", eH, none)}</div>` : sec("Top builds and echoes", "", none)}
+    ${mine && ol.cardsOff ? `<div class="pc-foot">${ol.cardsOff ? `<span class="pc-off">${PC_IC.info}Card details need a one-time update on the server${qi("Run web/supabase/profile-cards.sql in Supabase (SQL Editor). Until then, cards show only your name and picture.")}</span>` : ""}</div>` : ""}`;
+}
+function pcEditHtml() {
+  const f = pc.f, NC = (DATA && DATA.cards && DATA.cards.nc) || [], TT = (DATA && DATA.cards && DATA.cards.tt) || [];
+  const own = [...ownedRes().values()].map(x => x.name).filter(n => ICONS[n] || resPic(n)).sort((a, b) => a.localeCompare(b));
+  const favSel = i => csel(`data-pcf="fav${i}" aria-label="Favourite ${i + 1}"`, [["", "None"], ...own.map(n => [n, n])], f.favs[i] || "", { search: true, icon: v => v ? resPic(v) : "" });
+  const [bm, bd] = (f.bday || "-").split("-"), days = new Date(2024, +bm || 1, 0).getDate();
+  const uid = pcUidNow();
+  return `<div class="pc-ed">
+    <div class="field"><span class="hq">Namecard${qi("The picture at the top of your card, from the game's namecards.")}</span>
+      ${NC.length ? "" : `<div class="pc-none">Run the app once more to get the namecards and titles</div>`}<div class="pc-ncs"${NC.length ? "" : " hidden"}>${[["", ""]].concat(NC).map(x => `<button type="button" class="pc-nco${String(f.namecard || "") === String(x[0]) ? " on" : ""}" data-pc="nc" data-v="${x[0]}" ${x[1] ? `data-tip="${esc(x[1])}"` : ""}>${x[2] ? `<img src="${esc(x[2])}" alt="" loading="lazy">` : "<span>None</span>"}</button>`).join("")}</div></div>
+    <div class="field"><span class="hq">Title${qi("Shown under your name, like in the game.")}</span>
+      <div class="pc-tts"${TT.length ? "" : " hidden"}><button type="button" class="pc-tto${!f.title ? " on" : ""}" data-pc="tt" data-v=""><span>None</span></button>${TT.map(t => `<button type="button" class="pc-tto${+f.title === t[0] ? " on" : ""}" data-pc="tt" data-v="${t[0]}">${titleHtml(t[0], 190)}</button>`).join("")}</div></div>
+    <div class="field"><span>Favourite resonators</span><div class="pc-fsel">${[0, 1, 2].map(favSel).join("")}</div></div>
+    <div class="pc-row2">
+      <div class="field"><span class="hq">Birthday${qi("Month and day only. Friends see it on your card.")}</span><div class="pc-bd">
+        ${csel('data-pcf="bm" aria-label="Month"', [["", "Month"], ...PC_MON.map((m, i) => [String(i + 1).padStart(2, "0"), m])], bm || "")}
+        ${csel('data-pcf="bd" aria-label="Day"', [["", "Day"], ...Array.from({ length: days }, (_, i) => [String(i + 1).padStart(2, "0"), String(i + 1)])], bd || "", { search: false })}</div></div>
+      <div class="field"><span class="hq">UID${qi(uid ? "Your UID from this profile (" + uid + "). Off: friends don't see it." : "Link a UID to this profile first (profile menu, Settings).")}</span>
+        <button type="button" class="sw" role="switch" data-pc="uid" aria-checked="${!!f.uid}"${uid ? "" : " disabled"}><i></i><span>Show my UID to friends</span></button></div>
+    </div>
+    <div class="ol-form-b"><button class="btn-sm" type="button" data-pc="cancel">Cancel</button><button class="btn-pri" type="button" data-pc="save"${pc.saving ? " disabled" : ""}>Save</button></div>
+  </div>`;
+}
+function renderPc(first) {
+  const m = $("pcModal"); if (m.hidden) return;
+  const ed = pc.edit && pcMine();
+  $("pcHead").innerHTML = ed ? "Edit card" : pcMine() ? "Your card" : esc(olName(pcWho(pc.id) || {})) + "'s card";
+  const body = $("pcBody"), mo = first ? null : snapMotion(body);
+  body.innerHTML = ed ? pcEditHtml() : pcViewHtml();
+  m.querySelector(".modal-box").classList.toggle("pc-wide", ed);
+  if (renderPc.ed !== ed || first) { m.querySelector(".modal-box").scrollTop = 0; body.scrollTop = 0; } renderPc.ed = ed;
+  ttTint(body);
+  if (first) popIn(body.children); else playMotion(body, mo);
+}
+function pcRedraw() { if (!$("pcModal").hidden && !pc.edit) renderPc(); }
+function openPc(id) {
+  if (!id) return;
+  pc.id = id; pc.edit = false; pc.f = null;
+  const m = $("pcModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  renderPc(true);
+  if (!(ol.me && id === ol.me.id)) olFbWant("all");   // their builds, for the top builds and echoes
+  olLoadCards().then(pcRedraw);
+}
+function closePc() {
+  const m = $("pcModal"); if (m.hidden || m.classList.contains("closing")) return;
+  if ($("olModal").hidden) document.body.classList.remove("noscroll");
+  if (REDUCED) { m.hidden = true; return; }
+  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
+}
+async function pcSave() {
+  const f = pc.f, row = { owner: ol.me.id, namecard: f.namecard ? +f.namecard : null, title: f.title ? +f.title : null,
+    favs: f.favs.filter(Boolean).slice(0, 3), bday: /^\d\d-\d\d$/.test(f.bday || "") ? f.bday : null, uid: f.uid && /^\d{6,12}$/.test(pcUidNow()) ? pcUidNow() : null };
+  if (!row.favs.length) row.favs = null;
+  pc.saving = true; renderPc();
+  try {
+    await olFetch("/rest/v1/profile_cards?on_conflict=owner", { body: row, prefer: "resolution=merge-duplicates,return=minimal" });
+    ol.cards[ol.me.id] = row; olPut("olcards", ol.cards);
+    pc.edit = false; pc.f = null; undoBar("Card saved", null);
+  } catch (e) { if (!e.out) undoBar("Couldn't save: " + e.message, null); }
+  pc.saving = false; renderPc();
+}
+$("pcModal").addEventListener("click", e => {
+  if (e.target === $("pcModal") || e.target.closest("[data-close]")) { closePc(); return; }
+  const b = e.target.closest("[data-pc]"); if (!b) return;
+  const a = b.dataset.pc;
+  if (a === "copy") { if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.v).then(() => undoBar("UID copied", null)); return; }
+  if (a === "edit") { const c = ol.cards[ol.me.id] || {}; pc.f = { namecard: c.namecard || "", title: c.title || "", favs: (c.favs || []).slice(0, 3), bday: c.bday || "", uid: !!c.uid }; pc.edit = true; renderPc(); return; }
+  if (!pc.f) return;
+  if (a === "cancel") { pc.edit = false; pc.f = null; renderPc(); }
+  else if (a === "save") { if (!pc.saving) pcSave(); }
+  else if (a === "nc" || a === "tt") {
+    pc.f[a === "nc" ? "namecard" : "title"] = b.dataset.v;
+    b.parentElement.querySelectorAll(".on").forEach(x => x.classList.remove("on")); b.classList.add("on"); replayClass(b, "pop");
+  }
+  else if (a === "uid") { pc.f.uid = !pc.f.uid; b.setAttribute("aria-checked", pc.f.uid); }
+});
+$("pcModal").addEventListener("change", e => {
+  const t = e.target.closest(".cs[data-pcf]"); if (!t || !pc.f) return;
+  const k = t.dataset.pcf, v = t.dataset.v;
+  if (/^fav\d$/.test(k)) { pc.f.favs[+k.slice(3)] = v; return; }
+  const [m, d] = (pc.f.bday || "-").split("-");
+  if (k === "bm") { const max = v ? new Date(2024, +v, 0).getDate() : 31; pc.f.bday = v ? v + "-" + (d && +d <= max ? d : "01") : ""; renderPc(); }
+  if (k === "bd") pc.f.bday = (m || "01") + "-" + v;
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("pcModal").hidden && !document.querySelector("#pcModal .dd.open")) { e.stopImmediatePropagation(); closePc(); } }, true);
+// a friend's name or picture anywhere (Friends list, Leaderboard) opens their card
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-pcid]"); if (!t || !ol.me) return;
+  e.preventDefault(); e.stopPropagation(); openPc(t.dataset.pcid);
+}, true);
+
 // ---- the Leaderboard page: Best Builds and Best Echoes with your friends' (Everyone / Friends once you have a friend)
 const lb = { w: store.get("wuwa.lbWho") === "friends" ? "friends" : "all" };
 function olLbOn() { try { return !!(ol.s && ol.me && ol.fr && ol.fr.friends.length); } catch (e) { return false; } }
 function lbSw(p) { return olLbOn() ? segSw("lbw" + p, [["all", "Everyone"], ["friends", "Friends"]], lb.w, "data-lbw", "sm") : ""; }
 // who a build or echo belongs to: friends always by name; "You" only when the list mixes yours with friends' (mixed),
 // since a list of only yours would say it on every row
-const lbTag = (x, mixed) => x.who ? `<span class="lb-own" data-tip="${esc(olName(x.who))}'s build${x.who.username ? " (@" + esc(x.who.username) + ")" : ""}">${olAv(x.who)}<span>${esc(olName(x.who))}</span></span>`
+const lbTag = (x, mixed) => x.who ? `<span class="lb-own" data-pcid="${esc(x.who.id)}" role="button" tabindex="0" data-tip="${esc(olName(x.who))}'s build${x.who.username ? " (@" + esc(x.who.username) + ")" : ""}: click for their card">${olAv(x.who)}<span>${esc(olName(x.who))}</span></span>`
   : mixed ? `<span class="lb-own me">You</span>` : "";
 const lbMixed = l => l.some(x => x.who) && l.some(x => !x.who);
 const lbMine = (x, mixed) => mixed && !x.who ? " mine" : "";
@@ -12819,7 +13518,7 @@ const olLbEmpty = () => olFb.busy && !olFb.rows.length ? "Loading your friends' 
   : "None of your friends have shared builds yet. They show up here once they sign in and fill in echoes on their builds.";
 function olFbWant(lw) {
   if (lw === "mine" || !olLbOn() || olFb.busy || Date.now() - olFb.at < 90e3) return;
-  olPull().then(() => { olLbRedraw(); renderOl(); });
+  olPull().then(() => { olLbRedraw(); renderOl(); pcRedraw(); });
 }
 function olLbRedraw() {
   const v = $("view-leaderboard"); if (v && v.classList.contains("on")) renderLb();
@@ -12973,6 +13672,7 @@ window.__wuwaStatus = s => {
   $("loadbar").classList.toggle("on", s.state === "loading");
   $("bootMsg").textContent = s.msg || "";
   if (s.state === "loading") {
+    if (s.t && (!DATA || DATA.t !== s.t)) loadScript("data.js");   // the pulls are in: show them while the rest is checked online
     el.classList.add("busy"); msg.textContent = s.msg || "Fetching new pulls...";
   } else if (s.state === "error") {
     if (s.t && (!DATA || DATA.t !== s.t)) loadScript("data.js");
@@ -13348,6 +14048,13 @@ $csv = [IO.Path]::Combine($OutDir, "$player.csv")
 $rows | Export-Csv -LiteralPath $csv -NoTypeInformation -Encoding UTF8
 Write-Host "Saved: $historyFile" -ForegroundColor Green
 Write-Host "Saved: $csv" -ForegroundColor Green
+# show the new pulls right away from what is already on this PC, then check banners, guides and pictures online and refresh again
+if ($params -or $importFiles.Count -gt 0) {
+    try {
+        $early = Write-Report $player $history $OutDir -Quick -Fresh:([bool]$params)
+        Set-Status "loading" "Pulls updated. Checking banners and build guides..." $early
+    } catch { Write-Host "Quick refresh skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
+}
 $stamp = Write-Report $player $history $OutDir -Fresh:([bool]$params)
 $doneMsg = "Up to date"
 if (-not $params) { $doneMsg = "Showing saved data (couldn't reach the game)" }

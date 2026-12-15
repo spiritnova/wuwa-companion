@@ -28,8 +28,9 @@ foreach ($l in $lists) {
         if (Test-Path -LiteralPath (Join-Path $From $rel)) { [void]$files.Add($rel) } else { Write-Host "listed but missing: $rel" -ForegroundColor DarkGray }
     }
 }
-# item icons (Astrite, Coral, Transducer...) and the official notices the banner info is read from
-foreach ($g in @(@("official\items", "*"), @("official", "*.txt"))) {
+# item icons (Astrite, Coral, Transducer...), the official notices the banner info is read from, and the folders no list
+# names file by file: namecards, title pictures, skill tree icons and the recorded title effects (with their index)
+foreach ($g in @(@("official\items", "*"), @("official", "*.txt"), @("official\namecards", "*"), @("official\titles", "*"), @("official\forte", "*"), @("official\titlefx", "*"))) {
     Get-ChildItem -LiteralPath (Join-Path $From $g[0]) -Filter $g[1] -File -ErrorAction SilentlyContinue | ForEach-Object { [void]$files.Add($g[0] + "\" + $_.Name) }
 }
 if (Test-Path -LiteralPath $To) { Remove-Item -LiteralPath $To -Force }

@@ -81,4 +81,8 @@ The game folder is found automatically and remembered. If it isn't found, open `
 
 Data comes from the game's own Convene History, the [official Wuthering Waves site](https://wutheringwaves.kurogames.com/en/main/news/), [game8.co](https://game8.co/games/Wuthering-Waves), the [Wuthering Waves fandom wiki](https://wutheringwaves.fandom.com/), [encore.moe](https://encore.moe/), [prydwen.gg](https://www.prydwen.gg/wuthering-waves/characters) (simulated damage at each Resonance Chain level, version 3.8) and [wuwatracker.com](https://wuwatracker.com/) (portraits). Echo screenshots are read on your PC with [Tesseract.js](https://github.com/naptha/tesseract.js). The page footer lists exactly what comes from where.
 
-WuWa Companion is a fan project and isn't affiliated with Kuro Games.
+WuWa Companion is a fan project and isn't affiliated with Kuro Games. Wuthering Waves and the game's pictures, names and data belong to Kuro Games.
+
+## License
+
+All rights reserved. You're welcome to download and use the app, but the code may not be copied, changed, shared or reused without permission. See [LICENSE](LICENSE).
