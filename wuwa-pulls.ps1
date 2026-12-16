@@ -29,7 +29,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.5.10"
+$AppVersion = "1.5.11"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -2500,7 +2500,7 @@ $ReportTemplate = @'
   .wn-it b{display:block;font-size:14px}
   .wn-it small{display:block;font-size:12.5px;line-height:17px;color:var(--fg-75)}
   /* each change: an icon and a tag for its kind (New / Improved / Fixed), the title and text lined up on the left */
-  .wn-it.k-new{--c:var(--primary)} .wn-it.k-imp{--c:var(--four)} .wn-it.k-fix{--c:var(--good-t)}
+  .wn-it{--c:var(--fg-75)} .wn-it.k-new{--c:var(--primary)} .wn-it.k-imp{--c:var(--four)} .wn-it.k-fix{--c:var(--good-t)}
   .wn-it[class*="k-"]{grid-template-columns:32px minmax(0,1fr) 16px;align-items:start;padding:12px 14px}
   .wn-it[class*="k-"] .wn-go{align-self:center}
   .wn-ic{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;color:var(--c);background:color-mix(in oklab,var(--c) 15%,transparent)}
@@ -2510,7 +2510,8 @@ $ReportTemplate = @'
   .wn-h b{flex:1;min-width:0}
   .wn-tag{flex:none;margin-top:1px;padding:2px 8px;border-radius:99px;font-size:10.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--c);background:color-mix(in oklab,var(--c) 15%,transparent)}
   .wn-go{width:16px;height:16px;color:var(--fg-50)}
-  .wn-foot{display:flex;justify-content:flex-end;padding-top:16px}
+  #wnAll > .wn-ver{margin:22px 0 -2px;font-size:16px;line-height:20px;font-weight:700;letter-spacing:0;color:var(--primary);scroll-margin-top:12px} #wnAll > .wn-ver:first-child{margin-top:4px}
+  .wn-foot{display:flex;justify-content:flex-end;align-items:center;gap:10px;padding-top:16px} .wn-foot .btn-sm{margin-right:auto;height:36px;padding:0 16px}
   .wn-foot .btn-pri{height:36px;padding:0 20px}
   /* ---------- hover cards (resonators, weapons, echoes) */
   #tip.hc{min-width:250px;max-width:300px}
@@ -12376,6 +12377,49 @@ const WN_ICON = {
   fix: wnSvg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>')
 };
 const WHATS_NEW = [
+  { v: "1.5.11", items: [
+    ["What's new", "This window now shows everything since the version you last saw, grouped by version. Earlier versions, at the bottom, opens the full list.", "", "imp"]
+  ] },
+  { v: "1.5.10", items: [
+    ["Page background", "Pick what shows behind every page: Solid, Blurred art or Colour glow. It can follow the banner that's on now or your own resonator. Click here to choose yours; Solid is the plain look from before.", "bg", "new"],
+    ["Build card", "The card and its PNG have the resonator's blurred splash art behind them, and each build page's header takes the colours of their art.", "#collection", "imp"],
+    ["More art", "The pop-ups, Coming next and the Convene Simulator have the same blurred art.", "#home", "imp"],
+    ["Profile card", "Favourite resonators show their whole portrait and no longer look cut off.", "", "imp"],
+    ["Leaderboard", "Bigger switches, Everyone / Friends stays in place on the right, and Builds / Echoes slides between the two.", "#leaderboard", "imp"],
+    ["Transducer", "The Afterglow Coral tiles have icons.", "#echoes/td", "imp"],
+    ["Edit card", "No more empty space to scroll at the bottom, the Splash art pictures are no longer squashed, and its switch is bigger.", "", "fix"]
+  ] },
+  { v: "1.5.9", items: [
+    ["Resonator and weapon pop-ups", "Point at a resonator to see their art, role, weapon, echoes and the date of your last copy. Weapons have the same new look.", "#collection", "imp"],
+    ["Build tips in the pop-ups", "Resonators you haven't built yet show a good weapon (one you already have, when there is one) and the Sonata set to farm. Ones that aren't out yet show their version and banner dates.", "#collection", "new"],
+    ["Tall pop-ups", "They no longer run off the bottom of the window.", "", "fix"]
+  ] },
+  { v: "1.5.8", items: [
+    ["Lunite Subscription", "A card of its own under Right now, with the days left and the date it renews or ends. Click it to change it in your Inventory.", "#home", "imp"],
+    ["Bag", "The resonators an echo suits are lined up in rows, with the comparison under each name and the grades on the right.", "#echoes/bag", "imp"],
+    ["Top bar", "Your profile picture no longer blinks when you click a banner in the Pull Tracker.", "#tracker", "fix"]
+  ] },
+  { v: "1.5.7", items: [
+    ["Big art everywhere", "Posters and splash art of every resonator: the banners on now, What to pull next and Coming next are art cards, and the build page has splash art in its header.", "#home", "new"],
+    ["Art viewer", "Click a poster in Coming next, a favourite on a profile card or the button on a build page to see the art full screen. The arrow keys go through everyone.", "", "new"],
+    ["Splash art on your profile card", "Pick a resonator's splash art as your background in Edit card.", "", "new"],
+    ["Convene Simulator", "A 5-star fills the screen with its art before the cards turn over. A switch turns it off.", "#extras/sim", "new"],
+    ["WuWa Wrapped", "The cover shows your most pulled 5-star resonator of the year, and so does the picture you save.", "#extras/wrap", "new"],
+    ["Coming next", "A new version's resonators are split by phase, with the expected dates, the weapon and the expected reruns.", "#home", "imp"],
+    ["Phase II banners", "Some older Phase II banners were listed in Phase I.", "", "fix"]
+  ] },
+  { v: "1.5.6", items: [
+    ["Coming next", "Shows the day the new version starts once the official notice gives it. Click a version to see its new resonators and weapons.", "#home", "imp"],
+    ["Coming next pictures", "Announced resonators and weapons show their pictures again.", "#home", "fix"],
+    ["What to pull next", "\"Save for\" no longer lists upcoming weapons as if they were resonators.", "#planner", "fix"]
+  ] },
+  { v: "1.5.5", items: [
+    ["Recommendations checklist", "The top of Recommendations shows what's done on a build and what's left. Click one to jump to it. Tips hide once there's nothing left to do.", "", "new"],
+    ["Finished builds in Collection", "A green tick on the Build badge marks builds with everything done. Stat goals don't count towards it.", "#collection", "new"],
+    ["Resonance Chain and skill icons", "The build card and the Resonance Chain window show the game's own icons. Point at one in the window for its full name and effect.", "", "new"],
+    ["Bag", "Each echo says whether it beats what a resonator wears now, or fills an empty slot. A levelled echo is now suggested over one that isn't levelled yet.", "#echoes/bag", "imp"],
+    ["Weapon tips", "They say when you don't own the best weapon, or who is using it.", "", "imp"]
+  ] },
   { v: "1.5.4", items: [
     ["Profile cards", "Click a friend to see their card: their namecard and title, favourite resonators, best builds and echoes, birthday and how long you've been friends. Make yours with Edit card, or open it from Your card in the profile menu. Your UID only shows if you switch it on.", "", "new"],
     ["Titles with their game effects", "Animated titles play their effects from the game, like the purple lightning on Lightning in Prism. They download once, the first time the app runs.", "", "new"],
@@ -12457,14 +12501,21 @@ const WHATS_NEW = [
     ["Better on phones", "Pages fit small screens: tabs, tables and cards no longer run off the side.", ""]
   ] }
 ];
-function wnOpen() {
+const wnCmp = (a, b) => { const x = String(a).split("."), y = String(b).split("."); for (let i = 0; i < 3; i++) { const d = num(x[i]) - num(y[i]); if (d) return d; } return 0; };
+// n: how many versions to show; the rest wait behind "Earlier versions"
+function wnHtml(n) {
+  let i = 0;
+  const item = ([t, d, h, k]) => `<${h ? `a href="${h === "bg" ? "#" : h}"${h === "bg" ? " data-wnbg" : ""}` : "div"} class="wn-it${WN_KIND[k] ? " k-" + k : ""}" style="--i:${Math.min(i++, 12)}">${WN_KIND[k] ? `<span class="wn-ic">${WN_ICON[k]}</span><span><span class="wn-h"><b>${esc(t)}</b><span class="wn-tag">${WN_KIND[k][0]}</span></span>` : `<span class="wn-ic">${WN_ICON.imp}</span><span><b>${esc(t)}</b>`}<small>${esc(d)}</small></span>${h ? `<svg class="wn-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>` : ""}</${h ? "a" : "div"}>`;
+  return WHATS_NEW.slice(0, n).map((W, j) => `${n > 1 ? `<h3 class="wn-ver" data-wnv="${j}">${esc(W.v)}</h3>` : ""}<div class="wn-list">${W.items.map(item).join("")}</div>`).join("");
+}
+function wnOpen(n = 1) {
   const W = WHATS_NEW[0];
-  $("wnHead").innerHTML = `What's new <span class="wn-v">${esc(W.v)}</span>`;
-  $("wnBody").innerHTML = `<div class="wn-list">${W.items.map(([t, d, h, k], i) => `<${h ? `a href="${h}"` : "div"} class="wn-it${WN_KIND[k] ? " k-" + k : ""}" style="--i:${i}">${WN_KIND[k] ? `<span class="wn-ic">${WN_ICON[k]}</span><span><span class="wn-h"><b>${esc(t)}</b><span class="wn-tag">${WN_KIND[k][0]}</span></span>` : `<span class="wn-n">${i + 1}</span><span><b>${esc(t)}</b>`}<small>${esc(d)}</small></span>${h ? `<svg class="wn-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>` : ""}</${h ? "a" : "div"}>`).join("")}</div>
-    <div class="wn-foot"><button class="btn-pri" type="button" data-close>Got it</button></div>`;
+  $("wnHead").innerHTML = `What's new${n > 1 ? "" : ` <span class="wn-v">${esc(W.v)}</span>`}`;
+  $("wnBody").innerHTML = `<div id="wnAll">${wnHtml(n)}</div>
+    <div class="wn-foot">${n < WHATS_NEW.length ? `<button class="btn-sm" type="button" data-wnall="${n}">Earlier versions</button>` : ""}<button class="btn-pri" type="button" data-close>Got it</button></div>`;
   const m = $("wnModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
   store.set("wuwa.seenVer", W.v);
-  setTimeout(() => { const b = m.querySelector(".wn-foot .btn-pri"); if (b) b.focus(); }, 0);
+  setTimeout(() => { const b = m.querySelector(".wn-foot .btn-pri"); if (b) b.focus({ preventScroll: true }); }, 0);
 }
 function wnClose() {
   const m = $("wnModal"); if (m.hidden || m.classList.contains("closing")) return;
@@ -12472,15 +12523,25 @@ function wnClose() {
   if (REDUCED) { m.hidden = true; return; }
   m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
 }
-$("wnModal").addEventListener("click", e => { if (e.target === $("wnModal") || e.target.closest("[data-close]") || e.target.closest("a.wn-it")) wnClose(); });
+$("wnModal").addEventListener("click", e => {
+  const al = e.target.closest("[data-wnall]");
+  if (al) {   // the rest of the list, from where the shown part ended
+    const n = +al.dataset.wnall; al.remove(); $("wnHead").textContent = "What's new"; $("wnAll").innerHTML = wnHtml(WHATS_NEW.length);
+    const h = $("wnAll").querySelector(`[data-wnv="${n}"]`); if (h) h.scrollIntoView({ block: "start", behavior: REDUCED ? "auto" : "smooth" });
+    return;
+  }
+  const bg = e.target.closest("[data-wnbg]");
+  if (bg) { e.preventDefault(); wnClose(); openProfiles(); $("stBg").scrollIntoView({ block: "center" }); return; }
+  if (e.target === $("wnModal") || e.target.closest("[data-close]") || e.target.closest("a.wn-it")) wnClose();
+});
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("wnModal").hidden) wnClose(); });
 document.addEventListener("click", e => { if (e.target.closest("[data-wn]")) { e.preventDefault(); wnOpen(); } });
-// once per version, a moment after the page opens; someone opening the app for the first time sees the welcome instead
+// once per version, a moment after the page opens, with everything since the version you last saw (ten at most); someone opening the app for the first time sees the welcome instead
 setTimeout(() => {
   const seen = store.get("wuwa.seenVer");
   if (seen === WHATS_NEW[0].v) return;
   if (!seen && !pools.length && !Object.keys(BUILDS).length) { store.set("wuwa.seenVer", WHATS_NEW[0].v); return; }
-  wnOpen();
+  wnOpen(seen ? Math.min(10, Math.max(1, WHATS_NEW.filter(W => wnCmp(W.v, seen) > 0).length)) : 1);
 }, 900);
 // ================================================================== Echoes from screenshots: paste (Ctrl+V), drop or pick them, check what was read, save
 // The picture never leaves this PC: the text reader (Tesseract.js, downloaded once and kept by the browser) runs on the page itself.
