@@ -29,7 +29,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.5.8"
+$AppVersion = "1.5.9"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -2542,6 +2542,18 @@ $ReportTemplate = @'
   .hc-st.q5{color:var(--five)} .hc-st.q4{color:var(--four)}
   .hc-seq{font-size:11px;font-weight:800;padding:2px 8px;border-radius:99px;background:color-mix(in oklab,var(--primary) 18%,transparent);color:var(--primary);white-space:nowrap}
   .hc-seq.no{font-weight:600;background:var(--accent);color:var(--fg-50)}
+  /* resonators and weapons: their art across the top, the name over it (dark in every theme) */
+  #tip.hc:has(.hc-band){width:312px;max-width:312px;padding:0;overflow:hidden;border-radius:14px}
+  .hc-band{position:relative;isolation:isolate;display:flex;align-items:flex-end;gap:10px;height:128px;box-sizing:border-box;padding:12px 14px;background:linear-gradient(100deg,color-mix(in oklab,var(--ec) 20%,#121218),color-mix(in oklab,var(--ec) 40%,#15151c))}
+  .hc-art{position:absolute;inset:0 0 0 auto;width:62%;z-index:-1;--mk:linear-gradient(90deg,transparent,rgba(0,0,0,.55) 30%,#000 58%);-webkit-mask-image:var(--mk);mask-image:var(--mk)}
+  .hc-art img{width:100%;height:100%;object-fit:cover;object-position:50% 17%} .hc-art.pt img{object-position:50% 6%} .hc-art.sq img{object-position:50% 30%}
+  .hc-art.wp{width:46%;--mk:none} .hc-art.wp img{object-fit:contain;object-position:50% 50%;padding:8px;box-sizing:border-box;filter:drop-shadow(0 4px 14px rgba(0,0,0,.5))}
+  .hc-band::after{content:"";position:absolute;inset:40% 0 0;z-index:-1;background:linear-gradient(transparent,rgba(14,14,19,.72))}
+  .hc-band .hc-id{flex:1;gap:2px;text-shadow:0 1px 6px rgba(10,10,14,.9)} .hc-band .hc-id b{font-size:17px;line-height:21px;white-space:normal;text-wrap:balance}
+  .hc-band .hc-seq{position:absolute;right:10px;top:10px;font-size:12px;background:rgba(18,18,24,.82);color:var(--five)} .hc-band .hc-seq.no{color:var(--fg-75)}
+  .hc-live{position:absolute;left:12px;top:10px;font-size:11px;line-height:16px;font-weight:700;padding:2px 8px;border-radius:99px;background:rgba(18,18,24,.82);color:var(--five)}
+  #tip .hc-band + .hc-rows{margin:0;padding:12px 14px 13px;border-top:0;gap:7px}
+  .hc-cap{font-size:12px;font-weight:600;color:var(--fg-75)}
   .hc-rows{display:grid;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--accent)}
   .hc-row{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;gap:8px;font-size:12px}
   .hc-row > span{color:var(--fg-50)}
@@ -2557,7 +2569,6 @@ $ReportTemplate = @'
   .hc-ecs img,.hc-ecs i{width:30px;height:30px;border-radius:8px;background:var(--accent);object-fit:contain;padding:2px}
   .hc-fx{margin:0;font-size:11.5px;line-height:16px;color:var(--fg-75)}
   .hc-fx small{display:block;font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--fg-50);margin-bottom:2px}
-  .hc-tag{margin-top:10px;font-size:11px;font-weight:700;text-align:center;padding:4px;border-radius:6px;color:var(--five);background:color-mix(in oklab,var(--five) 14%,transparent)}
   .hc-mains{display:grid;gap:3px;margin-top:10px;padding-top:9px;border-top:1px solid var(--accent)}
   .hc-main{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;font-weight:700}
   .hc-main.sec{font-weight:500;color:var(--fg-75);font-size:12px}
@@ -3849,7 +3860,7 @@ $ReportTemplate = @'
   .ux-po img,.up-po img{display:block;width:100%;height:100%;object-fit:cover;transition:transform .5s var(--ease)} .ux-po img.sq,.up-po img.sq{object-position:50% 20%}
   button.ux-po,button.up-po,button.pc-fav{cursor:zoom-in} button:is(.ux-po,.up-po):hover img{transform:scale(1.04)} button:is(.ux-po,.up-po,.pc-fav):focus-visible{outline:2px solid var(--primary);outline-offset:2px}
   /* everything drawn over art is dark in every theme */
-  .hb,.pn-hero,.bh,.gv{--bg:#17171d;--fg:#f1f1f6;--fg-75:rgba(241,241,246,.84);--fg-50:rgba(241,241,246,.68);--fg-10:rgba(241,241,246,.16);--card:#17171d;--input:#23232c;--accent:rgba(241,241,246,.16);--good-t:#6fe0a4;--mid-t:#f5d070;--bad-t:#ff8a84;--five:#f5c95c;color:var(--fg)}
+  .hb,.pn-hero,.bh,.gv,.hc-band{--bg:#17171d;--fg:#f1f1f6;--fg-75:rgba(241,241,246,.84);--fg-50:rgba(241,241,246,.68);--fg-10:rgba(241,241,246,.16);--card:#17171d;--input:#23232c;--accent:rgba(241,241,246,.16);--good-t:#6fe0a4;--mid-t:#f5d070;--bad-t:#ff8a84;--five:#f5c95c;color:var(--fg)}
   .as{position:absolute;inset:0;z-index:-1;display:flex;background:#17171d}
   .as i{position:relative;flex:1 1 0;min-width:0;overflow:hidden}
   .as i + i{box-shadow:-1px 0 0 rgba(255,255,255,.14)}
@@ -5683,8 +5694,9 @@ const ICON = {
 const hcData = () => {
   const now = Date.now();
   if (!hcData.c || now - hcData.c.at > 4000) {
-    let ctx = {}; try { ctx = buildCtx(); } catch (e) { }
-    hcData.c = { at: now, items: collItems(), ctx };
+    let ctx = {}, up = []; try { ctx = buildCtx(); } catch (e) { }
+    try { up = upcomingItems(); } catch (e) { }
+    hcData.c = { at: now, items: collItems(), ctx, up };
   }
   return hcData.c;
 };
@@ -5696,16 +5708,18 @@ function hcRes(name) {
   const D = hcData(), nk = nameKey(name);
   const rover = /^Rover$/i.test(name);
   const it = D.items.find(x => !x.weapon && nameKey(x.name) === nk) || (rover ? null : D.items.find(x => !x.weapon && x.name.startsWith(name + " (")));
-  const el = (it && it.el) || elOf(name), ei = el && typeIcon(el), wt = resWeaponType(name), wti = wt && typeIcon(wt);
+  const up = it && it.count > 0 ? null : D.up.find(x => arr(x.res).some(n => nameKey(n) === nk)), uI = up ? upInfo(up, name) : {};   // not out yet
+  const el = (it && it.el) || elOf(name) || uI.el, ei = el && typeIcon(el), wt = resWeaponType(name) || uI.wpn, wti = wt && typeIcon(wt);
   const q = it ? it.q : FOUR_STAR_RES.includes(name) ? 4 : 5, pic = ICONS[name] || resPic(name);
   let role = ""; try { role = g8Role(name); } catch (e) { }
   const live = liveBanners(FEATURED_RES).some(b => arr(b.five).some(x => nameKey(x) === nk));
-  const seq = it && it.count > 0 ? `<span class="hc-seq">S${Math.min(6, it.count - 1)}</span>` : rover ? "" : `<span class="hc-seq no">Not owned</span>`;
+  const seq = it && it.count > 0 ? `<span class="hc-seq">S${Math.min(6, it.count - 1)}</span>` : rover ? "" : `<span class="hc-seq no">${up ? "Not out yet" : "Not owned"}</span>`;
   const rows = [];
   if (rover) {
     const R = D.items.filter(x => x.free && x.count > 0);   // the elements you've unlocked
     rows.push(`<div class="hc-row"><span>Chains</span><b class="hc-els">${R.map(x => { const i = typeIcon(x.el); return `<i>${i ? `<img src="${esc(i)}" alt="">` : ""}S${Math.max(0, Math.min(6, x.count - 1))}</i>`; }).join("")}</b></div>`);
   }
+  if (up) rows.push(`<div class="hc-row"><span>Version</span><b>${esc(up.ver)}${up.phase ? " Phase " + (up.phase > 1 ? "II" : "I") : ""}</b></div><div class="hc-row"><span>Banner</span><b>${upDates(up)}${up.exp && up.start ? "<small>expected</small>" : ""}</b></div>`);
   if (role) rows.push(`<div class="hc-row"><span>Role</span><b>${esc(role)}</b></div>`);
   const B = it && D.ctx[it.k];
   if (B) {
@@ -5714,10 +5728,20 @@ function hcRes(name) {
     if (B.GR.some(g => g)) { const g = gradeOf(B.use); rows.push(`<div class="hc-row"><span>Echoes</span><b><span style="color:${g[1]}">${g[0]}</span><small>${gPct(B.use)}% of ideal</small></b></div>`); }
     const ics = b.echoes.map(e => { const x = echoByName(e.echo); return x && x.i ? `<img src="${esc(x.i)}" alt="">` : `<i></i>`; }).join("");
     if (b.echoes.some(e => e.echo)) rows.push(`<div class="hc-ecs">${ics}</div>`);
-  } else if (it && it.count > 0) rows.push(`<div class="hc-row"><span>Build</span><b class="dim">Not filled in yet</b></div>`);
-  return `<div class="hc-top"><span class="hc-pic q${q}">${pic ? `<img src="${esc(pic)}" alt="">` : ""}</span>
+  } else if (!rover) {   // no build yet: the best weapon they could take now (else the best one there is) and the Sonata set to farm
+    const G = g8Build(name), own = it && it.count > 0, w = G && (own && G.wpn.find(x => wFree(x, name)) || G.wpn[0]), S = ((g8Char(name) || {}).sets || [])[0];
+    const sug = [];
+    if (w) sug.push(`<div class="hc-row"><span>Weapon</span><b class="hc-w">${ICONS[w] ? `<img src="${esc(ICONS[w])}" alt="">` : ""}${esc(w)}<small>${own && wFree(w, name) ? "you have it" : esc(wMissing(w, name))}</small></b></div>`);
+    if (S && arr(S.p).length) sug.push(`<div class="hc-row"><span>Sonata</span><b class="hc-w">${S.p.map(([n, pc]) => `${setIconSrc(n) ? `<img src="${esc(setIconSrc(n))}" alt="">` : ""}${esc(n)}<small>${pc}pc</small>`).join(" ")}</b></div>`);
+    if (sug.length) rows.push(`<div class="hc-cap">${own ? "Not built yet. A good start:" : "A good build:"}</div>`, ...sug);
+  }
+  // your latest copy, from the Convene history
+  const last = rover ? null : pools.reduce((a, p) => p.fives.reduce((m, x) => nameKey(x.n) === nk && x.t && (!m || x.t > m.t) ? x : m, a), null);
+  if (last) rows.push(`<div class="hc-row"><span>Last copy</span><b>${new Date(last.t.replace(" ", "T")).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}${last.pity ? `<small>pity ${last.pity}</small>` : ""}</b></div>`);
+  const A = bigArt(name), aSrc = A.src || pic;
+  return `<div class="hc-top hc-band" style="--ec:${!rover && EL_COLOR[el] || "var(--five)"}">${aSrc ? `<span class="hc-art ${A.src ? A.c : "sq"}"><img src="${esc(aSrc)}" alt=""></span>` : ""}${live ? `<span class="hc-live">On the banner now</span>` : ""}
     <span class="hc-id"><b>${esc(rover ? "Rover" : name)}</b><small>${hcStars(q)}${el && !rover ? `${ei ? `<img src="${esc(ei)}" alt="">` : ""}${esc(el)}` : ""}${wt ? `${wti ? `<img src="${esc(wti)}" alt="">` : DOT}${esc(wt)}` : ""}</small></span>${seq}</div>
-    ${rows.length ? `<div class="hc-rows">${rows.join("")}</div>` : ""}${live ? `<div class="hc-tag">On the banner now</div>` : ""}`;
+    ${rows.length ? `<div class="hc-rows">${rows.join("")}</div>` : ""}`;
 }
 function hcWpn(name) {
   const D = hcData(), nk = nameKey(name), w = wStats(name), T = weaponTable()[nk] || {};
@@ -5732,7 +5756,7 @@ function hcWpn(name) {
   }
   const users = Object.values(D.ctx).filter(B => nameKey(B.b.wpn) === nk).map(B => B.I.name);
   if (users.length) rows.push(`<div class="hc-row"><span>Used by</span><b class="hc-users">${users.slice(0, 6).map(n => { const p = ICONS[n] || resPic(n); return p ? `<img src="${esc(p)}" alt="" title="">` : ""; }).join("")}${users.length > 6 ? `<small>+${users.length - 6}</small>` : ""}</b></div>`);
-  return `<div class="hc-top"><span class="hc-pic wp q${q}">${pic ? `<img src="${esc(pic)}" alt="">` : ""}</span>
+  return `<div class="hc-top hc-band" style="--ec:var(--${q === 5 ? "five" : "four"})">${pic ? `<span class="hc-art wp"><img src="${esc(pic)}" alt=""></span>` : ""}
     <span class="hc-id"><b>${esc(name)}</b><small>${hcStars(q)}${T.t ? `${ti ? `<img src="${esc(ti)}" alt="">` : ""}${esc(T.t)}` : ""}</small></span>
     <span class="hc-seq${own ? "" : " no"}">${own ? "R" + r : "Not owned"}</span></div>${rows.length ? `<div class="hc-rows">${rows.join("")}</div>` : ""}`;
 }
@@ -6157,6 +6181,7 @@ document.addEventListener("keydown", e => {
     const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect();
     let y = r.top - t.height - 8;
     if (y < 4) y = r.bottom + 8;
+    if (rich) y = Math.max(4, Math.min(y, innerHeight - t.height - 4));   // a tall card never runs off the bottom
     let x = Math.max(4, Math.min(innerWidth - t.width - 4, r.left + r.width / 2 - t.width / 2));
     // a rich card goes beside what you point at when there's room, so it never covers it or slides under the top bar
     if (rich && r.right + t.width + 14 < innerWidth) { x = r.right + 10; y = Math.max(70, Math.min(innerHeight - t.height - 8, r.top + r.height / 2 - t.height / 2)); }
