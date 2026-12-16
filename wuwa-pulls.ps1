@@ -29,7 +29,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.5.5"
+$AppVersion = "1.5.6"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -689,17 +689,19 @@ function Read-BannerNotice([string]$text, [string]$published, [string]$title) {
     return $out
 }
 # New 5-stars launch with the version update and are announced in the "Version X.Y Update Maintenance Notice",
-# not in the [Featured Convene] notice (that one lists the reruns). Returns version, item and name of each.
+# not in the [Featured Convene] notice (that one lists the reruns). Returns version, item and name of each, what the notice
+# says in brackets (tag: "Fusion/Rectifier", or the weapon type) and the day the version starts (the end of the maintenance).
 function Read-NewFiveStars([string]$text, [string]$title) {
     $version = ([regex]::Match($title, 'Version (\d+\.\d+)')).Groups[1].Value
+    $starts = ([regex]::Match($text, '(?i)Maintenance Time\s*:\s*\d{4}-\d\d-\d\d \d\d:\d\d\s*\S\s*(\d{4}-\d\d-\d\d) \d\d:\d\d')).Groups[1].Value
     $out = @()
-    foreach ($m in [regex]::Matches($text, '(?im)^\s*5-Star (Resonator|Weapon)\s*:\s*([^(\r\n]+)')) {
+    foreach ($m in [regex]::Matches($text, '(?im)^\s*5-Star (Resonator|Weapon)\s*:\s*([^(\r\n]+)(?:\(([^)\r\n]*)\))?')) {
         $after = $text.Substring($m.Index, [Math]::Min(1500, $text.Length - $m.Index))
         # the next "N-Star ...:" heading ends this item's section
         $next = [regex]::Match($after.Substring(1), '(?im)^\s*\d-Star (Resonator|Weapon)\s*:')
         if ($next.Success) { $after = $after.Substring(0, $next.Index + 1) }
         if ($after -notmatch '(?i)Featured (Resonator|Weapon) Convene') { continue }
-        $out += [pscustomobject]@{ version = $version; item = $m.Groups[1].Value.ToLower(); name = $m.Groups[2].Value.Trim() }
+        $out += [pscustomobject]@{ version = $version; item = $m.Groups[1].Value.ToLower(); name = $m.Groups[2].Value.Trim(); tag = $m.Groups[3].Value.Trim(); starts = $starts }
     }
     return $out
 }
@@ -1431,7 +1433,9 @@ function Read-G8Character([string]$text, [string[]]$names, [string[]]$weapons, [
 # Characters teased for coming versions, before any official notice about their banners (game8's "All New and Upcoming
 # Characters" page): name, version, element, weapon and picture, and the next version's release date when the page gives it.
 # Cached in official\upcoming.json (pictures in official\upcoming\), read again on every full run.
-function Get-UpcomingChars([string]$outDir, [switch]$CacheOnly) {
+# $announced: the new 5-stars from the official notice (Get-OfficialData's upcoming); its weapons get their picture here too,
+# from the banner schedule page (wpns), as nothing else has them before the version is out.
+function Get-UpcomingChars([string]$outDir, $announced, [switch]$CacheOnly) {
     $dir = [IO.Path]::Combine($outDir, "official")
     $index = [IO.Path]::Combine($dir, "upcoming.json")
     $old = $null
@@ -1505,7 +1509,22 @@ function Get-UpcomingChars([string]$outDir, [switch]$CacheOnly) {
                 if (-not $rel.Contains($m.Groups[1].Value)) { $rel[$m.Groups[1].Value] = $d.ToString("yyyy-MM-dd") }
             } catch { }
         }
-        $out = [pscustomobject]@{ chars = $list; icons = $icons; rel = $rel; fetched = (Get-Date -Format "yyyy-MM-dd HH:mm") }
+        $wpns = @(); $ph = $null
+        foreach ($w in @($announced | Where-Object { $_ -and $_.item -eq "weapon" -and $_.name })) {
+            $o = [ordered]@{ name = [string]$w.name; img = ""; id = "" }
+            $file = "w-" + ($o.name -replace '[^\w-]', '')
+            $was = @($old.wpns | Where-Object { $_ -and $_.name -eq $o.name })[0]
+            if ($was) { $o.id = [string]$was.id; $o.img = & $save "" $file }
+            if (-not $o.img) {
+                try {
+                    if ($null -eq $ph) { $wc.Headers["User-Agent"] = $ua; $ph = [Net.WebUtility]::HtmlDecode([Text.Encoding]::UTF8.GetString($wc.DownloadData("https://game8.co/games/Wuthering-Waves/archives/453303"))).Replace([string][char]0x2019, "'") }
+                    $m = [regex]::Match($ph, 'archives/(\d+)["'']?[^>]*>\s*<img [^>]*?data-src=["'']([^"'']+)["''][^>]*>\s*' + [regex]::Escape($o.name.Replace([string][char]0x2019, "'")) + '\s*</a>')
+                    if ($m.Success) { $o.id = $m.Groups[1].Value; $o.img = & $save $m.Groups[2].Value $file }
+                } catch { $ph = "" }
+            }
+            $wpns += $o
+        }
+        $out = [pscustomobject]@{ chars = $list; wpns = $wpns; icons = $icons; rel = $rel; fetched = (Get-Date -Format "yyyy-MM-dd HH:mm") }
         New-Item -ItemType Directory -Force $dir | Out-Null
         $out | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $index -Encoding UTF8
         return (Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json)
@@ -1883,7 +1902,7 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
         $banners = Get-CurrentBanners $outDir
         Set-Status "loading" "Checking official banner notices..."
         $official = Get-OfficialData $outDir
-        $leaks = Get-UpcomingChars $outDir
+        $leaks = Get-UpcomingChars $outDir $(if ($official) { $official.upcoming })
         $items = Get-ItemIcons $outDir
         try { $cards = Get-CardArt $outDir } catch { Write-Host "Namecards and titles skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
         Set-Status "loading" "Building report..."
@@ -3636,8 +3655,10 @@ $ReportTemplate = @'
   .up-when{margin:6px 0 16px;font-size:13px;color:var(--fg-75)}
   .up-when b{color:var(--fg);font-weight:600}
   .up-grid{display:flex;flex-wrap:wrap;justify-content:center;gap:12px}
+  .up-grid:has(> :nth-child(4):last-child){max-width:364px;margin-inline:auto}   /* four: two and two, not three and one */
   .up-card{width:176px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:16px 12px 14px;border-radius:12px;background:var(--bg);box-shadow:var(--hl);min-width:0}
   .up-pic{width:72px;height:72px;border-radius:50%;object-fit:cover;background:var(--input);border:2px solid var(--accent);margin-bottom:4px}
+  .up-pic.w{border-radius:16px}
   .up-name{font-size:15px;font-weight:700}
   .up-q{font-size:12px;font-weight:700;color:var(--fg-50)}
   .up-tags{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
@@ -4743,7 +4764,9 @@ $ReportTemplate = @'
   .td:hover{transform:translateX(3px)}
   .hn-pics{display:flex;min-width:40px}
   .hn-pics img{width:40px;height:40px;border-radius:50%;object-fit:cover;border:2px solid var(--card);background:var(--card);flex:none}
-  .hn-pics img+img{margin-left:-14px}
+  .hn-pics > * + *{margin-left:-14px}
+  .hn-tp{display:grid;place-items:center;box-sizing:border-box;width:40px;height:40px;border-radius:50%;border:2px solid var(--card);background:var(--input);flex:none}
+  .hn-pics .hn-tp img{width:22px;height:22px;border:0;border-radius:3px;background:none;object-fit:contain}
   .hn-mid,.hn-cm,.td-b,.hn-when{display:flex;flex-direction:column;gap:1px;min-width:0}
   .hn-mid b,.hn-cm b,.td-t{font-size:14px;line-height:20px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .hn-mid span,.hn-cm span,.td-s,.hn-when span{font-size:12.5px;line-height:18px;color:var(--fg-75);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -4832,8 +4855,8 @@ $ReportTemplate = @'
   @media (max-width:560px){
     .hn-ban{grid-template-columns:auto minmax(0,1fr) auto;gap:8px 12px}
     .hn-ban,.hn-up,.td{padding:10px 12px}
-    .hn-pics img{width:34px;height:34px}
-    .hn-pics img+img{margin-left:-16px}
+    .hn-pics img,.hn-tp{width:34px;height:34px}
+    .hn-pics > * + *{margin-left:-16px}
     .hn-mid b,.hn-mid span,.hn-cm b,.hn-cm span,.td-t,.td-s{white-space:normal}
     .hn-chance{gap:12px;padding:12px 14px}
     .hn-chance .v{font-size:24px;line-height:30px}
@@ -10507,6 +10530,12 @@ const HM_P = {
   dl: '<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V17"/>',
 };
 const home = { allTodo: false };
+// someone or something announced or teased but not out yet: what's known about it (picture, guide page), and its picture;
+// a weapon without one yet gets its type's icon (tag: what the official notice says about it, e.g. "Fusion/Rectifier")
+const teaserOf = n => { const LK = (DATA && DATA.leaks) || {}; return [...arr(LK.chars), ...arr(LK.wpns)].find(y => y && nameKey(y.name) === nameKey(n)) || {}; };
+const soonPic = n => ICONS[n] || resPic(n) || teaserOf(n).img || "";
+const verStart = v => { const x = arr(DATA && DATA.official && DATA.official.upcoming).find(y => y && y.version === v && y.starts); return (x && x.starts) || ((DATA && DATA.leaks && DATA.leaks.rel) || {})[v] || ""; };
+const tagWpn = t => String(t || "").split("/").pop().trim(), tagEl = t => /\//.test(t || "") ? String(t).split("/")[0].trim() : "";
 function appUpdate() {
   const u = DATA && DATA.update, v = DATA && DATA.app && DATA.app.version;
   return u && u.tag && v && verN(u.tag) > verN(v) ? u : null;
@@ -10544,7 +10573,8 @@ function homeNow(C) {
 }
 function homeUpcoming(C) {
   const o = (DATA && DATA.official) || {}, now = srvNow().slice(0, 16), all = arr(o.banners);
-  const leakPic = {}, pic = n => { const s = ICONS[n] || resPic(n) || leakPic[n]; return s ? `<img src="${esc(s)}" alt="" title="${esc(n)}">` : ""; };
+  const tags = {}, pic = n => { const s = soonPic(n), t = s ? "" : typeIcon(tagWpn(tags[n]));
+    return s ? `<img src="${esc(s)}" alt="" title="${esc(n)}">` : t ? `<span class="hn-tp" title="${esc(n)}"><img class="up-ico wp" src="${esc(t)}" alt=""></span>` : ""; };
   const soon = all.filter(b => String(b.start).slice(0, 16) > now), by = {}, items = [];
   soon.forEach(b => { (by[b.start] = by[b.start] || []).push(b); });
   Object.keys(by).sort().forEach(st => {
@@ -10556,21 +10586,21 @@ function homeUpcoming(C) {
   // new 5-stars from the next version's maintenance notice, before their banner notice is out
   const maxV = Math.max(0, ...all.map(b => verN(b.version))), ann = {};
   arr(o.upcoming).filter(x => x && x.name && verN(x.version) > maxV && !soon.some(b => arr(b.five).some(n => nameKey(n) === nameKey(x.name))))
-    .forEach(x => { (ann[x.version] = ann[x.version] || []).push(x.name); });
-  Object.keys(ann).sort((a, b) => verN(a) - verN(b)).forEach(v => items.push({ names: uniqNames(ann[v]), ver: v, when: "New 5" + STAR, sub: "dates not out yet" }));
+    .forEach(x => { (ann[x.version] = ann[x.version] || []).push(x.name); tags[x.name] = x.tag; });
+  const starts = v => { const st = verStart(v), d = st ? Math.ceil((srvToMs(st + " 00:00") - Date.now()) / 864e5) : null;
+    return { when: st ? "Starts " + fmtSrv(st + " 00:00").replace(/, .*/, "") : "Later", sub: st ? (d > 0 ? "in " + d + " day" + (d === 1 ? "" : "s") : "today") : "dates not out yet" }; };
+  Object.keys(ann).sort((a, b) => verN(a) - verN(b)).forEach(v => items.push(Object.assign({ names: uniqNames(ann[v]), ver: v, pop: 1, note: "new 5" + STAR }, starts(v))));
   // characters teased for later versions, before any notice: grouped by version, with the version's start date when known
   const LK = (DATA && DATA.leaks) || {}, seen = new Set(items.flatMap(x => x.names).map(nameKey)), lv = {};
   arr(LK.chars).filter(x => x && x.name && verN(x.ver) > maxV && !seen.has(nameKey(x.name)) && !ICONS[x.name])
     .forEach(x => { (lv[x.ver] = lv[x.ver] || []).push(x); });
   Object.keys(lv).sort((a, b) => verN(a) - verN(b)).forEach(v => {
-    const st = (LK.rel || {})[v], d = st ? Math.ceil((srvToMs(st + " 00:00") - Date.now()) / 864e5) : null;
-    lv[v].forEach(x => { if (x.img) leakPic[x.name] = x.img; });
-    items.push({ names: lv[v].map(x => x.name), ver: v, teased: 1, when: st ? "Starts " + fmtSrv(st + " 00:00").replace(/, .*/, "") : "Later", sub: st ? (d > 0 ? "in " + d + " day" + (d === 1 ? "" : "s") : "today") : "dates not out yet" });
+    items.push(Object.assign({ names: lv[v].map(x => x.name), ver: v, pop: 1, note: "teased" }, starts(v)));
   });
   if (!items.length) return `<div class="hn-none">Not announced yet${C.endB ? DOT + "these banners end " + esc(fmtSrv(C.endB)) : ""}</div>`;
-  return `<div class="hn-list">${items.map(x => { const t = x.teased ? "button" : "div"; return `<${t} class="hn-up${x.teased ? " tz" : ""}"${x.teased ? ` type="button" data-up="${esc(x.ver)}"` : ""}><span class="hn-pics">${x.names.slice(0, 3).map(pic).join("")}</span>
-    <span class="hn-mid"><b>${esc(x.names.join(", "))}</b><span>${x.ver ? "Version " + esc(x.ver) : ""}${x.teased ? DOT + "teased" : ""}</span></span>
-    <span class="hn-when"><b>${esc(x.when)}</b><span>${esc(x.sub)}</span></span>${x.teased ? `<span class="td-go">${hmSvg(HM_P.go, 16)}</span>` : ""}</${t}>`; }).join("")}</div>`;
+  return `<div class="hn-list">${items.map(x => { const t = x.pop ? "button" : "div"; return `<${t} class="hn-up${x.pop ? " tz" : ""}"${x.pop ? ` type="button" data-up="${esc(x.ver)}"` : ""}><span class="hn-pics">${x.names.slice(0, 4).map(pic).join("")}</span>
+    <span class="hn-mid"><b>${esc(x.names.join(", "))}</b><span>${x.ver ? "Version " + esc(x.ver) : ""}${x.note ? DOT + x.note : ""}</span></span>
+    <span class="hn-when"><b>${esc(x.when)}</b><span>${esc(x.sub)}</span></span>${x.pop ? `<span class="td-go">${hmSvg(HM_P.go, 16)}</span>` : ""}</${t}>`; }).join("")}</div>`;
 }
 const hmEcho = { key: "", v: null };
 function homeEchoes() {
@@ -10675,8 +10705,8 @@ function nextNewRes() {
   const o = (DATA && DATA.official) || {}, all = arr(o.banners), now = srvNow().slice(0, 16), maxV = Math.max(0, ...all.map(b => verN(b.version)));
   const ban = all.filter(b => String(b.start).slice(0, 16) > now && b.item === "resonator" && b.kind === "featured").sort((a, b) => String(a.start).localeCompare(String(b.start)));
   if (ban.length) return { names: uniqNames(arr(ban[0].five)), at: ban[0].start };
-  const up = arr(o.upcoming).filter(x => x && x.name && verN(x.version) > maxV);
-  if (up.length) return { names: uniqNames(up.map(x => x.name)), at: "" };
+  const up = arr(o.upcoming).filter(x => x && x.name && x.item !== "weapon" && verN(x.version) > maxV).sort((a, b) => verN(a.version) - verN(b.version)), vs = up.length ? verStart(up[0].version) : "";
+  if (up.length) return { names: uniqNames(up.filter(x => x.version === up[0].version).map(x => x.name)), at: vs ? vs + " 00:00" : "" };
   const LK = (DATA && DATA.leaks) || {}, lk = arr(LK.chars).filter(x => x && x.name && verN(x.ver) > maxV && !ICONS[x.name]);
   if (!lk.length) return null;
   const v = lk.map(x => x.ver).sort((a, b) => verN(a) - verN(b))[0], st = (LK.rel || {})[v];
@@ -10826,8 +10856,7 @@ function homePull() {
   if (!A) return head + `<p class="note" style="margin:0">Build guides haven't been loaded yet. Run the tracker once while online to fetch them.</p>`;
   if (!A.length) return head + `<p class="note" style="margin:0">No banner info yet: it shows up once the tracker has run while online.</p>`;
   const pic = n => { const s = ICONS[n] || resPic(n); return s ? `<img src="${esc(s)}" alt="">` : ""; };
-  // someone not out yet has a picture from the teasers
-  const upPic = n => { const s = ICONS[n] || resPic(n) || (arr(DATA && DATA.leaks && DATA.leaks.chars).find(y => y && nameKey(y.name) === nameKey(n)) || {}).img; return s ? `<img src="${esc(s)}" alt="">` : ""; };
+  const upPic = n => { const s = soonPic(n); return s ? `<img src="${esc(s)}" alt="">` : ""; };
   const alsoSub = (x, a) => x.W ? (a.who && a.who.length ? "for " + nameList(a.who) : "none of yours need it") : a.have >= 6 ? "you have S6" : a.have >= 0 ? "you have S" + a.have : "not yours yet";
   const alsoRow = x => (x.also || []).length ? `<div class="pn-also"><div class="pn-also-h">${x.std ? "Also in it" : "Also on now"}</div>${x.also.slice(0, 4).map(a => { const [v, c] = x.std ? STD_V(a.sc) : PULL_V(a.sc);
     return `<div class="pn-ar"><span class="pn-pic xs${x.W ? " w" : ""}">${pic(a.name)}</span><span class="pn-an"><b>${esc(a.name)}</b><small>${esc(alsoSub(x, a))}</small></span><span class="pn-v sm ${c}" data-tip="${esc(a.why.map(w => w.replace(/<[^>]+>/g, "")).join("\n").replace(/&#39;/g, "'").replace(/&amp;/g, "&"))}">${v}</span></div>`; }).join("")}</div>` : "";
@@ -12958,19 +12987,22 @@ $("cfModal").addEventListener("click", e => {
   if (b) confirmEnd(b.dataset.cf === "1"); else if (e.target === $("cfModal")) confirmEnd(false);
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("cfModal").hidden) { e.stopImmediatePropagation(); confirmEnd(false); } }, true);
-// Coming next: the characters teased for one version
+// Coming next: what's announced (the official notice) and teased for one version
 function openUpcoming(v) {
-  const LK = (DATA && DATA.leaks) || {}, L = arr(LK.chars).filter(x => x && x.name && x.ver === v), st = (LK.rel || {})[v];
+  const LK = (DATA && DATA.leaks) || {}, st = verStart(v);
+  const ann = arr(DATA && DATA.official && DATA.official.upcoming).filter(x => x && x.name && x.version === v), annK = new Set(ann.map(x => nameKey(x.name)));
+  const L = [...ann.map(x => { const t = teaserOf(x.name); return { name: x.name, q: 5, el: t.el || tagEl(x.tag), wpn: t.wpn || tagWpn(x.tag), id: t.id, w: x.item === "weapon" }; }),
+    ...arr(LK.chars).filter(x => x && x.name && x.ver === v && !annK.has(nameKey(x.name)))];
   if (!L.length) return;
   const d = st ? Math.ceil((srvToMs(st + " 00:00") - Date.now()) / 864e5) : null;
   const go = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg>';
-  $("upHead").innerHTML = `Version ${esc(v)}${qi("Teased for this version: none of them are on an official banner notice yet, so what's shown here (and the order they come in) can still change. The list is checked again every time the tracker runs.")}`;
+  $("upHead").innerHTML = `Version ${esc(v)}${qi(ann.length ? "New 5-stars named in the official notice for this version. They don't all have to come on the first day: which banner runs when is announced later, and shows up in Coming next once the tracker has run after that." : "Teased for this version: none of them are on an official banner notice yet, so what's shown here (and the order they come in) can still change. The list is checked again every time the tracker runs.")}`;
   $("upBody").innerHTML = `<p class="up-when">${st ? `Version starts <b>${esc(fmtSrv(st + " 00:00").replace(/, .*/, ""))}</b>${d > 0 ? DOT + "in " + d + " day" + (d === 1 ? "" : "s") : ""}` : "Release dates not out yet"}</p>
     <div class="up-grid">${L.map(x => {
-      const pic = ICONS[x.name] || x.img, wpn = String(x.wpn || "").replace(/^Pistol$/, "Pistols");
+      const pic = soonPic(x.name), wpn = String(x.wpn || "").replace(/^Pistol$/, "Pistols");
       const ico = (k, wp) => { const p = typeIcon(k); return p ? `<img class="up-ico${wp ? " wp" : ""}" src="${esc(p)}" alt="">` : ""; };
       return `<div class="up-card">
-        ${pic ? `<img class="up-pic" src="${esc(pic)}" alt="">` : `<span class="up-pic"></span>`}
+        ${pic ? `<img class="up-pic${x.w ? " w" : ""}" src="${esc(pic)}" alt="">` : `<span class="up-pic${x.w ? " w" : ""}"></span>`}
         <b class="up-name">${esc(x.name)}</b>
         <span class="up-q">${x.q ? `<span style="color:var(--${x.q >= 5 ? "five" : "four"})">${x.q}${STAR}</span>` : !x.el && !wpn ? "Details not out yet" : ""}</span>
         <span class="up-tags">${x.el ? `<span class="up-tag el" style="--ec:${EL_COLOR[x.el] || "var(--fg-50)"}">${ico(x.el) || `<i class="el-dot" style="background:var(--ec)"></i>`}${esc(x.el)}</span>` : ""}${wpn ? `<span class="up-tag">${ico(wpn, 1)}${esc(wpn)}</span>` : ""}</span>
