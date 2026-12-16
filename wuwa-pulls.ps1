@@ -29,7 +29,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.5.6"
+$AppVersion = "1.5.7"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -705,7 +705,49 @@ function Read-NewFiveStars([string]$text, [string]$title) {
     }
     return $out
 }
-function Get-OfficialData([string]$outDir, [switch]$CacheOnly) {
+# Which phase of a version each banner is expected in (game8's banner schedule page): { "4.0": [{ n, res, wpn, start, end }] }.
+# The official notice names a version's new 5-stars but not their phase. Kept per version in official\phases.json, so what was
+# known stays known once the page moves on. The page itself is kept for this run (Get-UpcomingChars takes weapon pictures from it).
+function Get-GamePhases([string]$outDir, [switch]$CacheOnly) {
+    $dir = [IO.Path]::Combine($outDir, "official"); $file = [IO.Path]::Combine($dir, "phases.json")
+    $old = $null
+    if (Test-Path -LiteralPath $file) { try { $old = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
+    if ($CacheOnly) { return $old }
+    try {
+        $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
+        $html = [Net.WebUtility]::HtmlDecode([Text.Encoding]::UTF8.GetString($wc.DownloadData("https://game8.co/games/Wuthering-Waves/archives/453303"))).Replace([string][char]0x2019, "'")
+        $script:BannerPage = $html
+        $new = @{}; $st = [string][char]0x2605; $inv = [Globalization.CultureInfo]::InvariantCulture
+        foreach ($p in [regex]::Split($html, '<h[23][^>]*>')) {
+            if ($p -notmatch '^\s*Phase \d') { continue }
+            $txt = [regex]::Replace([regex]::Replace($p, '<[^>]+>', ' '), '\s+', ' ')
+            $v = [regex]::Match($txt, 'Phase (\d) of Version (\d+\.\d+)'); if (-not $v.Success) { continue }
+            # the 5-star names: the first rate-up list has the resonators, the second the weapons
+            $five = @([regex]::Split($p, "5$st Limited Rate-Up:") | Select-Object -Skip 1 | ForEach-Object {
+                $part = ($_ -split "4$st")[0]
+                ,@([regex]::Matches($part, '<a [^>]*>(?:\s*<img [^>]*>)?\s*([^<>]+?)\s*</a>') | ForEach-Object { $_.Groups[1].Value }) })
+            $a = ""; $b = ""
+            $d = [regex]::Match($txt, '([A-Z][a-z]+ \d{1,2}, \d{4}) until ([A-Z][a-z]+ \d{1,2}, \d{4})')
+            if ($d.Success) {
+                try {
+                    $x = [datetime]::ParseExact($d.Groups[1].Value, "MMMM d, yyyy", $inv); $y = [datetime]::ParseExact($d.Groups[2].Value, "MMMM d, yyyy", $inv)
+                    if ($x -lt $y.AddDays(-60)) { $x = $x.AddYears(1) }   # "January 14, 2026 until February 1, 2027": the year is a typo
+                    if ($x -lt $y -and $x -ge $y.AddDays(-60)) { $a = $x.ToString("yyyy-MM-dd"); $b = $y.ToString("yyyy-MM-dd") }
+                } catch { }
+            }
+            $k = $v.Groups[2].Value
+            $new[$k] = @($new[$k] | Where-Object { $_ }) + [pscustomobject]@{ n = [int]$v.Groups[1].Value; res = @($five[0]); wpn = @($five[1]); start = $a; end = $b }
+        }
+        if (-not $new.Count) { return $old }
+        $out = [ordered]@{}
+        if ($old) { foreach ($pr in $old.PSObject.Properties) { $out[$pr.Name] = @($pr.Value) } }
+        foreach ($k in $new.Keys) { $ns = @($new[$k] | ForEach-Object { $_.n }); $out[$k] = @(@($out[$k] | Where-Object { $_ -and $ns -notcontains $_.n }) + @($new[$k]) | Sort-Object n) }
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        ConvertTo-Json ([pscustomobject]$out) -Depth 6 | Set-Content -LiteralPath $file -Encoding UTF8
+        return (Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json)
+    } catch { Write-Host "Couldn't load the banner schedule ($($_.Exception.Message)) - using the saved one." -ForegroundColor DarkGray; return $old }
+}
+function Get-OfficialData([string]$outDir, $phases, [switch]$CacheOnly) {
     $dir = Join-Path $outDir "official"
     $cacheFile = Join-Path $dir "official.json"
     $cached = $null
@@ -737,17 +779,38 @@ function Get-OfficialData([string]$outDir, [switch]$CacheOnly) {
             if ($isMaint) { $newFive += Read-NewFiveStars $text $title; continue }
             $banners += Read-BannerNotice $text ([string]$a.startTime) $title
         }
-        # a new 5-star runs alongside that version's Phase I banners (same dates and 4-stars)
+        # A new 5-star runs alongside the reruns of its phase (same dates and 4-stars). Its phase: the one on the banner
+        # schedule, otherwise a version with two new ones has one per phase, in the notice's order.
+        $vn = { param($v) $m = [regex]::Matches([string]$v, '\d+'); $x = 0; for ($i = 0; $i -lt [Math]::Min(3, $m.Count); $i++) { $x += [int]$m[$i].Value * @(1000000, 1000, 1)[$i] }; $x }
+        $maxV = 0; foreach ($bn in $banners) { $maxV = [Math]::Max($maxV, (& $vn $bn.version)) }
+        $fmt = "yyyy-MM-dd HH:mm:ss"; $official0 = @($banners)
         foreach ($nf in $newFive) {
+            $sib = @($newFive | Where-Object { $_.version -eq $nf.version -and $_.item -eq $nf.item })
+            $sch = @(@($phases.($nf.version)) | Where-Object { $_ -and @($(if ($nf.item -eq "weapon") { $_.wpn } else { $_.res })) -contains $nf.name })[0]
+            $no = $(if ($sch) { [int]$sch.n } elseif ($sib.Count -eq 2) { 1 + [array]::IndexOf(@($sib | ForEach-Object { $_.name }), $nf.name) } else { 1 })
+            $nf | Add-Member -NotePropertyMembers @{ phase = $(if ($sch -or $sib.Count -eq 2) { $no } else { 0 }); from = [string]$sch.start; to = [string]$sch.end } -Force
             if (@($banners | Where-Object { $_.item -eq $nf.item -and $_.version -eq $nf.version -and @($_.five) -contains $nf.name }).Count) { continue }
             $ph = @($banners | Where-Object { $_.kind -eq 'featured' -and $_.item -eq $nf.item -and $_.version -eq $nf.version } | Sort-Object start)
             if (-not $ph.Count) { $upcoming += $nf; continue }   # announced, banner dates not out yet
+            if ($no -gt 1) {
+                # the second phase's own notice (it often has no version number) already has them, with the real dates
+                $lim = [datetime]::Parse($ph[0].start).AddDays(60).ToString($fmt)
+                if (@($official0 | Where-Object { $_.item -eq $nf.item -and @($_.five) -contains $nf.name -and $_.start -gt $ph[0].start -and $_.start -lt $lim }).Count) { continue }
+                $later = @($ph | Where-Object { $_.start -gt $ph[0].start })
+                if ($later.Count) { $ph = $later } else {
+                    # no notice for the second phase (yet): it starts the minute the first one ends
+                    $s0 = [datetime]::Parse($ph[0].end).AddMinutes(1)
+                    if ((& $vn $nf.version) -ge $maxV -and (Get-Date) -lt $s0) { if (-not $nf.from) { $nf.from = $s0.ToString("yyyy-MM-dd") }; $nf | Add-Member held $true -Force; $upcoming += $nf; continue }
+                    $next = @($official0 | Where-Object { $_.kind -eq "featured" -and [string]$_.start -gt $s0.ToString($fmt) } | Sort-Object start)[0]
+                    $e0 = $s0.AddDays(20); if ($nf.to) { $e0 = [datetime]::Parse($nf.to).AddHours(11).AddMinutes(59) } elseif ($next -and [datetime]::Parse($next.start) -lt $e0) { $e0 = [datetime]::Parse($next.start) }
+                    $ph = @([pscustomobject]@{ start = $s0.ToString($fmt); end = $e0.ToString($fmt); four = @() })
+                }
+            }
             $banners += [pscustomobject]@{ kind = 'featured'; item = $nf.item; five = @($nf.name); four = @($ph[0].four); start = $ph[0].start; end = $ph[0].end; version = $nf.version }
         }
-        # only new 5-stars of a version that has no banners yet (older notices whose banners weren't matched don't count)
-        $vn = { param($v) $m = [regex]::Matches([string]$v, '\d+'); $x = 0; for ($i = 0; $i -lt [Math]::Min(3, $m.Count); $i++) { $x += [int]$m[$i].Value * @(1000000, 1000, 1)[$i] }; $x }
-        $maxV = 0; foreach ($bn in $banners) { $maxV = [Math]::Max($maxV, (& $vn $bn.version)) }
-        $upcoming = @($upcoming | Where-Object { (& $vn $_.version) -gt $maxV })
+        # only new 5-stars of a version that has no banners yet, or waiting for this version's second phase (older notices
+        # whose banners weren't matched don't count)
+        $upcoming = @($upcoming | Where-Object { $_.held -or (& $vn $_.version) -gt $maxV })
         $result =[pscustomobject]@{ banners = $banners; reviews = $reviews; upcoming = @($upcoming); fetched = (Get-Date -Format "yyyy-MM-dd HH:mm") }
         $result | ConvertTo-Json -Depth 5 -Compress | Set-Content -LiteralPath $cacheFile -Encoding UTF8
         return $result
@@ -1470,7 +1533,7 @@ function Get-UpcomingChars([string]$outDir, $announced, [switch]$CacheOnly) {
             $cur = $null
             foreach ($m in [regex]::Matches($p, "<img [^>]*?alt='([^']*)'[^>]*?data-src='([^']+)'[^>]*?width='(\d+)'[^>]*/>\s*([^<]*?)\s*</a>|($([char]0x2605){4,5})")) {
                 if ($m.Groups[5].Success) { if ($cur) { $cur.q = $m.Groups[5].Value.Length }; continue }
-                $txt = [Net.WebUtility]::HtmlDecode($m.Groups[4].Value).Trim()
+                $txt = [Net.WebUtility]::HtmlDecode($m.Groups[4].Value).Trim() -creplace '^IYA$', 'I.YA'   # as on their poster
                 if ([int]$m.Groups[3].Value -ge 40 -and $txt) {
                     $cur = [ordered]@{ name = $txt; ver = $v.Groups[1].Value; q = 0; el = ""; wpn = ""; img = ""; id = "" }
                     # their own page, from the link around the picture
@@ -1509,7 +1572,7 @@ function Get-UpcomingChars([string]$outDir, $announced, [switch]$CacheOnly) {
                 if (-not $rel.Contains($m.Groups[1].Value)) { $rel[$m.Groups[1].Value] = $d.ToString("yyyy-MM-dd") }
             } catch { }
         }
-        $wpns = @(); $ph = $null
+        $wpns = @()
         foreach ($w in @($announced | Where-Object { $_ -and $_.item -eq "weapon" -and $_.name })) {
             $o = [ordered]@{ name = [string]$w.name; img = ""; id = "" }
             $file = "w-" + ($o.name -replace '[^\w-]', '')
@@ -1517,10 +1580,10 @@ function Get-UpcomingChars([string]$outDir, $announced, [switch]$CacheOnly) {
             if ($was) { $o.id = [string]$was.id; $o.img = & $save "" $file }
             if (-not $o.img) {
                 try {
-                    if ($null -eq $ph) { $wc.Headers["User-Agent"] = $ua; $ph = [Net.WebUtility]::HtmlDecode([Text.Encoding]::UTF8.GetString($wc.DownloadData("https://game8.co/games/Wuthering-Waves/archives/453303"))).Replace([string][char]0x2019, "'") }
+                    $ph = [string]$script:BannerPage   # loaded by Get-GamePhases
                     $m = [regex]::Match($ph, 'archives/(\d+)["'']?[^>]*>\s*<img [^>]*?data-src=["'']([^"'']+)["''][^>]*>\s*' + [regex]::Escape($o.name.Replace([string][char]0x2019, "'")) + '\s*</a>')
                     if ($m.Success) { $o.id = $m.Groups[1].Value; $o.img = & $save $m.Groups[2].Value $file }
-                } catch { $ph = "" }
+                } catch { }
             }
             $wpns += $o
         }
@@ -1529,6 +1592,61 @@ function Get-UpcomingChars([string]$outDir, $announced, [switch]$CacheOnly) {
         $out | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $index -Encoding UTF8
         return (Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json)
     } catch { Write-Host "Couldn't load upcoming characters ($($_.Exception.Message)) - using the saved ones." -ForegroundColor DarkGray; return $old }
+}
+# Big art of every resonator from the wiki, released or not: their poster ("<name> Card", 9:16) and, for 5-stars, their splash
+# art, at the sizes the page shows them at. Saved once in official\art, listed in official\art.json: [{ name, po, sp }].
+# What the wiki doesn't have (yet) is asked for again once a day.
+function Get-ResonatorArt([string]$outDir, $names, [switch]$CacheOnly) {
+    $dir = [IO.Path]::Combine($outDir, "official", "art"); $index = [IO.Path]::Combine($outDir, "official", "art.json")
+    $old = $null
+    if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
+    if ($CacheOnly) { return $(if ($old) { @($old.arts) }) }
+    $who = @($names | Where-Object { $_ -and $_ -notmatch '^Rover' } | ForEach-Object { ([string]$_).Replace(":", "") } | Select-Object -Unique)
+    if (-not $who.Count) { return $(if ($old) { @($old.arts) }) }
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $today = (Get-Date).ToString("yyyy-MM-dd"); $asked = @($(if ($old -and $old.day -eq $today) { $old.asked }))
+    $file = { param($k, $n) $k + "-" + ($n -replace '[^\w-]', '') }
+    $have = @{}; foreach ($f in @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue)) { $have[$f.BaseName] = "official/art/" + $f.Name }
+    $kinds = @(@("po", 800, @("Card.png", "Card.jpg")), @("sp", 1200, @("Splash Art.png")))
+    $todo = @(); $ua = "Mozilla/5.0"   # the picture server refuses a full browser one
+    foreach ($k in $kinds) {
+        $miss = @($who | Where-Object { -not $have[(& $file $k[0] $_)] -and $asked -notcontains ($k[0] + "|" + $_) })
+        foreach ($suf in $k[2]) {
+            for ($i = 0; $i -lt $miss.Count; $i += 50) {
+                $part = @($miss[$i..([Math]::Min($i + 49, $miss.Count - 1))] | Where-Object { $m = $_; -not @($todo | Where-Object { $_.k -eq $k[0] -and $_.n -eq $m }).Count })
+                if (-not $part.Count) { continue }
+                try {
+                    $tt = (@($part) | ForEach-Object { "File:$_ $suf" }) -join "|"
+                    $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = $ua
+                    $j = [Text.Encoding]::UTF8.GetString($wc.DownloadData("https://wutheringwaves.fandom.com/api.php?action=query&prop=imageinfo&iiprop=url&iiurlwidth=$($k[1])&format=json&titles=" + [uri]::EscapeDataString($tt))) | ConvertFrom-Json
+                    foreach ($pg in $j.query.pages.PSObject.Properties.Value) {
+                        if ($pg.imageinfo) { $n = $pg.title.Substring(5, $pg.title.Length - 6 - $suf.Length); $todo += [pscustomobject]@{ k = $k[0]; n = $n; u = [string]$pg.imageinfo[0].thumburl } }
+                    }
+                } catch { $miss = @() }
+            }
+        }
+        $asked += @($miss | ForEach-Object { $k[0] + "|" + $_ })
+    }
+    if ($todo.Count) {
+        if ($todo.Count -gt 12) { Write-Host "Downloading resonator art ($($todo.Count) pictures, once)..." -ForegroundColor DarkGray }
+        [Net.ServicePointManager]::FindServicePoint([Uri]$todo[0].u).ConnectionLimit = 6
+        for ($i = 0; $i -lt $todo.Count; $i += 6) {
+            if ($todo.Count -gt 12) { Set-Status "loading" "Downloading resonator art $([Math]::Min($i + 6, $todo.Count))/$($todo.Count), just this once..." }
+            $jobs = @($todo[$i..([Math]::Min($i + 5, $todo.Count - 1))] | ForEach-Object { $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = $ua; [pscustomobject]@{ x = $_; wc = $wc; t = $wc.DownloadDataTaskAsync($_.u) } })
+            try { [void][Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($jobs | ForEach-Object { $_.t }), 60000) } catch { }
+            foreach ($jb in $jobs) {
+                $b = $null; try { if ($jb.t.Status -eq "RanToCompletion") { $b = $jb.t.Result } else { $jb.wc.CancelAsync() } } catch { }
+                $ext = $(if (-not $b -or $b.Length -lt 100) { "" } elseif ($b[0] -eq 0x89) { "png" } elseif ($b[0] -eq 0xFF) { "jpg" } elseif ($b[0] -eq 0x52) { "webp" } else { "" })
+                $key = & $file $jb.x.k $jb.x.n
+                if ($ext) { [IO.File]::WriteAllBytes([IO.Path]::Combine($dir, "$key.$ext"), $b); $have[$key] = "official/art/$key.$ext" }
+                else { $asked = @($asked | Where-Object { $_ -ne ($jb.x.k + "|" + $jb.x.n) }) }   # failed: try again on the next run
+                $jb.wc.Dispose()
+            }
+        }
+    }
+    $arts = @(foreach ($n in $who) { $p = $have[(& $file "po" $n)]; $q = $have[(& $file "sp" $n)]; if ($p -or $q) { [pscustomobject]@{ name = $n; po = [string]$p; sp = [string]$q } } })
+    [pscustomobject]@{ day = $today; asked = @($asked | Select-Object -Unique); arts = $arts } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $index -Encoding UTF8
+    return $arts
 }
 # currency pictures (Astrite, Lunite, Tides, Corals, the Transducer, the Tuner, the Lunite Subscription) from the wiki, saved once in official\items -> key = path from the page
 function Get-ItemIcons([string]$outDir, [switch]$CacheOnly) {
@@ -1849,7 +1967,7 @@ function Get-Game8([string]$outDir, $wstats, $setFx, $echoList, [switch]$CacheOn
 }
 # Every picture also saved as a tiny script holding it as a data URL. The page loads these to draw the build
 # card: browsers refuse to export a canvas that used pictures from file:// paths, but data URLs are fine.
-function Write-ImageData([string]$outDir) {
+function Write-ImageData([string]$outDir, $extra) {
     $iconDir = [IO.Path]::Combine($outDir, "icons")
     if (-not (Test-Path -LiteralPath $iconDir)) { return }
     $dataDir = [IO.Path]::Combine($iconDir, "data")
@@ -1860,6 +1978,7 @@ function Write-ImageData([string]$outDir) {
     if (Test-Path -LiteralPath $up) { $files += @(Get-ChildItem -LiteralPath $up -File -Filter "el-*.png") }
     $fo = [IO.Path]::Combine($outDir, "official", "forte")   # the skill tree icons, for the tree on the card
     if (Test-Path -LiteralPath $fo) { $files += @(Get-ChildItem -LiteralPath $fo -File -Filter "*.png") }
+    foreach ($x in @($extra | Where-Object { $_ })) { $xp = [IO.Path]::Combine($outDir, ([string]$x).Replace("/", "\")); if (Test-Path -LiteralPath $xp) { $files += @(Get-Item -LiteralPath $xp) } }
     foreach ($f in $files) {
         $m = $mime[$f.Extension.ToLower()]
         if (-not $m -or $f.Name -match '["\\]') { continue }
@@ -1870,6 +1989,19 @@ function Write-ImageData([string]$outDir) {
     }
 }
 
+# the splash art a Wrapped picture can show: each year's most pulled 5-star resonator of every account (all of them on a tie)
+function Get-WrapArt($accounts, $arts) {
+    $sp = @{}; foreach ($a in @($arts)) { if ($a -and $a.sp) { $sp[([string]$a.name -replace '\W', '').ToLower()] = $a.sp } }
+    $out = @()
+    foreach ($ac in @($accounts.Values)) {
+        $fives = @($ac.pools | ForEach-Object { $_.records } | Where-Object { $_ -and $_.q -eq 5 -and $_.k -match 'resonator' })
+        foreach ($y in @($fives | Group-Object { ([string]$_.t).Substring(0, 4) })) {
+            $g = @($y.Group | Group-Object n | Sort-Object Count -Descending)
+            $out += @($g | Where-Object { $_.Count -eq $g[0].Count } | ForEach-Object { $sp[([string]$_.Name -replace '\W', '').ToLower()] })
+        }
+    }
+    return @($out | Where-Object { $_ } | Select-Object -Unique)
+}
 function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh) {
     $imgs = Get-CachedImages $outDir
     $sonata = Get-SonataIcons $outDir -CacheOnly
@@ -1884,6 +2016,7 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
     $leaks = Get-UpcomingChars $outDir -CacheOnly
     $items = Get-ItemIcons $outDir -CacheOnly
     $cards = Get-CardArt $outDir -CacheOnly
+    $arts = Get-ResonatorArt $outDir -CacheOnly
     if (-not $Quick) {
         try { $imgs = Sync-Images $outDir } catch { Write-Host "Images skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
         $setFx = Get-SonataSets $outDir
@@ -1901,14 +2034,20 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
         Set-Status "loading" "Checking current banners..."
         $banners = Get-CurrentBanners $outDir
         Set-Status "loading" "Checking official banner notices..."
-        $official = Get-OfficialData $outDir
+        $phases = Get-GamePhases $outDir
+        $official = Get-OfficialData $outDir $phases
         $leaks = Get-UpcomingChars $outDir $(if ($official) { $official.upcoming })
         $items = Get-ItemIcons $outDir
+        try {
+            $gn = @(); if ($game8 -and $game8.chars) { $gn = @($(if ($game8.chars -is [array]) { $game8.chars | ForEach-Object { $_.name } } elseif ($game8.chars -is [Collections.IDictionary]) { $game8.chars.Keys } else { $game8.chars.PSObject.Properties.Name })) }
+            $arts = Get-ResonatorArt $outDir @($gn + @($leaks.chars | ForEach-Object { $_.name }) + @($official.upcoming | Where-Object { $_.item -ne "weapon" } | ForEach-Object { $_.name }))
+        } catch { Write-Host "Resonator art skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
         try { $cards = Get-CardArt $outDir } catch { Write-Host "Namecards and titles skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
         Set-Status "loading" "Building report..."
     } else {
         $banners = Get-CurrentBanners $outDir -CacheOnly
         $official = Get-OfficialData $outDir -CacheOnly
+        $phases = Get-GamePhases $outDir -CacheOnly
     }
     $mkPools = {
         param($h)
@@ -1935,7 +2074,7 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
         $accounts[$hf.BaseName] = [pscustomobject]@{ pools = (& $mkPools $h); updated = $hf.LastWriteTime.ToString("yyyy-MM-dd HH:mm") }
     }
     if ($player -and -not $accounts.Contains([string]$player)) { $accounts[[string]$player] = [pscustomobject]@{ pools = (& $mkPools $history); updated = (Get-Date -Format "yyyy-MM-dd HH:mm") } }
-    try { Write-ImageData $outDir } catch { Write-Host "Build card pictures skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
+    try { Write-ImageData $outDir @(Get-WrapArt $accounts $arts) } catch { Write-Host "Build card pictures skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
     $thumbs = @{}
     try { $thumbs = Write-Thumbs $outDir $imgs.art } catch { Write-Host "Portrait thumbnails skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
     $stamp = [string](Get-Date).Ticks
@@ -1943,7 +2082,7 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
                                accounts = $accounts; icons = $imgs.icons; art = $imgs.art; roster = $imgs.names; banners = $banners; official = $official
                                sonata = $sonata; wtypes = $wtypes; echoes = $echoes; thumbs = $thumbs; setFx = $setFx; wstats = $wstats; g8 = $game8; trees = $(if ($trees) { $trees.trees } else { $null }); chains = $(if ($trees -and $trees.chains) { $trees.chains } else { $null }); forte = $(if ($trees -and $trees.icons) { $trees.icons } else { $null }); chainIcons = $(if ($trees -and $trees.cicons) { $trees.cicons } else { $null })
                                codes = $(if ($codes) { @($codes.codes) } else { @() })
-                               app = [pscustomobject]@{ version = $AppVersion; repo = $UpdateRepo }; update = $upd; leaks = $leaks; items = $items; cards = $cards }
+                               app = [pscustomobject]@{ version = $AppVersion; repo = $UpdateRepo }; update = $upd; leaks = $leaks; phases = $phases; arts = $(if ($arts) { @($arts) } else { @() }); items = $items; cards = $cards }
     $json = ($data | ConvertTo-Json -Depth 8 -Compress).Replace('</', '<\/')
     Write-JsFile ([IO.Path]::Combine($outDir, "data.js")) ("window.__wuwaData(" + $json + ");")
     return $stamp
@@ -2118,6 +2257,13 @@ $ReportTemplate = @'
   .wr-png-note:empty{display:none}
   .wr-cover{position:relative;overflow:hidden;border-radius:calc(var(--r) * 2);padding:40px 44px;background:linear-gradient(135deg,#0c1020,#151230 55%,#1d1426);color:#fff;
     display:grid;grid-template-columns:minmax(0,1fr) auto;gap:32px;align-items:end;box-shadow:var(--hl)}
+  .wr-cover.art{min-height:350px;box-sizing:border-box;background:linear-gradient(110deg,#0c1020 20%,color-mix(in oklab,var(--ec) 30%,#14122a) 75%,#15122a)}
+  .wr-sp{position:absolute;right:9%;top:46%;width:64%;max-width:980px;translate:0 calc(var(--f) * -1);--mk:linear-gradient(90deg,transparent,#000 34%,#000 80%,transparent);-webkit-mask-image:var(--mk);mask-image:var(--mk);animation:pcIn .8s var(--ease) both}
+  .wr-cover.art .wr-cover-t{text-shadow:0 2px 14px rgba(8,8,20,.75)} .wr-cover.art .wr-stats > div{background:rgba(14,14,28,.62);border-color:rgba(255,255,255,.14)}
+  .wr-fav{display:inline-flex;align-items:center;gap:10px;margin-top:16px;padding:5px 16px 5px 5px;border-radius:99px;border:1px solid rgba(255,255,255,.18);background:rgba(14,14,28,.62);color:#fff;font:inherit;text-align:left;text-shadow:none;cursor:zoom-in;transition:border-color .15s,transform .15s}
+  .wr-fav:disabled{cursor:default} .wr-fav:not(:disabled):hover{border-color:rgba(255,255,255,.55);transform:translateY(-1px)} .wr-fav:focus-visible{outline:2px solid #ffd25a;outline-offset:2px}
+  .wr-fav img{width:36px;height:36px;border-radius:50%;object-fit:cover;background:#2a2440} .wr-fav span{display:flex;flex-direction:column} .wr-fav small{font-size:11.5px;line-height:15px;color:rgba(255,255,255,.7)} .wr-cover .wr-fav b{font-size:14px;line-height:18px;color:#fff}
+  @media (max-width:860px){.wr-sp{right:0;width:100%;top:30%;opacity:.6;--mk:linear-gradient(#000 40%,transparent 92%)}}
   .wr-glow{position:absolute;inset:-10%;pointer-events:none;background:radial-gradient(40% 50% at 85% 5%,rgba(255,200,60,.26),transparent 70%),radial-gradient(40% 55% at 5% 100%,rgba(170,110,255,.24),transparent 70%);animation:wrGlow 9s ease-in-out infinite alternate}
   @keyframes wrGlow{to{transform:translate3d(-4%,3%,0) scale(1.08)}}
   .wr-cover-t{position:relative;min-width:0}
@@ -3389,6 +3535,8 @@ $ReportTemplate = @'
   .pc-hero{position:relative;aspect-ratio:3/1;border-radius:14px;overflow:hidden;background:linear-gradient(135deg,oklch(32% .05 260),oklch(22% .03 260))}
   .pc-hero.plain{aspect-ratio:auto;height:150px}
   .pc-nc{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 30%;animation:pcIn .6s var(--ease) both}
+  .pc-bgh{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .pc-ncs.sp .pc-nco{background:#17171d} .pc-ncs.sp .pc-nco img{position:absolute}
   .pc-hero::after{content:"";position:absolute;inset:0;background:linear-gradient(to top,rgb(0 0 0 / .78),rgb(0 0 0 / .25) 45%,transparent 70%);pointer-events:none}
   .pc-id{position:absolute;left:16px;right:16px;bottom:12px;z-index:1;display:flex;align-items:flex-end;gap:14px;min-width:0}
   .pc-id .av{--s:68px;flex:none;border-radius:50%;box-shadow:0 0 0 3px rgb(255 255 255 / .85),0 6px 18px rgb(0 0 0 / .45)}
@@ -3405,8 +3553,9 @@ $ReportTemplate = @'
   .pc-copy:hover{background:var(--accent);color:var(--fg)} .pc-copy svg{width:14px;height:14px}
   .pc-sec h3{margin:14px 0 8px;font-size:13px;font-weight:700}
   .pc-favs{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
-  .pc-fav{position:relative;height:150px;border-radius:12px;overflow:hidden;background:radial-gradient(120% 80% at 50% 25%,oklch(32% .05 280 / .9),oklch(18% .02 260))}
+  .pc-fav{position:relative;height:150px;padding:0;border:0;font:inherit;text-align:center;border-radius:12px;overflow:hidden;background:radial-gradient(120% 80% at 50% 25%,oklch(32% .05 280 / .9),oklch(18% .02 260))}
   .pc-fav img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 8%;transition:transform .4s var(--ease)}
+  .pc-fav img.po{object-position:50% 15%}
   .pc-fav:hover img{transform:scale(1.05)}
   .pc-fav span{position:absolute;left:0;right:0;bottom:0;padding:22px 10px 9px;color:#fff;font-size:13.5px;font-weight:700;background:linear-gradient(to top,rgb(0 0 0 / .8),transparent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .pc-two{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
@@ -3651,14 +3800,138 @@ $ReportTemplate = @'
   .btn-danger{height:32px;padding:0 16px;border-radius:var(--r);border:0;background:var(--bad);color:#fff;font:inherit;font-size:13px;font-weight:700;cursor:pointer;transition:filter .15s}
   .btn-danger:hover{filter:brightness(1.1)}
   .cf-box{width:min(440px,100%)}
-  .up-box{width:min(620px,100%)}
+  .up-box{width:min(820px,100%)}
+  .up-box.many{width:min(1140px,100%)}
+  /* someone new on their way, over their own art: dark in every theme, like the Collection cards */
+  .cnx,.ux,.cnx-p{--bg:#17171d;--fg:#f1f1f6;--fg-75:rgba(241,241,246,.82);--fg-50:rgba(241,241,246,.64);--fg-10:rgba(241,241,246,.14);--card:#17171d;--input:#23232c;color:var(--fg)}
+  .cnx .up-ico.wp,.ux .up-ico.wp,:root.light :is(.cnx,.ux) .up-ico.wp{filter:invert(1);mix-blend-mode:screen}
+  .cnx .up-tag.el,.ux .up-tag.el,:root.light :is(.cnx,.ux) .up-tag.el{color:color-mix(in oklab,var(--ec) 75%,var(--fg));background:color-mix(in oklab,var(--ec) 22%,rgba(10,10,14,.5))}
+  .cnx .up-tag,.ux .up-tag{background:rgba(60,60,72,.6)}
+  .cnx-g{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:10px}
+  .cnx{position:relative;display:flex;min-height:256px;padding:0;border:1px solid color-mix(in oklab,var(--ec) 34%,transparent);border-radius:14px;overflow:hidden;font:inherit;text-align:left;cursor:pointer;isolation:isolate;
+    background:linear-gradient(115deg,color-mix(in oklab,var(--ec) 16%,#121218),#121218 70%);transition:transform .22s var(--ease),border-color .2s}
+  .cnx:hover{transform:translateY(-2px);border-color:color-mix(in oklab,var(--ec) 70%,transparent)}
+  .cnx-art{position:absolute;z-index:-1;right:0;top:0;width:68%;max-width:380px;height:100%;object-fit:cover;object-position:50% 17%;--mk:linear-gradient(90deg,transparent 2%,rgba(0,0,0,.08) 14%,rgba(0,0,0,.35) 30%,rgba(0,0,0,.8) 48%,#000 60%);-webkit-mask-image:var(--mk);mask-image:var(--mk);transition:transform .6s var(--ease)}
+  .cnx-art.sq{object-position:50% 20%}
+  .cnx:hover .cnx-art{transform:scale(1.04)}
+  .cnx-b{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:14px 16px;min-width:0;width:100%;box-sizing:border-box;text-shadow:0 1px 6px rgba(10,10,14,.75)}
+  .cnx-top{font-size:12px;line-height:16px;font-weight:600;color:var(--fg-75)}
+  .cnx-n{max-width:62%;color:var(--fg);font-size:24px;line-height:26px;font-weight:700}
+  .cnx .up-tags,.ux .up-tags{justify-content:flex-start;max-width:62%}
+  .cnx-d{display:flex;flex-direction:column;gap:1px;margin-top:2px}
+  .cnx-d b{font-size:14px;line-height:20px;font-weight:600}
+  .cnx-d small{font-size:12.5px;line-height:18px;color:var(--fg-75)}
+  .cnx-d u{text-decoration:underline dotted;text-underline-offset:3px;cursor:help}
+  .cnx-f{display:flex;flex-direction:column;align-items:flex-start;gap:9px;margin-top:auto;padding-top:8px;max-width:62%}
+  .cnx-w{display:inline-flex;align-items:center;gap:8px;font-size:13px;line-height:17px;font-weight:600;min-width:0}
+  .cnx-w small{display:block;font-weight:500;font-size:12px;color:var(--fg-75)}
+  .cnx-wp{display:grid;place-items:center;width:34px;height:34px;border-radius:9px;overflow:hidden;background:#23232c;flex:none;box-shadow:0 0 0 1px rgba(255,255,255,.16)}
+  .cnx-wp img{width:100%;height:100%;object-fit:cover}
+  .cnx-wp img.up-ico{width:20px;height:20px;object-fit:contain}
+  .cnx-re{display:inline-flex;align-items:center;gap:8px}
+  .cnx-re small{font-size:12px;color:var(--fg-75)}
+  .cnx-re > span{display:inline-flex}
+  .cnx-re img{width:30px;height:30px;border-radius:50%;object-fit:cover;background:#23232c;box-shadow:0 0 0 2px #17171d}
+  .cnx-re img + img{margin-left:-8px}
+  .cnx-tz{display:block;width:100%;padding:12px 14px 14px;border:1px dashed var(--accent);border-radius:14px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:border-color .2s,transform .22s var(--ease)}
+  .cnx-tz:hover{border-color:color-mix(in oklab,var(--primary) 55%,var(--accent));transform:translateY(-2px)}
+  .cnx-th{display:flex;align-items:baseline;gap:10px;margin-bottom:10px}
+  .cnx-th b{font-size:14px;font-weight:600;white-space:nowrap} .cnx-th small{font-size:12.5px;color:var(--fg-75)} .cnx-th svg{margin-left:auto;align-self:center;color:var(--fg-50);flex:none}
+  .cnx-ps{display:flex;gap:8px}
+  .cnx-p{position:relative;flex:1 1 0;min-width:0;height:168px;border-radius:10px;overflow:hidden;background:#17171d;transition:flex-grow .35s var(--ease)}
+  .cnx-p img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 16%}
+  .cnx-p b{position:absolute;inset:auto 0 0;padding:22px 8px 7px;font-size:12.5px;line-height:16px;font-weight:600;text-align:center;background:linear-gradient(transparent,rgba(10,10,14,.88));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  @media (hover:hover){.cnx-p:hover{flex-grow:1.5}}
+  .ux-l{display:grid;gap:14px}
+  .ux{position:relative;display:flex;gap:20px;padding:16px;border-radius:16px;overflow:hidden;isolation:isolate;background:linear-gradient(115deg,color-mix(in oklab,var(--ec) 20%,#121218),#121218 75%)}
+  .ux-bg{position:absolute;z-index:-1;right:0;top:0;width:78%;height:100%;object-fit:cover;object-position:60% 35%;opacity:.5;-webkit-mask-image:linear-gradient(90deg,transparent,#000 60%);mask-image:linear-gradient(90deg,transparent,#000 60%)}
+  .ux-po{width:200px;aspect-ratio:9/16;padding:0;border:0;background:none;border-radius:12px;overflow:hidden;flex:none;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+  .ux-po img,.up-po img{display:block;width:100%;height:100%;object-fit:cover;transition:transform .5s var(--ease)} .ux-po img.sq,.up-po img.sq{object-position:50% 20%}
+  button.ux-po,button.up-po,button.pc-fav{cursor:zoom-in} button:is(.ux-po,.up-po):hover img{transform:scale(1.04)} button:is(.ux-po,.up-po,.pc-fav):focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+  /* everything drawn over art is dark in every theme */
+  .hb,.pn-hero,.bh,.gv{--bg:#17171d;--fg:#f1f1f6;--fg-75:rgba(241,241,246,.84);--fg-50:rgba(241,241,246,.68);--fg-10:rgba(241,241,246,.16);--card:#17171d;--input:#23232c;--accent:rgba(241,241,246,.16);--good-t:#6fe0a4;--mid-t:#f5d070;--bad-t:#ff8a84;--five:#f5c95c;color:var(--fg)}
+  .as{position:absolute;inset:0;z-index:-1;display:flex;background:#17171d}
+  .as i{position:relative;flex:1 1 0;min-width:0;overflow:hidden}
+  .as i + i{box-shadow:-1px 0 0 rgba(255,255,255,.14)}
+  .as img{position:absolute;left:0;top:-12px;width:100%;height:172%;object-fit:cover;object-position:50% 12%;transition:transform .6s var(--ease)}
+  .as img.pt{top:0;height:130%;object-position:50% 0} .as img.sq{top:0;height:100%;object-position:50% 20%}
+  .as.n1:not(.w){background:linear-gradient(100deg,color-mix(in oklab,var(--ec,var(--primary)) 16%,#121218),color-mix(in oklab,var(--ec,var(--primary)) 38%,#15151c))}
+  .as.n1:not(.w) img{left:auto;right:0;width:min(100%,300px);--mk:linear-gradient(90deg,transparent,rgba(0,0,0,.6) 22%,#000 44%);-webkit-mask-image:var(--mk);mask-image:var(--mk)}
+  .as.w{background:radial-gradient(90% 120% at 50% 20%,#3a3528,#17171d 75%)}
+  .as.w img{top:0;height:100%;object-fit:contain;object-position:50% 20%;padding:8px 6px 34px;box-sizing:border-box}
+  .as.w img.ic{--mk:radial-gradient(circle 66px at 50% calc(8px + (100% - 42px)*.5),#000 62%,transparent);-webkit-mask-image:var(--mk);mask-image:var(--mk)}   /* a small square picture: no visible box */
+  /* the banners on now */
+  .hb-g{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:10px}
+  .hb{position:relative;display:flex;flex-direction:column;justify-content:space-between;height:212px;border-radius:14px;overflow:hidden;isolation:isolate;text-decoration:none;border:1px solid rgba(255,255,255,.12);transition:transform .22s var(--ease),border-color .2s}
+  .hb::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(transparent 34%,rgba(12,12,17,.72) 64%,rgba(12,12,17,.94))}
+  .hb:hover{transform:translateY(-2px);border-color:color-mix(in oklab,var(--primary) 70%,transparent)} .hb:hover .as img,.pn-card:hover .as img{transform:scale(1.04)}
+  .hb:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+  .hb-t{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px}
+  .hb-t .tm-chip,.hb-left,.pn-hero .pn-v,.pn-hero .pn-ban span,.pn-hero .pn-ban small{background:rgba(14,14,20,.74)}
+  .hb-t .tm-chip{height:24px;padding:0 10px;font-size:12px} .hb-left{margin-left:auto;display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:99px;font-size:12px;font-weight:600;color:var(--fg);white-space:nowrap}
+  .hb-b{display:flex;align-items:flex-end;gap:12px;padding:0 14px 12px}
+  .hb-n{display:flex;flex-direction:column;gap:1px;flex:1;min-width:0} .hb-n small{font-size:12px;line-height:16px;font-weight:600;color:var(--fg-75)} .hb-n b{font-size:16px;line-height:21px;font-weight:700;overflow-wrap:anywhere;text-wrap:balance}
+  /* What to pull next: who it's about, over the card's text */
+  .pn-hero{position:relative;display:flex;flex-direction:column;justify-content:space-between;height:196px;margin:-16px -16px 2px;border-radius:11px 11px 0 0;overflow:hidden;isolation:isolate}
+  .pn-hero::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(transparent 36%,rgba(12,12,17,.72) 66%,rgba(12,12,17,.95))}
+  .pn-hero .pn-ban{padding:10px;align-items:center} .pn-hero .pn-ban span,.pn-hero .pn-ban small{display:inline-flex;align-items:center;height:23px;padding:0 10px;border-radius:99px;font-size:11.5px;font-weight:600;letter-spacing:0;text-transform:none;white-space:nowrap;color:var(--fg)}
+  .pn-hb{display:flex;align-items:flex-end;gap:10px;padding:0 14px 12px} .pn-hb .pn-nm b{font-size:18px;line-height:23px;text-wrap:balance} .pn-hb .pn-nm small{font-size:12px;line-height:16px;color:var(--fg-75)} .pn-hb .pn-nm .pn-pre{font-size:10.5px;color:var(--mid-t)}
+  .pn-hero .pn-v{height:26px;padding:0 12px;font-size:12.5px} .pn-hero .pn-v.v2{color:color-mix(in oklab,var(--primary) 70%,#fff)}
+  /* the build page's header */
+  .page-head.bh{position:relative;isolation:isolate;min-height:212px;padding:18px 22px 20px;border-radius:16px;box-sizing:border-box;border:1px solid color-mix(in oklab,var(--ec) 34%,transparent)}
+  .bh-art{position:absolute;inset:0;z-index:-1;border-radius:15px;overflow:hidden;background:linear-gradient(100deg,color-mix(in oklab,var(--ec) 16%,#121218),color-mix(in oklab,var(--ec) 34%,#15151c))}
+  .bh-art img{position:absolute;right:0;top:0;width:66%;max-width:1100px;height:100%;object-fit:cover;object-position:50% 27%;--mk:linear-gradient(90deg,transparent,rgba(0,0,0,.5) 26%,#000 52%);-webkit-mask-image:var(--mk);mask-image:var(--mk);animation:pcIn .6s var(--ease) both}
+  .bh-art img.sp,.pc-hero.sp .pc-nc,.pc-ncs.sp .pc-nco img{height:auto;inset:auto;right:0;top:46%;translate:0 calc(var(--f) * -1)} .bh-art img.po{width:min(46%,420px);object-position:50% 17%} .bh-art img.pt{object-position:50% 6%}
+  .bh-l{min-width:0;flex:1 1 420px;max-width:640px;text-shadow:0 1px 8px rgba(10,10,14,.85)} .bh-l .pill,.bh-l .ch-s{text-shadow:none}
+  .bh .lnk.back{color:var(--fg-75)} .bh .lnk.back:hover{color:var(--fg)} .bh .sub{color:var(--fg-75);max-width:440px;text-wrap:balance}
+  .bh .btn-sm,.bh .ch-s:not(.on),.bh .pill:not(.on){background:rgba(20,20,27,.82);border-color:rgba(255,255,255,.2);color:var(--fg)} .bh .ch-s.lit:not(.on){background:color-mix(in oklab,var(--primary) 34%,rgba(20,20,27,.9))}
+  .bh .btn-sm:hover,.bh .ch-s:not(.on):hover,.bh .pill:not(.on):hover{border-color:rgba(255,255,255,.5)}
+  .gv-b{position:absolute;right:14px;bottom:14px;display:grid;place-items:center;width:34px;height:34px;padding:0;border-radius:10px;border:1px solid rgba(255,255,255,.22);background:rgba(14,14,20,.66);color:#fff;cursor:zoom-in;transition:background .15s,border-color .15s,transform .15s}
+  .gv-b svg{width:16px;height:16px} .gv-b:hover{background:rgba(14,14,20,.88);border-color:rgba(255,255,255,.55);transform:scale(1.06)} .gv-b:focus-visible,.gv-c:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+  /* the simulator's 5-star, full screen */
+  .modal.sr{--fg:#f1f1f6;z-index:80;padding:0;overflow:hidden;cursor:pointer;outline:none;color:#fff;background:radial-gradient(75% 70% at 50% 45%,color-mix(in oklab,var(--ec) 34%,#0b0b14),#07070d 78%);user-select:none}
+  .modal.sr[hidden]{display:none} #srBody{position:absolute;inset:0}
+  .sr-fl{position:absolute;inset:0;z-index:2;pointer-events:none;background:radial-gradient(circle at 50% 45%,#fff6d0,rgba(255,208,0,.75) 26%,transparent 62%);animation:srFl 1s ease-out both}
+  @keyframes srFl{0%{opacity:0;transform:scale(.2)}22%{opacity:1}100%{opacity:0;transform:scale(1.9)}}
+  .sr-im{position:absolute;left:50%;top:47%;translate:-50% -50%;width:min(100vw,104vh);max-height:104vh;object-fit:contain;animation:srIm 1.1s .12s var(--ease) both}
+  .sr-im.po{width:auto;height:88vh;border-radius:18px} .sr-im.wp{width:min(70vw,58vh);top:43%;filter:drop-shadow(0 0 46px rgba(255,208,0,.5))}
+  @keyframes srIm{from{opacity:0;transform:scale(1.22);filter:brightness(2.4)}}
+  .modal.sr::after{content:"";position:absolute;inset:auto 0 0;height:46%;pointer-events:none;background:linear-gradient(transparent,rgba(7,7,13,.9))}
+  .sr-t{position:absolute;z-index:3;left:max(28px,7vw);bottom:max(64px,9vh);right:28px;display:flex;flex-direction:column;gap:8px;text-shadow:0 2px 16px rgba(0,0,0,.7);animation:srT .7s .45s var(--ease) both}
+  @keyframes srT{from{opacity:0;transform:translateX(-40px)}}
+  .sr-st{font-size:clamp(20px,2vw,30px);line-height:1;letter-spacing:6px;color:#ffd25a} .sr-t > b{font-size:clamp(36px,5.4vw,88px);line-height:1.04;font-weight:900;letter-spacing:-.01em;text-wrap:balance}
+  .sr-cs{display:flex;flex-wrap:wrap;gap:8px;text-shadow:none} .sr-c{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 13px;border-radius:99px;font-size:13.5px;font-weight:700;background:rgba(14,14,24,.72);border:1px solid rgba(255,255,255,.16)}
+  .sr-c img{width:18px;height:18px} .sr-c.el{color:color-mix(in oklab,var(--ec) 70%,#fff)} .sr-c.ok{color:#6fe0a4} .sr-c.bad{color:#ff8a84}
+  .sr-go{position:absolute;z-index:3;right:28px;bottom:22px;display:flex;gap:10px;font-size:13px;font-weight:600;color:rgba(255,255,255,.72);animation:srT .6s 1s both} .sr-go b{color:#fff}
+  .sr-sw{margin:0;white-space:nowrap}
+  @media (max-width:640px){.sr-im{width:150vw;max-width:none;top:40%} .sr-im.po{width:86vw;height:auto} .sr-im.wp{width:70vw} .sr-t{bottom:74px}}
+  @media (prefers-reduced-motion:reduce){.sr-fl{display:none} .sr-im,.sr-t,.sr-go{animation:none}}
+  /* the art viewer */
+  .modal.gv{z-index:80;background:rgba(6,6,10,.9);flex-direction:column;gap:12px;padding:14px 18px 18px;box-sizing:border-box}
+  .modal.gv[hidden]{display:none}
+  .gv-top{display:flex;align-items:center;gap:14px;width:100%;flex:none} .gv-top b{font-size:18px;line-height:24px;font-weight:700} #gvSw{margin:0 auto} #gvName,.gv-top .gv-c{flex:none} #gvName{min-width:0}
+  .gv-c{display:grid;place-items:center;width:40px;height:40px;padding:0;border-radius:50%;border:1px solid rgba(255,255,255,.2);background:rgba(30,30,40,.8);color:#fff;cursor:pointer;transition:background .15s,border-color .15s} .gv-c:hover{background:rgba(60,60,76,.9);border-color:rgba(255,255,255,.5)} .gv-c svg{width:20px;height:20px}
+  .gv-ar{position:absolute;top:50%;margin-top:-22px;width:44px;height:44px;z-index:1} .gv-ar.l{left:18px} .gv-ar.r{right:18px}
+  .gv-st{flex:1;min-height:0;width:100%;display:grid;place-items:center;grid-template:minmax(0,1fr)/minmax(0,1fr)}
+  .gv-im{display:block;max-width:100%;max-height:100%;height:100%;object-fit:contain} .gv-im.po{border-radius:14px;width:auto} .gv-im.sp{width:100%}
+  .gv-im.gv-i{animation:gvI .3s var(--ease) both} .gv-im.gv-r{animation:gvR .3s var(--ease) both} .gv-im.gv-l{animation:gvL .3s var(--ease) both}
+  @keyframes gvI{from{opacity:0;transform:scale(.97)}} @keyframes gvR{from{opacity:0;transform:translateX(36px)}} @keyframes gvL{from{opacity:0;transform:translateX(-36px)}}
+  @media (max-width:640px){.page-head.bh{padding:14px 14px 16px} .bh-l{flex-basis:100%} .bh .ch-seg.sm .ch-s{min-width:0;padding:0 2px} .bh .ch-seg.sm .ch-s.no{padding:0 8px} .pn-hero .pn-ban{padding:8px} .pn-hero .pn-ban span,.pn-hero .pn-ban small{padding:0 8px;font-size:11px} .bh-art img{width:100%;opacity:.55} .bh-art img.po{width:75%;opacity:.6} .gv-b{top:12px;bottom:auto} .modal.gv{padding:10px 10px 14px} .gv-ar{top:auto;bottom:16px;margin:0;background:rgba(14,14,20,.8)} .gv-top b{font-size:15px}}
+  @media (prefers-reduced-motion:reduce){.hb,.as img,.ux-po img,.up-po img,.gv-b{transition:none} .bh-art img{animation:none}}
+  .ux-b{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:10px;min-width:0;text-shadow:0 1px 8px rgba(10,10,14,.9)}
+  .ux-n{font-size:30px;line-height:34px;font-weight:700}
+  .ux .up-tags{max-width:none} .ux .cnx-d b{font-size:16px;line-height:22px} .ux .cnx-wp{width:44px;height:44px} .ux .cnx-w{font-size:14px;line-height:19px} .ux .g8-btn{text-shadow:none}
+  @media (max-width:560px){
+    .cnx-ps{flex-wrap:wrap} .cnx-p{flex:1 1 30%;height:140px}
+    .ux{gap:14px;padding:12px} .ux-po{width:118px} .ux-n{font-size:22px;line-height:26px} .ux-b{gap:8px}
+    .up-card{width:calc(50% - 6px)}
+  }
+  @media (prefers-reduced-motion:reduce){.cnx,.cnx-art,.cnx-tz,.cnx-p{transition:none}}
   .up-when{margin:6px 0 16px;font-size:13px;color:var(--fg-75)}
   .up-when b{color:var(--fg);font-weight:600}
   .up-grid{display:flex;flex-wrap:wrap;justify-content:center;gap:12px}
-  .up-grid:has(> :nth-child(4):last-child){max-width:364px;margin-inline:auto}   /* four: two and two, not three and one */
-  .up-card{width:176px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:16px 12px 14px;border-radius:12px;background:var(--bg);box-shadow:var(--hl);min-width:0}
-  .up-pic{width:72px;height:72px;border-radius:50%;object-fit:cover;background:var(--input);border:2px solid var(--accent);margin-bottom:4px}
-  .up-pic.w{border-radius:16px}
+  .up-po{display:block;width:100%;aspect-ratio:9/16;padding:0;border:0;border-radius:10px;overflow:hidden;background:var(--input);margin-bottom:4px}
+  .up-card{width:200px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:10px 10px 14px;border-radius:14px;background:var(--bg);box-shadow:var(--hl);min-width:0}
   .up-name{font-size:15px;font-weight:700}
   .up-q{font-size:12px;font-weight:700;color:var(--fg-50)}
   .up-tags{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
@@ -3670,9 +3943,6 @@ $ReportTemplate = @'
   .up-tag.el{color:color-mix(in oklab,var(--ec) 75%,var(--fg));background:color-mix(in oklab,var(--ec) 14%,transparent)}
   :root.light .up-tag.el{color:color-mix(in oklab,var(--ec) 45%,var(--fg));background:color-mix(in oklab,var(--ec) 18%,transparent)}
   .el-ico{width:14px;height:14px;object-fit:contain;flex:none}
-  button.hn-up{width:100%;font:inherit;text-align:left;cursor:pointer}
-  .hn-up.tz{grid-template-columns:auto minmax(0,1fr) auto auto}
-  .hn-up.tz:hover{border-color:color-mix(in oklab,var(--primary) 55%,var(--accent));transform:translateY(-2px)}
   #cfText{margin:6px 0 0;color:var(--fg-75);font-size:14px;line-height:21px}
   .cf-btns{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}
   .cf-btns .btn-sm{height:32px}
@@ -4753,20 +5023,16 @@ $ReportTemplate = @'
   .hm-grid .panel-head,#hmAcct .panel-head{margin-bottom:18px}
   .hm-sec{margin:24px 0 12px;font-size:14px;line-height:20px;font-weight:600;color:var(--fg-75)}
   .hn-list,.td-list{display:grid;gap:8px}
-  .hn-ban,.hn-up,.td{display:grid;align-items:center;gap:14px;padding:10px 14px;border-radius:12px;background:var(--input);border:1px solid var(--accent);color:inherit;text-decoration:none;min-width:0;
+  .hn-up,.td{display:grid;align-items:center;gap:14px;padding:10px 14px;border-radius:12px;background:var(--input);border:1px solid var(--accent);color:inherit;text-decoration:none;min-width:0;
     transition:border-color .2s,transform .22s var(--ease),background-color .2s}
-  :root.light .hn-ban,:root.light .hn-up,:root.light .td{background:var(--bg)}
-  .hn-ban{grid-template-columns:auto minmax(0,1fr) auto auto;gap:12px}
+  :root.light .hn-up,:root.light .td{background:var(--bg)}
   .hn-up{grid-template-columns:auto minmax(0,1fr) auto;background:transparent;border-style:dashed}
   :root.light .hn-up{background:transparent}
-  .hn-ban:hover,.td:hover{border-color:color-mix(in oklab,var(--primary) 55%,var(--accent))}
-  .hn-ban:hover{transform:translateY(-2px)}
+  .td:hover{border-color:color-mix(in oklab,var(--primary) 55%,var(--accent))}
   .td:hover{transform:translateX(3px)}
   .hn-pics{display:flex;min-width:40px}
   .hn-pics img{width:40px;height:40px;border-radius:50%;object-fit:cover;border:2px solid var(--card);background:var(--card);flex:none}
   .hn-pics > * + *{margin-left:-14px}
-  .hn-tp{display:grid;place-items:center;box-sizing:border-box;width:40px;height:40px;border-radius:50%;border:2px solid var(--card);background:var(--input);flex:none}
-  .hn-pics .hn-tp img{width:22px;height:22px;border:0;border-radius:3px;background:none;object-fit:contain}
   .hn-mid,.hn-cm,.td-b,.hn-when{display:flex;flex-direction:column;gap:1px;min-width:0}
   .hn-mid b,.hn-cm b,.td-t{font-size:14px;line-height:20px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .hn-mid span,.hn-cm span,.td-s,.hn-when span{font-size:12.5px;line-height:18px;color:var(--fg-75);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -4776,8 +5042,6 @@ $ReportTemplate = @'
   .hn-pity b{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--five)}
   .hn-pity b small{font-size:12px;font-weight:600;color:var(--fg-50)}
   .hn-pity span{font-size:11px;font-weight:600;color:var(--fg-50)}
-  .hn-side{display:flex;flex-direction:column;align-items:flex-end;gap:4px;min-width:84px}
-  .hn-left{font-size:12px;color:var(--fg-75);white-space:nowrap}
   .hn-chance{display:flex;align-items:center;gap:16px;margin-top:12px;padding:14px 16px;border-radius:12px;background:var(--bg);box-shadow:var(--hl);color:inherit;text-decoration:none;
     transition:transform .22s var(--ease),box-shadow .22s}
   :root.light .hn-chance{background:color-mix(in oklab,var(--primary) 6%,var(--card));box-shadow:inset 0 0 0 1px var(--accent)}
@@ -4853,14 +5117,12 @@ $ReportTemplate = @'
   .pf-bk-b{display:flex;gap:8px;flex-wrap:wrap}
   @media (max-width:900px){.hm-grid{grid-template-columns:minmax(0,1fr)}}
   @media (max-width:560px){
-    .hn-ban{grid-template-columns:auto minmax(0,1fr) auto;gap:8px 12px}
-    .hn-ban,.hn-up,.td{padding:10px 12px}
-    .hn-pics img,.hn-tp{width:34px;height:34px}
+    .hn-up,.td{padding:10px 12px}
+    .hn-pics img{width:34px;height:34px}
     .hn-pics > * + *{margin-left:-16px}
     .hn-mid b,.hn-mid span,.hn-cm b,.hn-cm span,.td-t,.td-s{white-space:normal}
     .hn-chance{gap:12px;padding:12px 14px}
     .hn-chance .v{font-size:24px;line-height:30px}
-    .hn-side{grid-column:2 / -1;flex-direction:row;align-items:center;justify-content:flex-start;gap:10px;min-width:0}
     .hn-up{grid-template-columns:auto minmax(0,1fr)}
     .hn-when{grid-column:2;align-items:flex-start;text-align:left}
     .hm-wel{padding:18px}
@@ -4987,6 +5249,13 @@ $ReportTemplate = @'
       <div class="modal-head"><h2 id="pcHead"></h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
       <div class="modal-body" id="pcBody"></div>
     </div>
+  </div>
+  <div class="modal sr" id="srModal" role="dialog" aria-modal="true" aria-label="Your 5-star" tabindex="-1" hidden><div id="srBody"></div></div>
+  <div class="modal gv" id="gvModal" role="dialog" aria-modal="true" aria-labelledby="gvName" hidden>
+    <div class="gv-top"><b id="gvName"></b><span id="gvSw"></span><button class="gv-c" id="gvX" type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    <button class="gv-c gv-ar l" type="button" data-gvd="-1" aria-label="Previous"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
+    <div class="gv-st" id="gvStage"></div>
+    <button class="gv-c gv-ar r" type="button" data-gvd="1" aria-label="Next"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></button>
   </div>
   <div class="modal" id="chModal" hidden>
     <div class="modal-box ch-box" role="dialog" aria-modal="true" aria-labelledby="chHead">
@@ -5228,8 +5497,9 @@ $ReportTemplate = @'
   <div class="stack" id="ecSimBox" hidden><div class="panel" id="ecSim"></div><div class="panel" id="ecSimTop"></div></div>
 </section>
 <section class="view" id="view-build">
-  <div class="page-head">
-    <div>
+  <div class="page-head bh" id="bdHead">
+    <div class="bh-art" id="bdArt"></div>
+    <div class="bh-l">
       <a class="lnk back" href="#collection">&larr; Collection</a>
       <h1 id="bdTitle">Build</h1>
       <div class="bd-rover" id="bdRover" hidden></div>
@@ -5263,9 +5533,9 @@ $ReportTemplate = @'
     <dl class="src">
       <dt>Your pulls</dt><dd>The game's own Convene History</dd>
       <dt>Banners &amp; 50/50</dt><dd><a href="https://wutheringwaves.kurogames.com/en/main/news/" target="_blank" rel="noopener">Official Wuthering Waves site</a>: current banners, 50/50 rules, Resonator Reviews</dd>
-      <dt>Builds &amp; teams</dt><dd><a href="https://game8.co/games/Wuthering-Waves/archives/454729" target="_blank" rel="noopener">game8.co</a>: tier list, teams, substat priority, main stats, Sonata sets, main echoes, weapon ranking, Energy Regen and stat goals, damage types, scaling stat, skill priority, Lv 90 base stats, redemption codes, upcoming characters</dd>
+      <dt>Builds &amp; teams</dt><dd><a href="https://game8.co/games/Wuthering-Waves/archives/454729" target="_blank" rel="noopener">game8.co</a>: tier list, teams, substat priority, main stats, Sonata sets, main echoes, weapon ranking, Energy Regen and stat goals, damage types, scaling stat, skill priority, Lv 90 base stats, redemption codes, upcoming characters and when their banners are expected</dd>
       <dt>Damage numbers</dt><dd><a href="https://www.prydwen.gg/wuthering-waves/characters" target="_blank" rel="noopener">prydwen.gg</a>: simulated damage at each Resonance Chain level, and Mornye's and Iuno's builds: weapons, Sonata sets, main stats, substat priority, skill order and stat goals (version 3.8, copied once: they don't update by themselves)</dd>
-      <dt>Game data</dt><dd><a href="https://wutheringwaves.fandom.com/wiki/Wuthering_Waves_Wiki" target="_blank" rel="noopener">Wuthering Waves fandom wiki</a>: substat roll odds (as published by Kuro), echoes, Sonata effects and icons, weapon stats, effects and types</dd>
+      <dt>Game data</dt><dd><a href="https://wutheringwaves.fandom.com/wiki/Wuthering_Waves_Wiki" target="_blank" rel="noopener">Wuthering Waves fandom wiki</a>: substat roll odds (as published by Kuro), echoes, Sonata effects and icons, weapon stats, effects and types, resonators' posters and splash art</dd>
       <dt>Newest additions</dt><dd><a href="https://encore.moe/" target="_blank" rel="noopener">encore.moe</a>: weapons the wiki has no stats for yet, base stats a build guide doesn't list, skill tree stat nodes and how stats grow with level, the skill tree and Resonance Chain icons, namecards and titles</dd>
       <dt>Screenshots</dt><dd><a href="https://github.com/naptha/tesseract.js" target="_blank" rel="noopener">Tesseract.js</a>: reads echo screenshots on your PC (nothing is uploaded)</dd>
       <dt>Portraits</dt><dd><a href="https://wuwatracker.com/" target="_blank" rel="noopener">wuwatracker.com</a></dd>
@@ -5318,6 +5588,8 @@ function egMatrix(now) {
     const v = vers[b.version] = vers[b.version] || { s: Infinity, e: 0 };
     v.s = Math.min(v.s, egMs8(b.start)); v.e = Math.max(v.e, egMs8(b.end));
   });
+  // the second phase's banners aren't announced until it's close: the version ends with the last phase on the schedule
+  Object.keys(vers).forEach(v => arr(((DATA && DATA.phases) || {})[v]).forEach(p => { if (p && p.end) vers[v].e = Math.max(vers[v].e, egMs8(p.end + " 11:59:00")); }));
   const L = Object.entries(vers).map(([v, x]) => { let close = egDay4(x.e); if (close <= x.e) close += 864e5; return { v, open: egDay4(x.s) + 7 * 864e5, close }; }).sort((a, b) => a.open - b.open);
   if (!L.length) return null;
   const cur = L.find(x => now < x.close);
@@ -5620,7 +5892,7 @@ function enterView() {
   const v = $("view-" + state.view);
   if (!v || REDUCED) return;
   playMotion(v, null);
-  popIn(v.querySelectorAll(".bcard, #recent .cell, .coll .cv, .coll .ci, .tile, .bd-slotw, .wb-row, .hn-ban, .hn-up, .hn-chance, .td, .hm-step, .hm-l, .wr-cover, .wr-card, .ach-card, .sim-panel"));
+  popIn(v.querySelectorAll(".bcard, #recent .cell, .coll .cv, .coll .ci, .tile, .bd-slotw, .wb-row, .hb, .pn-card, .hn-up, .cnx, .cnx-tz, .hn-chance, .td, .hm-step, .hm-l, .wr-cover, .wr-card, .ach-card, .sim-panel"));
 }
 // the gold underline glides between the page tabs
 const navInk = (() => { const n = document.querySelector(".nav"); if (!n) return null; const i = document.createElement("i"); i.className = "nav-ink"; n.appendChild(i); return i; })();
@@ -9832,6 +10104,12 @@ function renderBuild() {
   }
   const b = bld.b, I = buildInfo();
   $("bdTitle").textContent = I.name;
+  // their splash art behind the title; 4-stars have a poster, Rover a portrait
+  const hA = artsOf(I.name), hB = bigArt(I.name), hS = hA.sp || hB.src, hK = hS + "|" + I.el, hE = $("bdArt");
+  if (hE.dataset.k !== hK) {
+    hE.dataset.k = hK; $("bdHead").style.setProperty("--ec", EL_COLOR[I.el] || "var(--primary)");
+    hE.innerHTML = (hS ? `<img class="${hA.sp ? "sp" : "po " + hB.c}" style="${spF(I.name)}" src="${esc(hS)}" alt="">` : "") + (hA.po || hA.sp ? gvBtn(I.name) : "");
+  }
   olShareBtn();
   // Rover: which element this build is for, and the look used on the card
   const rv = roverName(bld.key), mR = snapMotion($("bdRover"));
@@ -10533,6 +10811,15 @@ const home = { allTodo: false };
 // someone or something announced or teased but not out yet: what's known about it (picture, guide page), and its picture;
 // a weapon without one yet gets its type's icon (tag: what the official notice says about it, e.g. "Fusion/Rectifier")
 const teaserOf = n => { const LK = (DATA && DATA.leaks) || {}; return [...arr(LK.chars), ...arr(LK.wpns)].find(y => y && nameKey(y.name) === nameKey(n)) || {}; };
+// a resonator's poster ("po", 9:16) and, for 5-stars, splash art ("sp"), released or not
+const artsOf = n => arr(DATA && DATA.arts).find(y => y && nameKey(y.name) === nameKey(n)) || {};
+// the biggest upright picture there is of someone: { src, c }, where c says how to crop it ("" poster, "pt" portrait, "sq" small square)
+const bigArt = n => { const a = artsOf(n); if (a.po) return { src: a.po, c: "" }; const t = ART[n] || (/^Rover/.test(n) ? ART["Female Rover"] || ART["Male Rover"] : ""); return t ? { src: t, c: "pt" } : { src: soonPic(n), c: "sq" }; };
+// how far down their face is in their splash art (% of its height), so a wide crop always shows it; most are around 37
+const SP_FACE = { anna: 26, brant: 30, calcharo: 28, camellya: 52, chisa: 46, encore: 45, hiyuki: 52, jianxin: 32, denia: 33, lucielle: 44, lucy: 48, lupa: 46, luukherssen: 49, lynae: 28, phoebe: 47, rebecca: 54, hsin: 32, shorekeeper: 40, qiuyuan: 33 };
+const spF = n => `--f:${SP_FACE[nameKey(n)] || 38}%`;
+// a strip of them side by side, for a card's background: posters for resonators, the weapons' own pictures for weapons
+const artStrip = (names, W) => `<span class="as${W ? " w" : ""}${names.length === 1 ? " n1" : ""}" aria-hidden="true">${names.map(n => { const p = W ? { src: ART[n] || soonPic(n), c: ART[n] ? "" : "ic" } : bigArt(n); return `<i>${p.src ? `<img class="${p.c}" src="${esc(p.src)}" alt="">` : ""}</i>`; }).join("")}</span>`;
 const soonPic = n => ICONS[n] || resPic(n) || teaserOf(n).img || "";
 const verStart = v => { const x = arr(DATA && DATA.official && DATA.official.upcoming).find(y => y && y.version === v && y.starts); return (x && x.starts) || ((DATA && DATA.leaks && DATA.leaks.rel) || {})[v] || ""; };
 const tagWpn = t => String(t || "").split("/").pop().trim(), tagEl = t => /\//.test(t || "") ? String(t).split("/")[0].trim() : "";
@@ -10542,7 +10829,6 @@ function appUpdate() {
 }
 const KIND_NAME = { featured: "Featured", collab: "Collab", reverb: "Reverb", anniversary: "Anniversary" };
 function homeNow(C) {
-  const pic = n => { const s = ICONS[n] || resPic(n); return s ? `<img src="${esc(s)}" alt="" title="${esc(n)}">` : ""; };
   const rows = Object.keys(OFFICIAL_POOL).map(Number).map(type => {
     const live = liveBanners(type); if (!live.length) return null;
     const W = OFFICIAL_POOL[type][0] === "weapon";
@@ -10551,11 +10837,10 @@ function homeNow(C) {
   const ban = r => {
     const pity = r.p ? r.p.p5 : 0, label = r.kind === "reverb" ? (r.W ? "Weapon" : "Resonator") + " Reverb Convene" : (KIND_NAME[r.kind] || "Featured") + (r.W ? " Weapon" : " Resonator") + " Convene";
     const g = r.type !== FEATURED_RES ? "" : r.p && r.p.guaranteed ? `<span class="tm-chip ok">Guaranteed</span>` : `<span class="tm-chip">50/50</span>`;
-    return `<a class="hn-ban" href="#tracker" data-pool="${r.type}">
-      <span class="hn-pics">${r.feat.slice(0, r.W ? 2 : 3).map(pic).join("")}</span>
-      <span class="hn-mid"><b>${esc(label)}</b><span>${esc(r.feat.join(", "))}</span></span>
-      <span class="hn-pity"><b>${pity}<small>/${HARD5}</small></b><span>5${STAR} pity</span></span>
-      <span class="hn-side">${g}<span class="hn-left">${timeLeft(r.end, true)}</span></span></a>`;
+    return `<a class="hb" href="#tracker" data-pool="${r.type}">${artStrip(r.feat.slice(0, 4), r.W)}
+      <span class="hb-t">${g}<span class="hb-left">${timeLeft(r.end, true)}</span></span>
+      <span class="hb-b"><span class="hb-n"><small>${esc(label)}</small><b>${esc(r.feat.join(", "))}</b></span>
+        <span class="hn-pity"><b>${pity}<small>/${HARD5}</small></b><span>5${STAR} pity</span></span></span></a>`;
   };
   const cls = C.chance >= .9 ? "t-good" : C.chance >= .5 ? "t-mid" : "t-bad";
   const what = goalLabel(C.W, C.goal) + (C.W ? " featured weapon" : C.goal > 1 ? " featured resonator" : "");
@@ -10563,7 +10848,7 @@ function homeNow(C) {
   const subPic = ((DATA && DATA.items) || {}).sub;
   if (plan.subEnd) meta.push(`${subPic ? `<i class="it"><img src="${esc(subPic)}" alt=""></i>` : hmSvg(HM_P.moon, 13)}Lunite Subscription <b>${C.subLeft ? C.subLeft + " day" + (C.subLeft === 1 ? "" : "s") + " left" : "ended"}</b>`);
   return `<div class="panel-head"><h2>Right now</h2></div>
-    ${rows.length ? `<div class="hn-list">${rows.map(ban).join("")}</div>` : `<p class="note" style="margin:0">The banners on now show up once the tracker has run while online.</p>`}
+    ${rows.length ? `<div class="hb-g">${rows.map(ban).join("")}</div>` : `<p class="note" style="margin:0">The banners on now show up once the tracker has run while online.</p>`}
     <a class="hn-chance" href="#planner"><span class="v ${cls}">${planPct(C.chance)}</span>
       <span class="hn-cm"><b>Chance for ${esc(what)}</b><span>with the ${fmt(C.have)} pulls you'll have${C.D ? " in " + C.D + " day" + (C.D === 1 ? "" : "s") : ""}</span></span>
       <span class="td-go">${hmSvg(HM_P.go, 16)}</span></a>
@@ -10571,36 +10856,64 @@ function homeNow(C) {
     <h3 class="hm-sec hq">Coming next${qi("Banners that are announced but haven't started, then characters teased for later versions. New banners are usually announced a few days before the current ones end, and show up here once the tracker has run after that.")}</h3>
     ${homeUpcoming(C)}`;
 }
-function homeUpcoming(C) {
-  const o = (DATA && DATA.official) || {}, now = srvNow().slice(0, 16), all = arr(o.banners);
-  const tags = {}, pic = n => { const s = soonPic(n), t = s ? "" : typeIcon(tagWpn(tags[n]));
-    return s ? `<img src="${esc(s)}" alt="" title="${esc(n)}">` : t ? `<span class="hn-tp" title="${esc(n)}"><img class="up-ico wp" src="${esc(t)}" alt=""></span>` : ""; };
-  const soon = all.filter(b => String(b.start).slice(0, 16) > now), by = {}, items = [];
+// what's coming, soonest first: { kind, ver, phase, res: new resonators, wpn: new weapons, re: reruns with them, start, end, exp }.
+// kind: "ban" (an official banner notice), "ann" (named in the version's notice; exp: the dates are expected, not official)
+// or "tease" (no notice yet)
+function upcomingItems() {
+  const o = (DATA && DATA.official) || {}, now = srvNow().slice(0, 16), all = arr(o.banners), LK = (DATA && DATA.leaks) || {}, items = [], has = (L, n) => arr(L).some(x => nameKey(x) === nameKey(n));
+  const soon = all.filter(b => String(b.start).slice(0, 16) > now), by = {};
   soon.forEach(b => { (by[b.start] = by[b.start] || []).push(b); });
   Object.keys(by).sort().forEach(st => {
-    const L = by[st], res = uniqNames(L.filter(b => b.item === "resonator").flatMap(b => arr(b.five)));
-    const names = res.length ? res : uniqNames(L.flatMap(b => arr(b.five)));
-    const d = Math.max(0, Math.ceil((srvToMs(st) - Date.now()) / 864e5));
-    items.push({ names, ver: L[0].version, when: "Starts " + fmtSrv(st), sub: d ? "in " + d + " day" + (d === 1 ? "" : "s") : "today" });
+    const L = by[st], fv = k => uniqNames(L.filter(b => b.item === k).flatMap(b => arr(b.five))), res = fv("resonator"), wp = fv("weapon"), isNew = n => !all.some(b => b.item === "resonator" && String(b.start).slice(0, 16) <= now && has(b.five, n));
+    items.push({ kind: "ban", ver: L.map(b => b.version).find(Boolean) || "", res: res.filter(isNew), re: res.filter(n => !isNew(n)), wpn: wp.filter(n => teaserOf(n).img), wre: wp, start: st, end: L.map(b => b.end).sort()[0] });
   });
-  // new 5-stars from the next version's maintenance notice, before their banner notice is out
+  // new 5-stars from a version's maintenance notice, before their banner notice is out: one per phase
   const maxV = Math.max(0, ...all.map(b => verN(b.version))), ann = {};
-  arr(o.upcoming).filter(x => x && x.name && verN(x.version) > maxV && !soon.some(b => arr(b.five).some(n => nameKey(n) === nameKey(x.name))))
-    .forEach(x => { (ann[x.version] = ann[x.version] || []).push(x.name); tags[x.name] = x.tag; });
-  const starts = v => { const st = verStart(v), d = st ? Math.ceil((srvToMs(st + " 00:00") - Date.now()) / 864e5) : null;
-    return { when: st ? "Starts " + fmtSrv(st + " 00:00").replace(/, .*/, "") : "Later", sub: st ? (d > 0 ? "in " + d + " day" + (d === 1 ? "" : "s") : "today") : "dates not out yet" }; };
-  Object.keys(ann).sort((a, b) => verN(a) - verN(b)).forEach(v => items.push(Object.assign({ names: uniqNames(ann[v]), ver: v, pop: 1, note: "new 5" + STAR }, starts(v))));
-  // characters teased for later versions, before any notice: grouped by version, with the version's start date when known
-  const LK = (DATA && DATA.leaks) || {}, seen = new Set(items.flatMap(x => x.names).map(nameKey)), lv = {};
-  arr(LK.chars).filter(x => x && x.name && verN(x.ver) > maxV && !seen.has(nameKey(x.name)) && !ICONS[x.name])
-    .forEach(x => { (lv[x.ver] = lv[x.ver] || []).push(x); });
-  Object.keys(lv).sort((a, b) => verN(a) - verN(b)).forEach(v => {
-    items.push(Object.assign({ names: lv[v].map(x => x.name), ver: v, pop: 1, note: "teased" }, starts(v)));
+  arr(o.upcoming).filter(x => x && x.name && !soon.some(b => has(b.five, x.name))).forEach(x => { const k = x.version + "|" + (x.phase || 0); (ann[k] = ann[k] || []).push(x); });
+  Object.values(ann).forEach(L => {
+    const x = L[0], ph = arr(((DATA && DATA.phases) || {})[x.version]).find(p => p && p.n === x.phase) || {}, st = x.from || (x.phase > 1 ? "" : verStart(x.version));
+    items.push({ kind: "ann", exp: 1, ver: x.version, phase: x.phase || 0, res: uniqNames(L.filter(y => y.item !== "weapon").map(y => y.name)), wpn: uniqNames(L.filter(y => y.item === "weapon").map(y => y.name)),
+      re: arr(ph.res).filter(n => !L.some(y => nameKey(y.name) === nameKey(n)) && !soon.some(b => has(b.five, n))), start: st, end: x.to || "", tags: Object.fromEntries(L.map(y => [y.name, y.tag])) });
   });
-  if (!items.length) return `<div class="hn-none">Not announced yet${C.endB ? DOT + "these banners end " + esc(fmtSrv(C.endB)) : ""}</div>`;
-  return `<div class="hn-list">${items.map(x => { const t = x.pop ? "button" : "div"; return `<${t} class="hn-up${x.pop ? " tz" : ""}"${x.pop ? ` type="button" data-up="${esc(x.ver)}"` : ""}><span class="hn-pics">${x.names.slice(0, 4).map(pic).join("")}</span>
-    <span class="hn-mid"><b>${esc(x.names.join(", "))}</b><span>${x.ver ? "Version " + esc(x.ver) : ""}${x.note ? DOT + x.note : ""}</span></span>
-    <span class="hn-when"><b>${esc(x.when)}</b><span>${esc(x.sub)}</span></span>${x.pop ? `<span class="td-go">${hmSvg(HM_P.go, 16)}</span>` : ""}</${t}>`; }).join("")}</div>`;
+  // teased for later versions, before any notice: grouped by version, with its start date when known
+  const seen = new Set(items.flatMap(x => [...x.res, ...x.wpn, ...x.re]).map(nameKey)), lv = {};
+  arr(LK.chars).filter(x => x && x.name && verN(x.ver) > maxV && !seen.has(nameKey(x.name)) && !ICONS[x.name]).forEach(x => { (lv[x.ver] = lv[x.ver] || []).push(x.name); });
+  Object.keys(lv).forEach(v => items.push({ kind: "tease", ver: v, res: lv[v], wpn: [], re: [], start: verStart(v), end: "" }));
+  return items.sort((a, b) => (a.kind === "tease") - (b.kind === "tease") || verN(a.ver) - verN(b.ver) || (a.phase || 0) - (b.phase || 0));
+}
+const upDay = t => fmtSrv(String(t).length > 10 ? t : t + " 00:00").replace(/, .*/, "");
+const upIn = t => { const d = Math.ceil((srvToMs(String(t).length > 10 ? t : t + " 00:00") - Date.now()) / 864e5); return d > 0 ? "in " + d + " day" + (d === 1 ? "" : "s") : "today"; };
+const upDates = x => x.start ? x.end ? upDay(x.start) + " \u2013 " + upDay(x.end) : "From " + upDay(x.start) : "Dates not out yet";
+// a resonator's or weapon's element and weapon type, from the teasers or the notice
+const upInfo = (x, n) => { const t = teaserOf(n), tg = (x.tags || {})[n]; return { el: t.el || tagEl(tg), wpn: String(t.wpn || tagWpn(tg) || "").replace(/^Pistol$/, "Pistols"), id: t.id, q: t.q }; };
+const upTags = (i, noEl) => { const ico = (k, wp) => { const p = typeIcon(k); return p ? `<img class="up-ico${wp ? " wp" : ""}" src="${esc(p)}" alt="">` : ""; };
+  return (i.el && !noEl ? `<span class="up-tag el" style="--ec:${EL_COLOR[i.el] || "var(--fg-50)"}">${ico(i.el) || `<i class="el-dot" style="background:var(--ec)"></i>`}${esc(i.el)}</span>` : "") + (i.wpn ? `<span class="up-tag">${ico(i.wpn, 1)}${esc(i.wpn)}</span>` : ""); };
+// a weapon's picture, or its type's icon while there's none
+const upWpnPic = (x, n) => { const p = soonPic(n), t = p ? "" : typeIcon(upInfo(x, n).wpn); return p ? `<i class="cnx-wp"><img src="${esc(p)}" alt=""></i>` : t ? `<i class="cnx-wp"><img class="up-ico wp" src="${esc(t)}" alt=""></i>` : ""; };
+const upRe = x => x.re.length ? `<span class="cnx-re"><small>${x.exp ? "Expected reruns" : "Reruns"}</small><span>${x.re.slice(0, 4).map(n => { const p = ICONS[n] || resPic(n); return p ? `<img src="${esc(p)}" alt="${esc(n)}" data-tip="${esc(n)}">` : ""; }).join("")}</span></span>` : "";
+const UP_EXP = "The official notice names who is new in this version, but not their banner dates. These are the expected ones: the official dates replace them as soon as they're out.";
+function homeUpcoming(C) {
+  const L = upcomingItems();
+  if (!L.length) return `<div class="hn-none">Not announced yet${C.endB ? DOT + "these banners end " + esc(fmtSrv(C.endB)) : ""}</div>`;
+  // a banner with someone new gets a card with their poster
+  const card = x => { const n = x.res[0], a = artsOf(n), i = upInfo(x, n), p = a.po || soonPic(n);
+    return `<button class="cnx" type="button" data-up="${esc(x.ver)}" style="--ec:${EL_COLOR[i.el] || "var(--primary)"}">
+      ${p ? `<img class="cnx-art${a.po ? "" : " sq"}" src="${esc(p)}" alt="">` : ""}
+      <span class="cnx-b"><span class="cnx-top">${x.ver ? "Version " + esc(x.ver) : "New banner"}${x.phase ? DOT + "Phase " + (x.phase > 1 ? "II" : "I") : ""}</span>
+        <b class="cnx-n">${esc(nameList(x.res))}</b>
+        <span class="up-tags">${upTags(i)}</span>
+        <span class="cnx-d"><b>${esc(upDates(x))}</b><small>${x.start ? upIn(x.start) : ""}${x.exp && x.end ? (x.start ? DOT : "") + `<u data-tip="${esc(UP_EXP)}">expected</u>` : ""}</small></span>
+        <span class="cnx-f">${x.wpn.slice(0, 2).map(w => `<span class="cnx-w">${upWpnPic(x, w)}<span>${esc(w)}</span></span>`).join("")}${upRe(x)}</span></span></button>`; };
+  // only reruns, or only a weapon: a row
+  const row = x => { const N = x.re.length ? x.re : x.wpn.length ? x.wpn : arr(x.wre);
+    return `<div class="hn-up"><span class="hn-pics">${N.slice(0, 4).map(n => { const p = soonPic(n); return p ? `<img src="${esc(p)}" alt="" title="${esc(n)}">` : ""; }).join("")}</span>
+      <span class="hn-mid"><b>${esc(N.join(", "))}</b><span>${x.ver ? "Version " + esc(x.ver) : ""}${x.phase ? DOT + "Phase " + (x.phase > 1 ? "II" : "I") : ""}</span></span>
+      <span class="hn-when"><b>${x.start ? "Starts " + esc(String(x.start).length > 10 ? fmtSrv(x.start) : upDay(x.start)) : "Later"}</b><span>${x.start ? upIn(x.start) : "dates not out yet"}</span></span></div>`; };
+  // teased: their posters side by side
+  const strip = x => `<button class="cnx-tz" type="button" data-up="${esc(x.ver)}"><span class="cnx-th"><b>Version ${esc(x.ver)}</b><small>${x.start ? "Starts " + esc(upDay(x.start)) + DOT + upIn(x.start) : "Teased" + DOT + "dates not out yet"}</small>${hmSvg(HM_P.go, 16)}</span>
+    <span class="cnx-ps">${x.res.slice(0, 6).map(n => { const a = artsOf(n), p = a.po || soonPic(n); return `<span class="cnx-p">${p ? `<img class="${a.po ? "" : "sq"}" src="${esc(p)}" alt="">` : ""}<b>${esc(n)}</b></span>`; }).join("")}</span></button>`;
+  const big = L.filter(x => x.kind !== "tease" && x.res.length), rows = L.filter(x => x.kind !== "tease" && !x.res.length), tz = L.filter(x => x.kind === "tease");
+  return `<div class="hn-list">${big.length ? `<div class="cnx-g">${big.map(card).join("")}</div>` : ""}${rows.map(row).join("")}${tz.map(strip).join("")}</div>`;
 }
 const hmEcho = { key: "", v: null };
 function homeEchoes() {
@@ -10700,17 +11013,13 @@ function simTip(n, a, b) {
   const x = simDps(n); if (!x) return "";
   return `Simulated on one target: their own rotation (${x[0]}s), with ${x[2] ? x[2].replace(/\+/g, " and ") + " buffing them" : "no teammates"}.\n\nS${Math.max(0, a)}: ${kDps(x[1][Math.max(0, a)])} DPS\nS${b}: ${kDps(x[1][b])} DPS\n\nVersion ${DPS_SIM_V} numbers: they don't update by themselves. Compare the % between resonators, not the DPS: each one is simulated with different teammates.`;
 }
-// the soonest new limited resonators: an announced banner, the next version's notice, or what's been teased; { names, at }
+// the soonest new limited resonators (reruns don't count), from the same list as Coming next: { names, at, when: who comes
+// when, if they don't all start together }
 function nextNewRes() {
-  const o = (DATA && DATA.official) || {}, all = arr(o.banners), now = srvNow().slice(0, 16), maxV = Math.max(0, ...all.map(b => verN(b.version)));
-  const ban = all.filter(b => String(b.start).slice(0, 16) > now && b.item === "resonator" && b.kind === "featured").sort((a, b) => String(a.start).localeCompare(String(b.start)));
-  if (ban.length) return { names: uniqNames(arr(ban[0].five)), at: ban[0].start };
-  const up = arr(o.upcoming).filter(x => x && x.name && x.item !== "weapon" && verN(x.version) > maxV).sort((a, b) => verN(a.version) - verN(b.version)), vs = up.length ? verStart(up[0].version) : "";
-  if (up.length) return { names: uniqNames(up.filter(x => x.version === up[0].version).map(x => x.name)), at: vs ? vs + " 00:00" : "" };
-  const LK = (DATA && DATA.leaks) || {}, lk = arr(LK.chars).filter(x => x && x.name && verN(x.ver) > maxV && !ICONS[x.name]);
-  if (!lk.length) return null;
-  const v = lk.map(x => x.ver).sort((a, b) => verN(a) - verN(b))[0], st = (LK.rel || {})[v];
-  return { names: lk.filter(x => x.ver === v).map(x => x.name), at: st ? st + " 00:00" : "" };
+  const L = upcomingItems().filter(x => x.res.length); if (!L.length) return null;
+  const S = L.filter(x => x.ver === L[0].ver), d = S.map(x => x.start ? (String(x.start).length > 10 ? x.start : x.start + " 00:00") : "");
+  return { names: uniqNames(S.flatMap(x => x.res)), at: d.filter(Boolean).sort()[0] || "",
+    when: S.length > 1 ? S.map((x, i) => nameList(x.res) + " " + (d[i] ? (x.exp && x.phase > 1 ? "around " : "from ") + upDay(d[i]) : "later")).join(", ") : "" };
 }
 // how much an upgrade for this role moves your damage: a main DPS fully, a sub-DPS about 3/4, a support about half
 const ROLE_W = r => /sub/i.test(r) ? .75 : /support|heal/i.test(r) ? .5 : /dps/i.test(r) ? 1 : .8;
@@ -10812,7 +11121,7 @@ function pullAdvice0() {
     return parts.length ? parts.join(", or ") : "a banner that does more for your teams"; };
   const rerunWhy = r => "new teams for " + nameList(r.doneC.map(c => nameKey(c) === r.k ? "themselves" : c));
   const saveInfo = W => { const nn = nextNewRes(), o = { text: saveText(W), W };
-    if (nn) Object.assign(o, { names: nn.names, at: nn.at, isNew: 1, rerun: !W && rerun ? { name: rerun.name, why: rerunWhy(rerun) } : null });
+    if (nn) Object.assign(o, { names: nn.names, at: nn.at, split: nn.when, isNew: 1, rerun: !W && rerun ? { name: rerun.name, why: rerunWhy(rerun) } : null });
     else if (!W && rerun) Object.assign(o, { names: [rerun.name], sub: "when they're back: " + rerunWhy(rerun) });
     return o; };
   const R = live(FEATURED_RES).map(res).sort((a, b) => b.sc - a.sc);
@@ -10860,23 +11169,30 @@ function homePull() {
   const alsoSub = (x, a) => x.W ? (a.who && a.who.length ? "for " + nameList(a.who) : "none of yours need it") : a.have >= 6 ? "you have S6" : a.have >= 0 ? "you have S" + a.have : "not yours yet";
   const alsoRow = x => (x.also || []).length ? `<div class="pn-also"><div class="pn-also-h">${x.std ? "Also in it" : "Also on now"}</div>${x.also.slice(0, 4).map(a => { const [v, c] = x.std ? STD_V(a.sc) : PULL_V(a.sc);
     return `<div class="pn-ar"><span class="pn-pic xs${x.W ? " w" : ""}">${pic(a.name)}</span><span class="pn-an"><b>${esc(a.name)}</b><small>${esc(alsoSub(x, a))}</small></span><span class="pn-v sm ${c}" data-tip="${esc(a.why.map(w => w.replace(/<[^>]+>/g, "")).join("\n").replace(/&#39;/g, "'").replace(/&amp;/g, "&"))}">${v}</span></div>`; }).join("")}</div>` : "";
+  // the top of a card: who it's about, big, with the banner and the verdict over them
+  const hero = (x, names, W, txt, c, v) => `<div class="pn-hero" style="--ec:${!W && EL_COLOR[elOf(names[0]) || upInfo({}, names[0]).el] || "var(--five)"}">${artStrip(names, W)}
+        <div class="pn-ban"><span>${x.ban}</span><small>${x.tide}</small></div>
+        <div class="pn-hb"><span class="pn-nm">${txt}</span><span class="pn-v ${c}">${v}</span></div></div>`;
+  // the weapons of who to save for, when their pictures are out
+  const saveW = names => { const L = upcomingItems().filter(u => u.res.some(n => has1(names, n))).flatMap(u => u.wpn).filter(w => ART[w] || soonPic(w)); return L.length ? uniqNames(L) : null; };
+  const has1 = (L, n) => L.some(x => nameKey(x) === nameKey(n));
   // a Save: who to save for first, then what's on now and why it isn't worth it
   const saveCard = x => { const sv = x.save, tN = Math.max(0, Math.floor(num(x.W ? plan.tidesW : plan.tides) || 0)), one = sv.names.length === 1;
     const when = sv.at ? "from " + fmtSrv(sv.at).replace(/, .*/, "") : "";
-    const sub = sv.W ? `${one ? "their signature weapon" : "their signature weapons"}${when ? ", " + when : ""}` : sv.isNew ? `new${when ? ", " + when : ""}` : esc(sv.sub || "") + (when ? DOT + when : "");
+    const sub = sv.W ? `${one ? "their signature weapon" : "their signature weapons"}${sv.split ? ": " + esc(sv.split) : when ? ", " + when : ""}` : sv.isNew ? sv.split ? esc(sv.split) : `new${when ? ", " + when : ""}` : esc(sv.sub || "") + (when ? DOT + when : "");
+    const sW = x.W ? saveW(sv.names) : null;
     return `<div class="pn-card save">
-      <div class="pn-ban"><span>${x.ban}</span><small>${x.tide}</small></div>
-      <div class="pn-top"><span class="pn-pics">${sv.names.slice(0, 3).map(n => `<span class="pn-pic">${upPic(n)}</span>`).join("")}</span><span class="pn-nm"><small class="pn-pre">Save for</small><b>${esc(nameList(sv.names))}</b><small>${sub}</small></span><span class="pn-v v3">Save</span></div>
+      ${hero(x, (sW || sv.names).slice(0, 3), !!sW, `<small class="pn-pre">Save for</small><b>${esc(nameList(sv.names))}</b><small>${sub}</small>`, "v3", "Save")}
       ${sv.rerun ? `<div class="pn-or"><span class="pn-pic xs">${upPic(sv.rerun.name)}</span><span>Or a rerun of <b>${esc(sv.rerun.name)}</b>: ${esc(sv.rerun.why)}</span></div>` : ""}
       ${tN ? `<div class="pn-keep">Keep your ${fmt(tN)} ${x.W ? "Forging" : "Radiant"} Tide${tN === 1 ? "" : "s"} for ${one ? "it" : "them"} too</div>` : ""}
       <div class="pn-now"><div class="pn-now-h"><span class="pn-pic xs${x.W ? " w" : ""}">${pic(x.name)}</span><span><b>${esc(x.name)}</b> is on now${x.W ? "" : x.have >= 0 ? DOT + "you have S" + x.have : ""}</span></div>
         <ul class="pn-why">${[sv.why, ...x.why].filter(Boolean).slice(0, 3).map(w => `<li>${w}</li>`).join("")}</ul></div>
       ${alsoRow(x)}</div>`; };
   const card = x => { if (x.save && x.save.names && x.save.names.length) return saveCard(x);
+    const name = x.name;
     const [v, c] = x.save ? ["Save", "v3"] : x.pick || PULL_V(x.sc);
     return `<div class="pn-card">
-      <div class="pn-ban"><span>${x.ban}</span><small>${x.tide}</small></div>
-      <div class="pn-top"><span class="pn-pic${x.W ? " w" : ""}">${pic(x.name)}</span><span class="pn-nm"><b>${esc(x.name)}</b><small>${x.std ? `the best of its ${x.n} for you` : x.W ? "5" + STAR + " weapon" : x.have >= 0 ? "you have S" + x.have : "you don't have them yet"}</small></span><span class="pn-v ${c}">${v}</span></div>
+      ${hero(x, [name], x.W, `<b>${esc(name)}</b><small>${x.std ? `the best of its ${x.n} for you` : x.W ? "5" + STAR + " weapon" : x.have >= 0 ? "you have S" + x.have : "you don't have them yet"}</small>`, c, v)}
       <ul class="pn-why">${x.save ? `<li><b>Save for ${x.save.text}</b>${x.save.why ? ": " + x.save.why : ""}${x.W && num(plan.tidesW) > 0 ? `. That goes for your ${fmt(Math.floor(num(plan.tidesW)))} Forging Tides too` : !x.W && num(plan.tides) > 0 ? `. That goes for your ${fmt(Math.floor(num(plan.tides)))} Radiant Tides too` : ""}</li>` : ""}${x.why.slice(0, 3).map(w => `<li>${w}</li>`).join("")}</ul>
       ${alsoRow(x)}</div>`; };
   const FE = A.filter(x => !x.std), ST = A.filter(x => x.std), lt = Math.max(0, Math.floor(num(inv.lt) || 0));
@@ -11229,11 +11545,14 @@ function wrapStats(y) {
       luck = luckPct(inY.length, inY.filter(r => r.q === 5 && r.status !== "lost").length, false, Math.min(HARD5 - 1, pity), guar);
     }
   }
+  // the 5-star resonator pulled most this year; with a tie, the latest one
+  const c5 = {}; fives.filter(r => /resonator/i.test(r.k)).forEach(r => { const x = c5[r.n] = c5[r.n] || { n: r.n, c: 0 }; x.c++; x.t = r.t; });
+  const most = Object.values(c5).sort((a, b) => b.c - a.c || (a.t < b.t ? 1 : -1))[0] || null;
   let top = null;
   if (y === srvNow().slice(0, 4)) try { Object.values(gradedCtx()).forEach(x => { if (!top || x.use > top.use) top = x; }); } catch (e) { }
   const ach = achList().filter(a => a.on && String(a.date).startsWith(y));
   const size = WRAP_SIZE.find(s => rows.length >= s[0])[1];
-  return { y, rows, n: rows.length, paid: rows.filter(r => !FREE_POOLS.includes(r.type)).length, fives, fours, won: fifty.filter(f => f.status === "won").length, lost: fifty.filter(f => f.status === "lost").length,
+  return { y, rows, n: rows.length, paid: rows.filter(r => !FREE_POOLS.includes(r.type)).length, fives, fours, most, won: fifty.filter(f => f.status === "won").length, lost: fifty.filter(f => f.status === "lost").length,
     fifty, best, byMonth, bigDay, lucky, slow, fav4, luck, top, ach, title: (luck != null ? (luckWord(luck) === "Average" ? "Steady" : luckWord(luck)) + " " : "") + size,
     avg: lk.length ? lk.reduce((a, f) => a + f.pity, 0) / lk.length : null };
 }
@@ -11241,7 +11560,7 @@ function renderWrap(fresh) {
   const box = $("exBody"), Y = wrapYears();
   if (!Y.length) { box.innerHTML = `<div class="panel"><p class="note" style="margin:0">No pulls yet: your year in review appears once the tracker has your Convene history.</p></div>`; return; }
   if (!Y.includes(ex.y)) ex.y = Y.includes(srvNow().slice(0, 4)) ? srvNow().slice(0, 4) : Y[0];
-  const S = wrapStats(ex.y), me = profCur();
+  const S = wrapStats(ex.y), me = profCur(), cArt = S.most ? artsOf(S.most.n).sp || "" : "";
   achFlag("wrapped");
   const days = Math.round(S.paid * 160 / 60);
   const card = (cls, head, body) => `<div class="wr-card ${cls}"><div class="wr-h">${head}</div>${body}</div>`;
@@ -11267,9 +11586,9 @@ function renderWrap(fresh) {
   ].join("");
   box.innerHTML = `<div class="wr-top">${Y.length > 1 ? `<div class="pills" id="wrYears">${Y.map(y => `<button class="pill${y === ex.y ? " on" : ""}" data-wy="${y}">${y}</button>`).join("")}</div>` : "<span></span>"}
       <button class="btn-pri" id="wrPng" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>Save as picture</button></div>
-    <div class="wr-cover">
-      <div class="wr-glow"></div>
-      <div class="wr-cover-t"><span class="wr-kick">WuWa Wrapped</span><h2><span class="wr-num">${S.y}</span></h2><p>${esc(profLabel(me))}${DOT}<b>${esc(S.title)}</b></p></div>
+    <div class="wr-cover${cArt ? " art" : ""}" style="--ec:${cArt && EL_COLOR[elOf(S.most.n)] || "#8d7bff"}">
+      ${cArt ? `<img class="wr-sp" style="${spF(S.most.n)}" src="${esc(cArt)}" alt="">` : ""}<div class="wr-glow"></div>
+      <div class="wr-cover-t"><span class="wr-kick">WuWa Wrapped</span><h2><span class="wr-num">${S.y}</span></h2><p>${esc(profLabel(me))}${DOT}<b>${esc(S.title)}</b></p>${S.most ? `<button class="wr-fav" type="button" ${gvOk(S.most.n) ? gvAt(S.most.n, "sp") : "disabled"}>${resPic(S.most.n) ? `<img src="${esc(resPic(S.most.n))}" alt="">` : ""}<span><small>${S.most.c > 1 ? "Most pulled" : "Latest 5" + STAR}</small><b>${esc(S.most.n)}${S.most.c > 1 ? " &times;" + S.most.c : ""}</b></span></button>` : ""}</div>
       <div class="wr-stats">
         <div><b class="wr-num">${fmt(S.n)}</b><span>Convenes</span></div>
         <div><b class="wr-num">${fmt(S.paid * 160)}</b><span>Astrites${qi("What those pulls are worth in Astrites (160 each), whatever you paid with. That's about " + fmt(days) + " days of daily activity Astrites.")}</span></div>
@@ -11304,18 +11623,27 @@ async function wrapPng(S) {
   const W = 1080, H = 1350, cv = document.createElement("canvas"); cv.width = W; cv.height = H;
   const ctx = cv.getContext("2d"), F = CARD_FONT, me = profCur();
   const five = S.fives.slice(-18), got = await Promise.all(five.map(f => cardImage(ICONS[f.n] || resPic(f.n))));
+  const aSrc = S.most && artsOf(S.most.n).sp, aGot = aSrc ? await cardImage(aSrc) : null;
   if (got.some(r => !r.safe)) { $("wrNote").textContent = "Run the script once more so the pictures are ready for the picture (it saves a copy the page is allowed to export)."; return; }
   const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, "#0c1020"); g.addColorStop(.55, "#151230"); g.addColorStop(1, "#1d1426");
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   const glow = (x, y, r, c) => { const rg = ctx.createRadialGradient(x, y, 0, x, y, r); rg.addColorStop(0, c); rg.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H); };
   glow(900, 120, 520, "rgba(255,200,60,.22)"); glow(120, 1200, 560, "rgba(170,110,255,.18)");
+  if (aGot && aGot.img && aGot.safe) {   // faded out towards the year on the left and the stats below
+    const aw = 860, ah = aw * aGot.img.height / aGot.img.width, a = document.createElement("canvas"); a.width = aw; a.height = 500;
+    const c = a.getContext("2d"), f = (SP_FACE[nameKey(S.most.n)] || 38) / 100;
+    c.drawImage(aGot.img, 0, 215 - ah * f, aw, ah); c.globalCompositeOperation = "destination-in";
+    [[0, 0, aw * .55, 0, 0, 1], [0, 300, 0, 500, 1, 0]].forEach(([x0, y0, x1, y1, o0, o1]) => { const m = c.createLinearGradient(x0, y0, x1, y1); m.addColorStop(0, `rgba(0,0,0,${o0})`); m.addColorStop(1, `rgba(0,0,0,${o1})`); c.fillStyle = m; c.fillRect(0, 0, aw, 500); });
+    ctx.drawImage(a, W - aw + 90, 0);
+    ctx.shadowColor = "rgba(8,8,20,.8)"; ctx.shadowBlur = 22;
+  }
   ctx.textBaseline = "alphabetic"; ctx.fillStyle = "#ffd25a"; ctx.font = `800 30px ${F}`;
   ctx.fillText("WUWA WRAPPED", 72, 118);
   ctx.fillStyle = "#fff"; ctx.font = `900 190px ${F}`; ctx.fillText(S.y, 64, 300);
   ctx.font = `600 36px ${F}`; ctx.fillStyle = "rgba(255,255,255,.75)"; ctx.fillText(profLabel(me), 72, 362);
   ctx.font = `800 36px ${F}`; const tw = ctx.measureText(S.title).width;
   ctx.fillStyle = "rgba(255,210,90,.16)"; rRect(ctx, 72, 392, tw + 48, 60, 30); ctx.fill();
-  ctx.fillStyle = "#ffd25a"; ctx.fillText(S.title, 96, 434);
+  ctx.fillStyle = "#ffd25a"; ctx.fillText(S.title, 96, 434); ctx.shadowBlur = 0;
   const stats = [[fmt(S.n), "Convenes"], [fmt(S.paid * 160), "Astrites"], [String(S.fives.length), "5\u2726 pulls"],
     [S.fifty.length ? S.won + " - " + S.lost : "-", "50/50 won - lost"], [S.luck != null ? Math.round(S.luck * 100) + "%" : "-", "luckier than others"], [S.lucky ? String(S.lucky.pity) : "-", "luckiest pity"]];
   stats.forEach(([v, l], i) => {
@@ -11350,6 +11678,41 @@ function rRect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.
 // ---------------------------------------------------------------- Convene Simulator: the official odds, play money only
 const SIM_B = [[1, "Featured Resonator"], [2, "Featured Weapon"], [3, "Standard Resonator Convene"]];
 const sim = { b: 1, feat: "", from: "mine", res: [], hist: [] };
+const simShowOn = () => store.get("wuwa.simShow") !== "off";
+// every 5-star of a pull, one after another, full screen; then the cards turn over
+const sr = { L: [], i: 0, t: 0, k: "" };
+function srOpen(L, k) {
+  const A = L.filter(r => r.q === 5 && (r.w ? ART[r.n] : artsOf(r.n).sp || bigArt(r.n).src));
+  if (!A.length || !simShowOn()) return false;
+  sr.L = A; sr.i = 0; sr.k = k;
+  const m = $("srModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  srShow(); m.focus({ preventScroll: true });
+  return true;
+}
+function srShow() {
+  const r = sr.L[sr.i], a = artsOf(r.n), b = r.w ? { src: ART[r.n], c: "wp" } : a.sp ? { src: a.sp, c: "sp" } : { src: bigArt(r.n).src, c: "po" };
+  const how = r.feat === false && sim.b === 1 ? `<span class="sr-c bad">Lost the 50/50</span>` : r.won ? `<span class="sr-c ok">Won the 50/50</span>` : "", el = r.w ? "" : elOf(r.n);
+  sr.t = Date.now();
+  const m = $("srModal"); m.style.setProperty("--ec", EL_COLOR[el] || "#ffd000");
+  $("srBody").innerHTML = `<div class="sr-fl"></div><img class="sr-im ${b.c}" src="${esc(b.src)}" alt="" draggable="false">
+    <div class="sr-t"><span class="sr-st">${STAR.repeat(5)}</span><b>${esc(r.n)}</b><span class="sr-cs">${el ? `<span class="sr-c el">${typeIcon(el) ? `<img src="${esc(typeIcon(el))}" alt="">` : ""}${esc(el)}</span>` : ""}<span class="sr-c">Pity ${r.pity}</span>${how}</span></div>
+    <div class="sr-go">${sr.L.length > 1 ? `<b>${sr.i + 1} / ${sr.L.length}</b>` : ""}Click to continue</div>`;
+}
+function srNext(all) {
+  const m = $("srModal"); if (m.hidden || m.classList.contains("closing") || Date.now() - sr.t < 350) return;   // a double click on Convene doesn't skip it
+  if (!all && sr.i < sr.L.length - 1) { sr.i++; srShow(); return; }
+  document.body.classList.remove("noscroll");
+  if ($("simStage")) { const y = scrollY; renderConv(false, true); window.scrollTo({ top: y, behavior: "instant" }); const b = $("exBody").querySelector(`[data-sp="${sr.k}"]`); if (b) b.focus({ preventScroll: true }); }
+  if (REDUCED) { m.hidden = true; return; }
+  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
+}
+$("srModal").addEventListener("click", () => srNext());
+document.addEventListener("keydown", e => {
+  if ($("srModal").hidden) return;
+  if (["Escape", "Enter", " ", "ArrowRight"].includes(e.key)) { if (!e.repeat) srNext(e.key === "Escape"); } else if (e.key !== "Tab") return;
+  e.preventDefault(); e.stopImmediatePropagation();
+}, true);
+window.addEventListener("hashchange", () => { if (!$("srModal").hidden) { $("srModal").hidden = true; document.body.classList.remove("noscroll"); } });
 function simReset() {
   const p = sim.from === "mine" ? pools.find(x => x.type === sim.b) : null;
   Object.assign(sim, { pity: p ? Math.min(HARD5 - 1, p.p5) : 0, p4: p ? Math.min(9, p.p4) : 0, guar: !!(p && sim.b === FEATURED_RES && p.guaranteed), n: 0, f5: 0, fw: 0, f4: 0, res: [], hist: [], dbl: 0, tens: 0, multi5: 0 });
@@ -11366,11 +11729,11 @@ function simPool() {
 function simOne(P) {
   sim.pity++; sim.p4++; sim.n++;
   if (Math.random() < rate5(sim.pity)) {
-    let n, feat = sim.b !== 3;
+    let n, feat = sim.b !== 3; const fair = sim.b === 1 && !sim.guar;
     if (sim.b === 1) { if (sim.guar || Math.random() < .5) { n = sim.feat || "Featured 5" + STAR; sim.guar = false; } else { n = pickOne(STANDARD_5); feat = false; sim.guar = true; } }
     else if (sim.b === 2) n = sim.feat || "Featured weapon";
     else n = pickOne(STANDARD_5);
-    const r = { n, q: 5, pity: sim.pity, feat, w: sim.b === 2, no: sim.n };
+    const r = { n, q: 5, pity: sim.pity, feat, won: fair && feat, w: sim.b === 2, no: sim.n };
     sim.f5++; if (feat || sim.b === 3) sim.fw++; sim.hist.push(r); sim.pity = 0; sim.p4 = 0;
     if (r.pity <= 10) achFlag("simLucky");
     return r;
@@ -11406,7 +11769,7 @@ function simPull(k) {
     if (k === 10) simTen(out, T);
   }
   store.set("wuwa.simTens", JSON.stringify(T));
-  renderConv(false, true);
+  renderConv(false, !srOpen(sim.res, String(k)));
 }
 function renderConv(fresh, reveal) {
   const box = $("exBody"), P = simPool();
@@ -11425,7 +11788,8 @@ function renderConv(fresh, reveal) {
     <div class="panel-head"><h2 class="hq">Convene Simulator${qi(help)}</h2>
       <div class="sim-opts">${csel('id="simB" aria-label="Banner"', SIM_B.map(([v, l]) => [String(v), l]), String(sim.b), { cls: "sim-dd" })}
         ${sim.b !== 3 && P.feats.length > 1 ? csel('id="simF" aria-label="Featured"', P.feats.map(n => [n, n]), sim.feat, { cls: "sim-dd", icon: v => ICONS[v] || resPic(v) }) : ""}
-        <div class="pills" id="simFrom">${[["mine", "Your pity"], ["fresh", "From 0"]].map(([v, l]) => `<button class="pill${sim.from === v ? " on" : ""}" data-sf="${v}">${l}</button>`).join("")}</div></div></div>
+        <div class="pills" id="simFrom">${[["mine", "Your pity"], ["fresh", "From 0"]].map(([v, l]) => `<button class="pill${sim.from === v ? " on" : ""}" data-sf="${v}">${l}</button>`).join("")}</div>
+        <button type="button" class="sw sr-sw" role="switch" aria-checked="${simShowOn()}" id="simShow" data-tip="Show each 5${STAR}'s art full screen before the cards"><i></i><span>5${STAR} art</span></button></div></div>
     <div class="sim-stage${reveal && best === 5 ? " gold" : reveal && best === 4 ? " purple" : ""}" id="simStage">
       ${sim.res.length ? `${sim.until ? `<p class="sim-sum">It took <b>${sim.until / 10}</b> ten-pull${sim.until === 10 ? "" : "s"} (${fmt(sim.until)} pulls, ${fmt(sim.until * 160)} Astrites). The 4${STAR} and 5${STAR} ones:</p>` : ""}
         ${reveal && sim.multi5 ? `<div class="sim-dbl" style="--d:${(260 + sim.res.length * 110 + 300) / 1000}s"><span>${STAR.repeat(sim.multi5)}</span>${MULTI_WORD[sim.multi5]} 5${STAR}!${sim.both ? `<small>Next 5${STAR} guaranteed</small>` : ""}</div>` : ""}
@@ -11449,8 +11813,9 @@ function renderConv(fresh, reveal) {
     const k = b.dataset.sp, y0 = b.getBoundingClientRect().top;
     if (k === "reset") { simReset(); renderConv(false); } else simPull(k === "until" ? k : +k);
     const nb = $("exBody").querySelector(`[data-sp="${k}"]`);
-    if (nb) { const dy = nb.getBoundingClientRect().top - y0; if (Math.abs(dy) > .5) window.scrollTo({ top: scrollY + dy, behavior: "instant" }); nb.focus({ preventScroll: true }); }
+    if (nb && $("srModal").hidden) { const dy = nb.getBoundingClientRect().top - y0; if (Math.abs(dy) > .5) window.scrollTo({ top: scrollY + dy, behavior: "instant" }); nb.focus({ preventScroll: true }); }
   });
+  $("simShow").onclick = () => { const on = !simShowOn(); store.set("wuwa.simShow", on ? "on" : "off"); $("simShow").setAttribute("aria-checked", on); };
   box.querySelectorAll("[data-sf]").forEach(b => b.onclick = () => { if (sim.from === b.dataset.sf) return; sim.from = b.dataset.sf; renderConv(false); });
 }
 $("exBody").addEventListener("change", e => {
@@ -12989,28 +13354,78 @@ $("cfModal").addEventListener("click", e => {
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("cfModal").hidden) { e.stopImmediatePropagation(); confirmEnd(false); } }, true);
 // Coming next: what's announced (the official notice) and teased for one version
 function openUpcoming(v) {
-  const LK = (DATA && DATA.leaks) || {}, st = verStart(v);
-  const ann = arr(DATA && DATA.official && DATA.official.upcoming).filter(x => x && x.name && x.version === v), annK = new Set(ann.map(x => nameKey(x.name)));
-  const L = [...ann.map(x => { const t = teaserOf(x.name); return { name: x.name, q: 5, el: t.el || tagEl(x.tag), wpn: t.wpn || tagWpn(x.tag), id: t.id, w: x.item === "weapon" }; }),
-    ...arr(LK.chars).filter(x => x && x.name && x.ver === v && !annK.has(nameKey(x.name)))];
-  if (!L.length) return;
-  const d = st ? Math.ceil((srvToMs(st + " 00:00") - Date.now()) / 864e5) : null;
+  const L = upcomingItems().filter(x => x.ver === v), big = L.filter(x => x.kind !== "tease" && x.res.length), tz = L.filter(x => x.kind === "tease");
+  if (!big.length && !tz.length) return;
   const go = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg>';
-  $("upHead").innerHTML = `Version ${esc(v)}${qi(ann.length ? "New 5-stars named in the official notice for this version. They don't all have to come on the first day: which banner runs when is announced later, and shows up in Coming next once the tracker has run after that." : "Teased for this version: none of them are on an official banner notice yet, so what's shown here (and the order they come in) can still change. The list is checked again every time the tracker runs.")}`;
-  $("upBody").innerHTML = `<p class="up-when">${st ? `Version starts <b>${esc(fmtSrv(st + " 00:00").replace(/, .*/, ""))}</b>${d > 0 ? DOT + "in " + d + " day" + (d === 1 ? "" : "s") : ""}` : "Release dates not out yet"}</p>
-    <div class="up-grid">${L.map(x => {
-      const pic = soonPic(x.name), wpn = String(x.wpn || "").replace(/^Pistol$/, "Pistols");
-      const ico = (k, wp) => { const p = typeIcon(k); return p ? `<img class="up-ico${wp ? " wp" : ""}" src="${esc(p)}" alt="">` : ""; };
-      return `<div class="up-card">
-        ${pic ? `<img class="up-pic${x.w ? " w" : ""}" src="${esc(pic)}" alt="">` : `<span class="up-pic${x.w ? " w" : ""}"></span>`}
-        <b class="up-name">${esc(x.name)}</b>
-        <span class="up-q">${x.q ? `<span style="color:var(--${x.q >= 5 ? "five" : "four"})">${x.q}${STAR}</span>` : !x.el && !wpn ? "Details not out yet" : ""}</span>
-        <span class="up-tags">${x.el ? `<span class="up-tag el" style="--ec:${EL_COLOR[x.el] || "var(--fg-50)"}">${ico(x.el) || `<i class="el-dot" style="background:var(--ec)"></i>`}${esc(x.el)}</span>` : ""}${wpn ? `<span class="up-tag">${ico(wpn, 1)}${esc(wpn)}</span>` : ""}</span>
-        ${x.id ? `<a class="g8-btn up-src" href="${esc(g8Url(x.id))}" target="_blank" rel="noopener"><img src="${G8_LOGO}" alt=""><span>More info</span>${go}</a>` : ""}
-      </div>`; }).join("")}</div>`;
+  const more = id => id ? `<a class="g8-btn up-src" href="${esc(g8Url(id))}" target="_blank" rel="noopener"><img src="${G8_LOGO}" alt=""><span>More info</span>${go}</a>` : "";
+  const st = verStart(v);
+  $("upModal").querySelector(".up-box").classList.toggle("many", !big.length && tz.some(x => x.res.length > 3));
+  $("upHead").innerHTML = `Version ${esc(v)}${qi(big.length ? UP_EXP : "Teased for this version: none of them are on an official banner notice yet, so what's shown here (and the order they come in) can still change. The list is checked again every time the tracker runs.")}`;
+  // someone new: their poster over their splash art, with their weapon and the reruns beside them
+  const panel = (x, n, k) => { const a = artsOf(n), i = upInfo(x, n), p = a.po || soonPic(n), w = x.wpn.find(y => upInfo(x, y).wpn === i.wpn) || x.wpn[k];
+    return `<div class="ux" style="--ec:${EL_COLOR[i.el] || "var(--primary)"}">${a.sp ? `<img class="ux-bg" src="${esc(a.sp)}" alt="">` : ""}
+      ${p ? `<${gvOk(n) ? `button type="button" ${gvAt(n)}` : "span"} class="ux-po"><img class="${a.po ? "" : "sq"}" src="${esc(p)}" alt=""></${gvOk(n) ? "button" : "span"}>` : ""}
+      <div class="ux-b"><span class="cnx-top">${x.phase ? "Phase " + (x.phase > 1 ? "II" : "I") : "New 5" + STAR}</span><b class="ux-n">${esc(n)}</b><span class="up-tags">${upTags(i)}</span>
+        <span class="cnx-d"><b>${esc(upDates(x))}</b><small>${x.start ? upIn(x.start) : ""}${x.exp && x.end ? (x.start ? DOT : "") + "expected" : ""}</small></span>
+        ${w ? `<span class="cnx-w">${upWpnPic(x, w)}<span><small>New weapon</small>${esc(w)}</span></span>` : ""}${upRe(x)}${more(i.id)}</div></div>`; };
+  const tile = (x, n) => { const a = artsOf(n), i = upInfo(x, n), p = a.po || soonPic(n);
+    return `<div class="up-card"><${gvOk(n) ? `button type="button" ${gvAt(n)}` : "span"} class="up-po">${p ? `<img class="${a.po ? "" : "sq"}" src="${esc(p)}" alt="">` : ""}</${gvOk(n) ? "button" : "span"}><b class="up-name">${esc(n)}</b>
+      ${i.el || i.wpn ? `<span class="up-tags">${upTags(i)}</span>` : `<span class="up-q">Details not out yet</span>`}${more(i.id)}</div>`; };
+  $("upBody").innerHTML = `<p class="up-when">${st ? `Version starts <b>${esc(upDay(st))}</b>${srvToMs(st + " 00:00") > Date.now() ? DOT + upIn(st) : ""}` : "Release dates not out yet"}</p>
+    ${big.length ? `<div class="ux-l">${big.map(x => x.res.map((n, k) => panel(x, n, k)).join("")).join("")}</div>` : ""}
+    ${tz.map(x => `<div class="up-grid">${x.res.map(n => tile(x, n)).join("")}</div>`).join("")}`;
   const m = $("upModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
-  popIn(m.querySelectorAll(".up-card"));
+  popIn(m.querySelectorAll(".up-card, .ux"));
 }
+// ---- the art viewer: a poster or splash art, as large as the window allows. Left and right go through everyone
+const gv = { n: "", k: "po", from: null };
+const gvOk = n => { const a = artsOf(n); return !!(a.po || a.sp); };
+const gvAt = (n, k) => `data-gv="${esc(n)}"${k ? ` data-gvk="${k}"` : ""} aria-label="See ${esc(n)}'s art large"`;
+const GV_IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg>';
+const gvBtn = n => `<button type="button" class="gv-b" ${gvAt(n, "sp")} data-tip="See their art large">${GV_IC}</button>`;
+const gvList = () => arr(DATA && DATA.arts).filter(a => a && (a.po || a.sp));
+function gvShow(dir) {
+  const a = artsOf(gv.n), k = a[gv.k] ? gv.k : a.po ? "po" : "sp", st = $("gvStage"), disp = nameListFix(a.name);
+  $("gvName").textContent = disp;
+  $("gvSw").innerHTML = a.po && a.sp ? segSw("gvSeg", [["po", "Poster"], ["sp", "Splash art"]], k, "data-gvs", "sm") : ""; segGo($("gvSw"));
+  const im = new Image(); im.alt = disp; im.className = "gv-im " + k + (REDUCED || dir === undefined ? "" : dir > 0 ? " gv-r" : dir < 0 ? " gv-l" : " gv-i"); im.draggable = false; im.src = a[k];
+  st.replaceChildren(im);
+  // the ones either side, so the arrows don't wait
+  const L = gvList(), i = L.findIndex(x => x.name === a.name);
+  [1, -1].forEach(d => { const b = L[(i + d + L.length) % L.length]; if (b) new Image().src = b[gv.k] || b.po || b.sp; });
+}
+const nameListFix = n => { const g = Object.keys(KITS).find(x => nameKey(x) === nameKey(n)); return g || n; };
+function gvOpen(n, k, from) {
+  if (!gvOk(n)) return;
+  gv.n = n; gv.k = k || "po"; gv.from = from || null;
+  const m = $("gvModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  gvShow(0); $("gvX").focus({ preventScroll: true });
+}
+function gvGo(d) { const L = gvList(), i = L.findIndex(x => nameKey(x.name) === nameKey(gv.n)); gv.n = L[(i + d + L.length) % L.length].name; gvShow(d); }
+function gvClose() {
+  const m = $("gvModal"); if (m.hidden || m.classList.contains("closing")) return;
+  if (!document.querySelector(".modal:not([hidden]):not(#gvModal)")) document.body.classList.remove("noscroll");
+  if (gv.from && gv.from.isConnected) gv.from.focus({ preventScroll: true });
+  if (REDUCED) { m.hidden = true; return; }
+  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
+}
+document.addEventListener("click", e => { const g = e.target.closest("[data-gv]"); if (g) { e.preventDefault(); gvOpen(g.dataset.gv, g.dataset.gvk, g); } });
+$("gvModal").addEventListener("click", e => {
+  const s = e.target.closest("[data-gvs]"), g = e.target.closest("[data-gvd]");
+  if (s) { if (gv.k !== s.dataset.gvs) { gv.k = s.dataset.gvs; gvShow(0); } }
+  else if (g) gvGo(+g.dataset.gvd);
+  else if (!e.target.closest(".gv-im, .gv-top")) gvClose();
+  else if (e.target.closest("[data-close]")) gvClose();
+});
+document.addEventListener("keydown", e => {
+  if ($("gvModal").hidden) return;
+  if (e.key === "Escape") { e.stopImmediatePropagation(); gvClose(); }
+  else if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); e.stopImmediatePropagation(); gvGo(e.key === "ArrowRight" ? 1 : -1); }
+  else if (e.key === "Tab") {   // keep the focus inside
+    const f = [...$("gvModal").querySelectorAll("button")].filter(x => x.offsetParent), i = f.indexOf(document.activeElement);
+    e.preventDefault(); e.stopImmediatePropagation(); if (f.length) f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
+  }
+}, true);
 function closeUpcoming() {
   const m = $("upModal");
   if (m.hidden || m.classList.contains("closing")) return;
@@ -13490,7 +13905,11 @@ async function olLoadCards() {
   } catch (e) { if (e.status === 404 || /profile_cards/.test(e.message || "")) ol.cardsOff = true; }
 }
 const PC_MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const pcNc = id => ((DATA && DATA.cards && DATA.cards.nc) || []).find(x => x[0] === +id);
+// splash art can be picked too: it's saved in the namecard field as a number the game doesn't use, worked out from the name
+const SP_NC = 80090000;
+const spId = n => { let x = 7; for (const c of nameKey(n)) x = (x * 31 + c.charCodeAt(0)) % 9973; return SP_NC + x; };
+const spList = () => arr(DATA && DATA.arts).filter(a => a && a.sp).map(a => [spId(a.name), a.name, a.sp, 1]);
+const pcNc = id => +id >= SP_NC ? spList().find(x => x[0] === +id) : ((DATA && DATA.cards && DATA.cards.nc) || []).find(x => x[0] === +id);
 const pcTt = id => ((DATA && DATA.cards && DATA.cards.tt) || []).find(x => x[0] === +id);
 // a title as the game draws it: its background, decorations, character and text on a 380 x 64 card, scaled
 function titleHtml(id, w) {
@@ -13560,7 +13979,7 @@ function pcWho(id) {
   return ((ol.fr && ol.fr.friends) || []).find(p => p.id === id) || null;
 }
 const pcMine = () => ol.me && pc.id === ol.me.id;
-const pcArt = n => { const a = ART[n] || (/^Rover/.test(n) ? ART["Female Rover"] || ART["Male Rover"] : ""); return a ? (DATA.thumbs && DATA.thumbs[a]) || a : resPic(n); };
+const pcArt = n => { const po = artsOf(n).po; if (po) return po; const a = ART[n] || (/^Rover/.test(n) ? ART["Female Rover"] || ART["Male Rover"] : ""); return a ? (DATA.thumbs && DATA.thumbs[a]) || a : resPic(n); };
 const pcUidNow = () => { const p = profCur(); return (p && p.uid) || (DATA && DATA.player) || ""; };
 function pcTop(id) {
   const mine = ol.me && id === ol.me.id, of = x => mine ? !x.who : x.who && x.who.id === id;
@@ -13578,12 +13997,12 @@ function pcViewHtml() {
   if (p.since) meta.push(`<span class="pc-chip">${FR_IC.ppl}<small>Friends since</small><b>${esc(new Date(p.since).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }))}</b></span>`);
   const T = pcTop(p.id), U = x => `<span class="pc-pct" style="color:${x.grade ? x.grade[1] : x.g[1]}">${gPct(x.grade ? x.use : x.g[2])}<small>%</small></span>`;
   const sec = (h, body, empty) => `<section class="pc-sec"><h3>${h}</h3>${body || `<div class="pc-none">${empty}</div>`}</section>`;
-  const favH = favs.length ? `<div class="pc-favs">${favs.map(n => { const s = pcArt(n); return `<div class="pc-fav">${s ? `<img src="${esc(s)}" alt="" loading="lazy">` : ""}<span>${esc(n)}</span></div>`; }).join("")}</div>` : "";
+  const favH = favs.length ? `<div class="pc-favs">${favs.map(n => { const s = pcArt(n); const g = gvOk(n); return `<${g ? `button type="button" ${gvAt(n)}` : "div"} class="pc-fav">${s ? `<img${artsOf(n).po ? ' class="po"' : ""} src="${esc(s)}" alt="" loading="lazy">` : ""}<span>${esc(n)}</span></${g ? "button" : "div"}>`; }).join("")}</div>` : "";
   const bH = T.B.length ? `<div class="pc-tops">${T.B.map(x => `<div class="pc-top">${avatar(avName(x.I), x.I.q)}<span class="pc-tn"><b>${esc(x.I.name)}</b>${gradePill(x.grade)}</span>${U(x)}</div>`).join("")}</div>` : "";
   const eH = T.E.length ? `<div class="pc-tops">${T.E.map(x => { const xi = echoByName(x.q.echo);
       return `<div class="pc-top"><span class="pc-ec">${xi && xi.i ? `<img src="${esc(xi.i)}" alt="">` : ""}</span><span class="pc-tn"><b>${esc(xi ? xi.n : "Cost " + x.q.cost + " echo")}</b><small>on ${esc(x.I.name)}</small></span>${gradePill(x.g)}${U(x)}</div>`; }).join("")}</div>` : "";
   const none = mine ? "Fill in echoes on your builds" : (olFb.busy ? "Loading their builds\u2026" : "No builds shared yet");
-  return `<div class="pc-hero${nc ? "" : " plain"}">${nc ? `<img class="pc-nc" src="${esc(nc[2])}" alt="">` : ""}
+  return `<div class="pc-hero${nc ? nc[3] ? " sp" : "" : " plain"}">${nc ? `<img class="pc-nc" style="${nc[3] ? spF(nc[1]) : ""}" src="${esc(nc[2])}" alt="">` : ""}
       ${mine && !ol.cardsOff ? `<button class="pc-hedit" type="button" data-pc="edit">${PC_IC.pen}Edit card</button>` : ""}
       <div class="pc-id">${avatar(p.avatar && ICONS[p.avatar] ? p.avatar : olName(p), "", { nohc: true })}
         <div class="pc-nm"><b>${esc(olName(p))}</b><small>${esc(olAt(p))}</small>${c.title ? titleHtml(c.title, 320) : ""}</div></div></div>
@@ -13597,10 +14016,13 @@ function pcEditHtml() {
   const own = [...ownedRes().values()].map(x => x.name).filter(n => ICONS[n] || resPic(n)).sort((a, b) => a.localeCompare(b));
   const favSel = i => csel(`data-pcf="fav${i}" aria-label="Favourite ${i + 1}"`, [["", "None"], ...own.map(n => [n, n])], f.favs[i] || "", { search: true, icon: v => v ? resPic(v) : "" });
   const [bm, bd] = (f.bday || "-").split("-"), days = new Date(2024, +bm || 1, 0).getDate();
-  const uid = pcUidNow();
+  const uid = pcUidNow(), spOn = pc.bgTab ? pc.bgTab === "sp" : +f.namecard >= SP_NC;
+  // splash art: your favourites first, then the resonators you have, then everyone else
+  const spRank = n => { const i = f.favs.findIndex(x => x && nameKey(x) === nameKey(n)); return i >= 0 ? i : own.some(x => nameKey(x) === nameKey(n)) ? 5 : 9; };
+  const BG = spOn ? spList().sort((a, b) => spRank(a[1]) - spRank(b[1]) || a[1].localeCompare(b[1])) : NC;
   return `<div class="pc-ed">
-    <div class="field"><span class="hq">Namecard${qi("The picture at the top of your card, from the game's namecards.")}</span>
-      ${NC.length ? "" : `<div class="pc-none">Run the app once more to get the namecards and titles</div>`}<div class="pc-ncs"${NC.length ? "" : " hidden"}>${[["", ""]].concat(NC).map(x => `<button type="button" class="pc-nco${String(f.namecard || "") === String(x[0]) ? " on" : ""}" data-pc="nc" data-v="${x[0]}" ${x[1] ? `data-tip="${esc(x[1])}"` : ""}>${x[2] ? `<img src="${esc(x[2])}" alt="" loading="lazy">` : "<span>None</span>"}</button>`).join("")}</div></div>
+    <div class="field"><span class="pc-bgh"><span class="hq">Background${qi("The picture at the top of your card: one of the game's namecards, or a resonator's splash art (your favourites come first).")}</span>${segSw("pcBg", [["nc", "Namecards"], ["sp", "Splash art"]], spOn ? "sp" : "nc", "data-pcbg", "sm")}</span>
+      ${NC.length || spOn ? "" : `<div class="pc-none">Run the app once more to get the namecards and titles</div>`}<div class="pc-ncs${spOn ? " sp" : ""}"${BG.length ? "" : " hidden"}>${[["", ""]].concat(BG).map(x => `<button type="button" class="pc-nco${String(f.namecard || "") === String(x[0]) ? " on" : ""}" data-pc="nc" data-v="${x[0]}" ${x[1] ? `data-tip="${esc(x[1])}"` : ""}>${x[2] ? `<img style="${x[3] ? spF(x[1]) : ""}" src="${esc(x[2])}" alt="" loading="lazy">` : "<span>None</span>"}</button>`).join("")}</div></div>
     <div class="field"><span class="hq">Title${qi("Shown under your name, like in the game.")}</span>
       <div class="pc-tts"${TT.length ? "" : " hidden"}><button type="button" class="pc-tto${!f.title ? " on" : ""}" data-pc="tt" data-v=""><span>None</span></button>${TT.map(t => `<button type="button" class="pc-tto${+f.title === t[0] ? " on" : ""}" data-pc="tt" data-v="${t[0]}">${titleHtml(t[0], 190)}</button>`).join("")}</div></div>
     <div class="field"><span>Favourite resonators</span><div class="pc-fsel">${[0, 1, 2].map(favSel).join("")}</div></div>
@@ -13622,13 +14044,13 @@ function renderPc(first) {
   body.innerHTML = ed ? pcEditHtml() : pcViewHtml();
   m.querySelector(".modal-box").classList.toggle("pc-wide", ed);
   if (renderPc.ed !== ed || first) { m.querySelector(".modal-box").scrollTop = 0; body.scrollTop = 0; } renderPc.ed = ed;
-  ttTint(body);
+  ttTint(body); segGo(body);
   if (first) popIn(body.children); else playMotion(body, mo);
 }
 function pcRedraw() { if (!$("pcModal").hidden && !pc.edit) renderPc(); }
 function openPc(id) {
   if (!id) return;
-  pc.id = id; pc.edit = false; pc.f = null;
+  pc.id = id; pc.edit = false; pc.f = null; pc.bgTab = "";
   const m = $("pcModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
   renderPc(true);
   if (!(ol.me && id === ol.me.id)) olFbWant("all");   // their builds, for the top builds and echoes
@@ -13654,10 +14076,12 @@ async function pcSave() {
 }
 $("pcModal").addEventListener("click", e => {
   if (e.target === $("pcModal") || e.target.closest("[data-close]")) { closePc(); return; }
+  const bg = e.target.closest("[data-pcbg]");
+  if (bg && pc.f) { if (pc.bgTab !== bg.dataset.pcbg) { pc.bgTab = bg.dataset.pcbg; renderPc(); popIn([...$("pcBody").querySelectorAll(".pc-nco")].slice(0, 12)); } return; }
   const b = e.target.closest("[data-pc]"); if (!b) return;
   const a = b.dataset.pc;
   if (a === "copy") { if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.v).then(() => undoBar("UID copied", null)); return; }
-  if (a === "edit") { const c = ol.cards[ol.me.id] || {}; pc.f = { namecard: c.namecard || "", title: c.title || "", favs: (c.favs || []).slice(0, 3), bday: c.bday || "", uid: !!c.uid }; pc.edit = true; renderPc(); return; }
+  if (a === "edit") { const c = ol.cards[ol.me.id] || {}; pc.f = { namecard: c.namecard || "", title: c.title || "", favs: (c.favs || []).slice(0, 3), bday: c.bday || "", uid: !!c.uid }; pc.edit = true; pc.bgTab = ""; renderPc(); return; }
   if (!pc.f) return;
   if (a === "cancel") { pc.edit = false; pc.f = null; renderPc(); }
   else if (a === "save") { if (!pc.saving) pcSave(); }
@@ -13675,7 +14099,7 @@ $("pcModal").addEventListener("change", e => {
   if (k === "bm") { const max = v ? new Date(2024, +v, 0).getDate() : 31; pc.f.bday = v ? v + "-" + (d && +d <= max ? d : "01") : ""; renderPc(); }
   if (k === "bd") pc.f.bday = (m || "01") + "-" + v;
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("pcModal").hidden && !document.querySelector("#pcModal .dd.open")) { e.stopImmediatePropagation(); closePc(); } }, true);
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("pcModal").hidden && $("gvModal").hidden && !document.querySelector("#pcModal .dd.open")) { e.stopImmediatePropagation(); closePc(); } }, true);
 // a friend's name or picture anywhere (Friends list, Leaderboard) opens their card
 document.addEventListener("click", e => {
   const t = e.target.closest("[data-pcid]"); if (!t || !ol.me) return;
