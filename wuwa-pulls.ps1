@@ -29,7 +29,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.5.7"
+$AppVersion = "1.5.8"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -4648,13 +4648,15 @@ $ReportTemplate = @'
   .bg-on .av{--s:18px}
   .bd-slot.bg-add{border-style:dashed;background:transparent}
   .bd-slot.bg-add:hover{border-color:var(--primary)}
-  .bg-fits{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
-  .bg-fr{display:flex;flex-direction:column;align-items:flex-start;gap:3px}
-  .bg-vs{display:inline-flex;align-items:center;gap:5px;padding-left:38px;font-size:12.5px;color:var(--fg-75)}
+  .bg-fits{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:6px 10px}
+  .bg-fr{display:grid;grid-template-columns:subgrid;grid-column:1/-1;align-items:center;padding:8px 14px 8px 10px;border-radius:12px;background:color-mix(in oklab,var(--fg) 5%,transparent);font-size:13.5px;transition:opacity .2s}
+  .bg-fr .av{--s:34px} .bg-fr.off{opacity:.5;cursor:help}
+  .bg-fr > .sim-grade,.bg-fr > small{justify-self:end} .bg-fr > small{font-size:13px;font-weight:700;color:var(--fg-75);font-variant-numeric:tabular-nums}
+  .bg-fm{display:flex;flex-direction:column;gap:1px;min-width:0;line-height:18px}
+  .bg-vs{display:flex;align-items:flex-start;gap:5px;font-size:12.5px;line-height:17px;color:var(--fg-75)}
   .bg-vs b{font-weight:700;color:var(--fg)}
   .bg-vs.up{color:var(--good-t,var(--good))} .bg-vs.up b{color:inherit}
-  .bg-vs.keep{color:var(--fg-50)}
-  .bg-vs svg{width:14px;height:14px;flex:none;margin-left:-19px}
+  .bg-vs svg{width:14px;height:14px;flex:none;margin-top:1px}
   .bd-slot .dupw{position:absolute;right:-3px;top:-3px;width:20px;height:20px;border-radius:50%;background:var(--mid);color:var(--card);font-style:normal;
                  font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px var(--card)}
   .bd-slot .dupw.in{animation:dupIn .45s cubic-bezier(.3,1.6,.5,1)}
@@ -4681,10 +4683,6 @@ $ReportTemplate = @'
   .bg-dup.in{animation:rise .35s var(--ease)}
   @keyframes dupIn{from{transform:scale(0)}}
   @media (prefers-reduced-motion:reduce){.bd-slot .dupw.in,.bg-dup.in{animation:none}}
-  .bg-fit{display:inline-flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;border-radius:99px;background:color-mix(in oklab,var(--fg) 5%,transparent);font-size:13px;transition:opacity .2s}
-  .bg-fit .av{--s:26px}
-  .bg-fit small{font-size:11.5px;font-weight:700;color:var(--fg-75);font-variant-numeric:tabular-nums}
-  .bg-fit.off{opacity:.45;cursor:help}
   .sf-bag,.td-bag{display:flex;align-items:center;justify-content:center;flex:none;border-radius:50%;background:color-mix(in oklab,var(--primary) 16%,transparent);color:var(--primary)}
   .sf-bag{width:40px;height:40px} .sf-bag svg{width:20px;height:20px}
   .td-bag{width:20px;height:20px} .td-bag svg{width:13px;height:13px}
@@ -5048,11 +5046,11 @@ $ReportTemplate = @'
   .hn-chance:hover{transform:translateY(-2px);box-shadow:var(--hl-lg)}
   .hn-chance .v{font-size:28px;line-height:34px;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
   .hn-chance .td-go{margin-left:auto}
-  .hn-meta{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:14px;font-size:12.5px;line-height:18px;color:var(--fg-75)}
-  .hn-meta b{color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums}
-  .hn-meta > span{display:inline-flex;align-items:center;gap:5px}
-  .hn-meta svg{flex:none;margin-right:1px;opacity:.85}
-  .hn-meta .it{width:18px;height:18px;margin:0 1px 0 0}
+  .hn-sub{margin-top:10px;gap:14px} .hn-sub .hn-cm{flex:1}
+  .hn-subp{display:grid;place-items:center;flex:none;width:52px;height:52px;border-radius:12px;background:color-mix(in oklab,var(--primary) 14%,transparent);color:var(--primary)} .hn-subp img{width:46px;height:46px;object-fit:contain}
+  .hn-cm .hn-subb{display:block;height:6px;margin-top:6px;border-radius:99px;background:var(--fg-10);overflow:hidden} .hn-subb i{display:block;height:100%;border-radius:99px;background:var(--primary);transition:width .5s var(--ease)}
+  .hn-subd{flex:none;display:flex;flex-direction:column;align-items:center;min-width:58px;line-height:1.1} .hn-subd b{font-size:28px;line-height:30px;font-weight:800;font-variant-numeric:tabular-nums} .hn-subd small{font-size:12px;font-weight:600;color:var(--fg-75);white-space:nowrap}
+  .hn-sub.low .hn-subd b{color:var(--mid-t)} .hn-sub.low .hn-subb i{background:var(--mid-t)} .hn-sub.low{box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--mid) 45%,transparent)}
   .hn-none{font-size:13px;line-height:20px;color:var(--fg-75);padding:12px 14px;border-radius:12px;border:1px dashed var(--accent)}
   .td{grid-template-columns:36px minmax(0,1fr) auto;gap:12px}
   .td-ic{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;overflow:hidden;color:var(--primary);background:color-mix(in oklab,var(--primary) 15%,transparent)}
@@ -6526,6 +6524,9 @@ function rcList() {
 const rcUnclaimed = () => rcList().filter(x => !rcUsed.has(x.c)).reduce((a, x) => a + x.ast, 0);
 const COPY_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
 const TICK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+// is this box already showing that HTML? Compares with what was set, since the browser rewrites innerHTML (entities, svg tags)
+const sameH = (box, html) => box._h === html && !!box.firstChild;
+const setH = (box, html) => { box.innerHTML = html; box._h = html; };
 function renderCodes() {
   const box = $("rcPanel"); if (!box) return;
   const L = rcList(), left = rcUnclaimed(), open = L.filter(x => !rcUsed.has(x.c)).length;
@@ -6539,7 +6540,7 @@ function renderCodes() {
       <div class="rc-rew">${rew(x)}</div>
       <button type="button" class="sw" role="switch" aria-checked="${used}" data-code="${esc(x.c)}"><i></i><span>Used</span></button></div>`; }).join("")}</div>`
       : `<p class="note" style="margin:0">No codes are active right now. New ones usually come with the livestream before each version update.</p>`}`;
-  if (box.innerHTML !== html) { const fresh = !box.dataset.on; box.innerHTML = html; box.dataset.on = "1"; if (fresh) popIn(box.querySelectorAll(".rc-row")); }
+  if (!sameH(box, html)) { const fresh = !box.dataset.on; setH(box, html); box.dataset.on = "1"; if (fresh) popIn(box.querySelectorAll(".rc-row")); }
 }
 document.addEventListener("click", e => {
   const cp = e.target.closest("#rcPanel [data-copy]");
@@ -6625,9 +6626,9 @@ function renderCompare() {
     ${rows.length ? `${sum ? `<p class="cm-sum nx-sum">${sum}</p>` : ""}<div class="nx-list">${dd.map(row).join("")}</div>
       ${sp.length ? `<h3 class="pn-h nx-h">Supports<small>what the copy does for the team</small></h3><div class="nx-list">${sp.map(row).join("")}</div>` : ""}`
       : `<p class="note" style="margin:0">None of your limited 5${STAR} resonators has damage numbers yet, or they're all at S6.</p>`}`;
-  if (box.innerHTML === html) return;
+  if (sameH(box, html)) return;
   const fresh = !box.dataset.on, m = snapMotion(box);
-  box.innerHTML = html; box.dataset.on = "1";
+  setH(box, html); box.dataset.on = "1";
   if (fresh) popIn(box.querySelectorAll(".nx-row")); else playMotion(box, m);
 }
 const AG_TIDE = 8, AG_WAVEBAND = 360;   // Afterglow Coral store prices
@@ -8506,7 +8507,7 @@ function renderBag() {
     if (d > .01) return up(`Better than their ${wn} (${gp})`);
     return d < -.01 ? `<span class="bg-vs keep"><span>Their ${wn} is better${echoLv(e) < lv ? ` while this one is +${echoLv(e)}` : ""} (${gp})</span></span>` : `<span class="bg-vs"><span>About the same as their ${wn} (${gp})</span></span>`;
   };
-  const fits = F[n].filter(y => y.set).slice(0, 6).map(y => `<div class="bg-fr"><span class="bg-fit${y.ok ? "" : " off"}"${y.ok ? "" : ` data-tip="${esc(`${STAT_LABEL[e.main] || "Its main stat"} isn't a main stat recommended for ${y.x.I.name} on a ${e.cost}-cost echo.`)}"`}>${avatar(avName(y.x.I), y.x.I.q)}<b>${esc(y.x.I.name)}</b>${gradePill(gradeOf(y.s))}<small>${gPct(y.s)}%</small></span>${vsWorn(y)}</div>`).join("");
+  const fits = F[n].filter(y => y.set).slice(0, 6).map(y => `<div class="bg-fr${y.ok ? "" : " off"}"${y.ok ? "" : ` data-tip="${esc(`${STAT_LABEL[e.main] || "Its main stat"} isn't a main stat recommended for ${y.x.I.name} on a ${e.cost}-cost echo.`)}"`}>${avatar(avName(y.x.I), y.x.I.q)}<span class="bg-fm"><b>${esc(y.x.I.name)}</b>${vsWorn(y)}</span>${gradePill(gradeOf(y.s))}<small>${gPct(y.s)}%</small></div>`).join("");
   const D = bagDups(n);
   box.innerHTML = head + `<div class="bd-slots">${slots}</div>
     ${D.length ? `<p class="note warn bg-dup" style="margin:0 0 12px">${esc(dupText(D, x))}</p>` : ""}
@@ -10092,8 +10093,8 @@ function renderAdvice() {
     : [st.skLeft ? plural(st.skLeft, "skill") + " to level" : "", st.nodes ? plural(st.nodes, "node") + " locked" : ""].filter(Boolean).join(", "), !st.skills && !!skillHtml));
   const chkHtml = chk.length > 1 ? `<div class="adv-chk">${chk.join("")}</div>` : "";
   const html = head + (P.real ? "" : `<p class="note" style="margin:-16px 0 16px">Worked out from the card's weapon and echoes. Type ${name}'s stats into Stats above for exact numbers.</p>`) + chkHtml + lvHtml + echoHtml + (st.sets ? "" : setHtml) + (st.wpn ? "" : weaponHtml) + (st.skills ? "" : skillHtml);
-  if (box.dataset.k !== key) { box.dataset.k = key; box.innerHTML = html; popIn(box.querySelectorAll(".adv-ck, .adv-echo, .ss-row, .wl-row, .sk-row")); }
-  else if (box.innerHTML !== html) { box.innerHTML = html; playMotion(box, mE); }
+  if (box.dataset.k !== key) { box.dataset.k = key; setH(box, html); popIn(box.querySelectorAll(".adv-ck, .adv-echo, .ss-row, .wl-row, .sk-row")); }
+  else if (!sameH(box, html)) { setH(box, html); playMotion(box, mE); }
 }
 function renderBuild() {
   if (!DATA) return;   // drawn again once data.js has loaded
@@ -10844,15 +10845,20 @@ function homeNow(C) {
   };
   const cls = C.chance >= .9 ? "t-good" : C.chance >= .5 ? "t-mid" : "t-bad";
   const what = goalLabel(C.W, C.goal) + (C.W ? " featured weapon" : C.goal > 1 ? " featured resonator" : "");
-  const meta = [];   // the daily and weekly resets are in the top bar already
   const subPic = ((DATA && DATA.items) || {}).sub;
-  if (plan.subEnd) meta.push(`${subPic ? `<i class="it"><img src="${esc(subPic)}" alt=""></i>` : hmSvg(HM_P.moon, 13)}Lunite Subscription <b>${C.subLeft ? C.subLeft + " day" + (C.subLeft === 1 ? "" : "s") + " left" : "ended"}</b>`);
+  // the Lunite Subscription: days left out of 30, and when it ends or renews; opens the Inventory, where it's set
+  const sL = C.subLeft, sDay = plan.subEnd ? new Date(plan.subEnd).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "";
+  const sub = !plan.subEnd ? "" : `<a class="hn-chance hn-sub${sL && sL > 3 || sL && plan.renew ? "" : " low"}" href="#collection/inv">
+      <span class="hn-subp">${subPic ? `<img src="${esc(subPic)}" alt="">` : hmSvg(HM_P.moon, 24)}</span>
+      <span class="hn-cm"><b>Lunite Subscription</b><span>${sL ? (plan.renew ? "Renews " : "Ends ") + sDay + DOT + "90 Astrites a day" : "Ended " + sDay + DOT + "set the days again after renewing"}</span>
+        <span class="hn-subb" aria-hidden="true"><i style="width:${Math.min(100, sL / 30 * 100).toFixed(1)}%"></i></span></span>
+      <span class="hn-subd">${sL ? `<b>${sL}</b><small>day${sL === 1 ? "" : "s"} left</small>` : "<b>Ended</b>"}</span></a>`;
   return `<div class="panel-head"><h2>Right now</h2></div>
     ${rows.length ? `<div class="hb-g">${rows.map(ban).join("")}</div>` : `<p class="note" style="margin:0">The banners on now show up once the tracker has run while online.</p>`}
     <a class="hn-chance" href="#planner"><span class="v ${cls}">${planPct(C.chance)}</span>
       <span class="hn-cm"><b>Chance for ${esc(what)}</b><span>with the ${fmt(C.have)} pulls you'll have${C.D ? " in " + C.D + " day" + (C.D === 1 ? "" : "s") : ""}</span></span>
       <span class="td-go">${hmSvg(HM_P.go, 16)}</span></a>
-    ${meta.length ? `<div class="hn-meta">${meta.map(m => `<span>${m}</span>`).join("")}</div>` : ""}
+    ${sub}
     <h3 class="hm-sec hq">Coming next${qi("Banners that are announced but haven't started, then characters teased for later versions. New banners are usually announced a few days before the current ones end, and show up here once the tracker has run after that.")}</h3>
     ${homeUpcoming(C)}`;
 }
@@ -13115,9 +13121,9 @@ function diskShow(state, msg) {
   }
   if (disk.msg && state !== "err") tip = disk.msg + "\n\n" + tip;
   const html = `<button class="disk ${cls}" id="diskBtn" data-tip="${esc(tip)}">${ico}<span>${label}</span></button>`;
-  if (box.innerHTML !== html) {
+  if (!sameH(box, html)) {
     const was = box.firstElementChild && box.firstElementChild.className;
-    box.innerHTML = html;
+    setH(box, html);
     if (was && was !== `disk ${cls}`) replayClass(box.firstElementChild, "flip");
   }
   homeWelcomeSync();
@@ -13150,7 +13156,9 @@ function renderProfBox() {
   const head = `<li class="dd-head">${me ? olBadge(me) : `<span class="prof-av">${esc((cp ? profLabel(cp) : "?").slice(0, 1).toUpperCase())}</span>`}<span><b>${esc(me ? olName(me) : cp ? profLabel(cp) : "")}</b><small>${esc(me ? olAt(me) : uid ? "UID " + uid : "Not signed in")}</small></span></li>`;
   let html = csel('id="prof" title="Profile"', opts, P.cur, { cls: "srv-dd prof-dd" + (me ? " has-av" : "") + (P.list.length > 1 ? " multi" : ""), lead: me ? olBadge(me) : "", head });
   if (P.list.length < 2) html = html.replace(`<li data-v="${esc(P.cur)}" class="sel">`, `<li data-v="${esc(P.cur)}" class="sel gone">`);
-  if ($("profBox").innerHTML !== html && !$("profBox").querySelector(".dd.open")) $("profBox").innerHTML = html;
+  // redrawn only when it changed, so the picture doesn't blink
+  const bx = $("profBox");
+  if (!sameH(bx, html) && !bx.querySelector(".dd.open")) setH(bx, html);
   navDot.fr = nNew; navDots();
 }
 $("profBox").addEventListener("change", e => {
