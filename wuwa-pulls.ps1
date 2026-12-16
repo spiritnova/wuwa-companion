@@ -29,7 +29,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.5.9"
+$AppVersion = "1.5.10"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -1989,19 +1989,6 @@ function Write-ImageData([string]$outDir, $extra) {
     }
 }
 
-# the splash art a Wrapped picture can show: each year's most pulled 5-star resonator of every account (all of them on a tie)
-function Get-WrapArt($accounts, $arts) {
-    $sp = @{}; foreach ($a in @($arts)) { if ($a -and $a.sp) { $sp[([string]$a.name -replace '\W', '').ToLower()] = $a.sp } }
-    $out = @()
-    foreach ($ac in @($accounts.Values)) {
-        $fives = @($ac.pools | ForEach-Object { $_.records } | Where-Object { $_ -and $_.q -eq 5 -and $_.k -match 'resonator' })
-        foreach ($y in @($fives | Group-Object { ([string]$_.t).Substring(0, 4) })) {
-            $g = @($y.Group | Group-Object n | Sort-Object Count -Descending)
-            $out += @($g | Where-Object { $_.Count -eq $g[0].Count } | ForEach-Object { $sp[([string]$_.Name -replace '\W', '').ToLower()] })
-        }
-    }
-    return @($out | Where-Object { $_ } | Select-Object -Unique)
-}
 function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh) {
     $imgs = Get-CachedImages $outDir
     $sonata = Get-SonataIcons $outDir -CacheOnly
@@ -2074,7 +2061,7 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
         $accounts[$hf.BaseName] = [pscustomobject]@{ pools = (& $mkPools $h); updated = $hf.LastWriteTime.ToString("yyyy-MM-dd HH:mm") }
     }
     if ($player -and -not $accounts.Contains([string]$player)) { $accounts[[string]$player] = [pscustomobject]@{ pools = (& $mkPools $history); updated = (Get-Date -Format "yyyy-MM-dd HH:mm") } }
-    try { Write-ImageData $outDir @(Get-WrapArt $accounts $arts) } catch { Write-Host "Build card pictures skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
+    try { Write-ImageData $outDir @($arts | ForEach-Object { $_.sp }) } catch { Write-Host "Build card pictures skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
     $thumbs = @{}
     try { $thumbs = Write-Thumbs $outDir $imgs.art } catch { Write-Host "Portrait thumbnails skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
     $stamp = [string](Get-Date).Ticks
@@ -2546,7 +2533,7 @@ $ReportTemplate = @'
   #tip.hc:has(.hc-band){width:312px;max-width:312px;padding:0;overflow:hidden;border-radius:14px}
   .hc-band{position:relative;isolation:isolate;display:flex;align-items:flex-end;gap:10px;height:128px;box-sizing:border-box;padding:12px 14px;background:linear-gradient(100deg,color-mix(in oklab,var(--ec) 20%,#121218),color-mix(in oklab,var(--ec) 40%,#15151c))}
   .hc-art{position:absolute;inset:0 0 0 auto;width:62%;z-index:-1;--mk:linear-gradient(90deg,transparent,rgba(0,0,0,.55) 30%,#000 58%);-webkit-mask-image:var(--mk);mask-image:var(--mk)}
-  .hc-art img{width:100%;height:100%;object-fit:cover;object-position:50% 17%} .hc-art.pt img{object-position:50% 6%} .hc-art.sq img{object-position:50% 30%}
+  .hc-art img{width:100%;height:100%;object-fit:cover;object-position:50% 17%} .hc-art.pt{--mk:none} .hc-art.pt img{object-position:50% 14%} .hc-art.sq img{object-position:50% 30%}
   .hc-art.wp{width:46%;--mk:none} .hc-art.wp img{object-fit:contain;object-position:50% 50%;padding:8px;box-sizing:border-box;filter:drop-shadow(0 4px 14px rgba(0,0,0,.5))}
   .hc-band::after{content:"";position:absolute;inset:40% 0 0;z-index:-1;background:linear-gradient(transparent,rgba(14,14,19,.72))}
   .hc-band .hc-id{flex:1;gap:2px;text-shadow:0 1px 6px rgba(10,10,14,.9)} .hc-band .hc-id b{font-size:17px;line-height:21px;white-space:normal;text-wrap:balance}
@@ -2922,6 +2909,7 @@ $ReportTemplate = @'
 
   /* ---------- cards */
   .panel{background:var(--card);border-radius:var(--r);box-shadow:var(--hl);padding:24px;transition:box-shadow .2s}
+  :where(.art-bg .view) .panel{background:color-mix(in srgb,var(--card) 80%,transparent)} :where(.art-bg .view) .panel .panel{background:var(--card)}
   .panel:hover{box-shadow:var(--hl-lg)}
   .panel h2{margin:0;font-size:20px;line-height:28px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .panel-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;min-height:28px;margin-bottom:32px}
@@ -3071,6 +3059,8 @@ $ReportTemplate = @'
   .dd.up .dd-menu{top:auto;bottom:calc(100% + 6px);transform-origin:bottom center;transform:translateY(6px) scale(.98)}
   #histPool .dd-menu{left:auto;right:0}
   .dd.open .dd-menu{opacity:1;transform:none;pointer-events:auto}
+  /* a closed list is only see-through: without a height it can't add empty scrolling below a window or page (it collapses once it has faded out) */
+  .dd:not(.open) .dd-menu{max-height:0 !important;padding-block:0;transition:opacity .16s var(--ease),transform .22s var(--ease),max-height 0s .22s,padding 0s .22s}
   .dd-menu li{padding:6px 8px;border-radius:4px;cursor:pointer;white-space:nowrap;font-size:14px;color:var(--fg-75);
               display:flex;align-items:center;justify-content:space-between;gap:16px}
   .dd-menu li:hover{background:var(--accent);color:var(--fg)}
@@ -3546,8 +3536,8 @@ $ReportTemplate = @'
   .pc-hero{position:relative;aspect-ratio:3/1;border-radius:14px;overflow:hidden;background:linear-gradient(135deg,oklch(32% .05 260),oklch(22% .03 260))}
   .pc-hero.plain{aspect-ratio:auto;height:150px}
   .pc-nc{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 30%;animation:pcIn .6s var(--ease) both}
-  .pc-bgh{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-  .pc-ncs.sp .pc-nco{background:#17171d} .pc-ncs.sp .pc-nco img{position:absolute}
+  .pc-bgh{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap} .pc-bgh .seg-b{height:32px;padding:0 18px}
+  .pc-ncs.sp .pc-nco:has(img){background:#17171d} .pc-ncs.sp .pc-nco img{position:absolute} .pc-ncs.sp .pc-nco:has(img)::before{content:"";display:block;padding-top:49.45%}   /* the picture itself takes no room, so this gives the tile its height */
   .pc-hero::after{content:"";position:absolute;inset:0;background:linear-gradient(to top,rgb(0 0 0 / .78),rgb(0 0 0 / .25) 45%,transparent 70%);pointer-events:none}
   .pc-id{position:absolute;left:16px;right:16px;bottom:12px;z-index:1;display:flex;align-items:flex-end;gap:14px;min-width:0}
   .pc-id .av{--s:68px;flex:none;border-radius:50%;box-shadow:0 0 0 3px rgb(255 255 255 / .85),0 6px 18px rgb(0 0 0 / .45)}
@@ -3564,11 +3554,11 @@ $ReportTemplate = @'
   .pc-copy:hover{background:var(--accent);color:var(--fg)} .pc-copy svg{width:14px;height:14px}
   .pc-sec h3{margin:14px 0 8px;font-size:13px;font-weight:700}
   .pc-favs{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
-  .pc-fav{position:relative;height:150px;padding:0;border:0;font:inherit;text-align:center;border-radius:12px;overflow:hidden;background:radial-gradient(120% 80% at 50% 25%,oklch(32% .05 280 / .9),oklch(18% .02 260))}
-  .pc-fav img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 8%;transition:transform .4s var(--ease)}
+  .pc-fav{position:relative;isolation:isolate;aspect-ratio:696/960;padding:0;border:0;font:inherit;text-align:center;border-radius:12px;overflow:hidden;background:#1f1f29}
+  .pc-fav > img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 8%;transform-origin:50% 100%;transition:transform .4s var(--ease)}
   .pc-fav img.po{object-position:50% 15%}
-  .pc-fav:hover img{transform:scale(1.05)}
-  .pc-fav span{position:absolute;left:0;right:0;bottom:0;padding:22px 10px 9px;color:#fff;font-size:13.5px;font-weight:700;background:linear-gradient(to top,rgb(0 0 0 / .8),transparent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pc-fav:hover > img{transform:scale(1.04)}
+  .pc-fav span{position:absolute;left:0;right:0;bottom:0;padding:34px 8px 11px;color:#fff;font-size:14px;line-height:18px;font-weight:700;background:linear-gradient(to top,rgb(8 8 12 / .86),rgb(8 8 12 / .55) 45%,transparent);text-wrap:balance}
   .pc-two{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
   .pc-tops{display:flex;flex-direction:column;gap:6px}
   .pc-top{display:flex;align-items:center;gap:10px;min-width:0;padding:5px 10px;border-radius:10px;background:var(--bg)}
@@ -3609,7 +3599,7 @@ $ReportTemplate = @'
   /* editing your card */
   .pc-ed{display:flex;flex-direction:column;gap:18px}
   .pc-ncs[hidden],.pc-tts[hidden]{display:none}
-  .pc-ncs{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;max-height:272px;overflow:auto;padding:3px}
+  .pc-ncs{display:grid;grid-auto-rows:max-content;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;max-height:272px;overflow:auto;padding:3px}
   .pc-nco,.pc-tto{position:relative;padding:0;border-radius:9px;border:2px solid transparent;background:var(--bg);cursor:pointer;overflow:hidden;transition:border-color .15s,box-shadow .15s,transform .15s}
   .pc-nco{aspect-ratio:728/360} .pc-nco img{width:100%;height:100%;object-fit:cover;display:block}
   .pc-nco > span,.pc-tto > span:only-child{display:grid;place-items:center;height:100%;color:var(--fg-50);font-size:13px;font-weight:600}
@@ -3626,7 +3616,7 @@ $ReportTemplate = @'
   .pc-fsel{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
   .pc-row2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
   .pc-bd{display:grid;grid-template-columns:1.5fr 1fr;gap:8px}
-  @media (max-width:640px){.pc-two,.pc-row2,.pc-fsel{grid-template-columns:minmax(0,1fr)} .pc-id .av{--s:60px} .pc-nm b{font-size:19px} .pc-hero{aspect-ratio:2/1} .pc-fav{height:120px}
+  @media (max-width:640px){.pc-two,.pc-row2,.pc-fsel{grid-template-columns:minmax(0,1fr)} .pc-id .av{--s:60px} .pc-nm b{font-size:19px} .pc-hero{aspect-ratio:2/1} .pc-favs{gap:8px} .pc-fav span{padding:24px 4px 8px;font-size:12px;line-height:15px}
     .pc-nm .tt{transform:scale(.56);transform-origin:0 0;margin-bottom:-24px;margin-right:-141px}}
   .lb-own .av,.bb-pc .lb-own .av,.bb-pc.p1 .lb-own .av,.bb-row .rk-who .lb-own .av,.rk-who .lb-own .av{--s:16px}
   .lb-own .av .ini{font-size:7.5px}
@@ -3636,8 +3626,9 @@ $ReportTemplate = @'
   .bb-pc > .lb-own{margin-top:-4px}
   .bb-row:not([role]),.rk-row:not([role]),.rk-card:not([role]){cursor:default}
   .lb-join{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 18px}
+  #lbJoin:not([hidden]) + .stack,#lbJoin:not([hidden]) + .stack + .stack{margin-top:16px}
   .lb-join > span{color:var(--fg-75);font-size:14px}
-  @media (max-width:640px){.lb-join{flex-direction:column;align-items:stretch;text-align:center}}
+  @media (max-width:640px){.lb-join{flex-direction:column;align-items:stretch;text-align:center} .lb-join .btn-pri{justify-content:center}}
   /* phones: with Mine / Friends / All the right-hand switches get their own line under the title */
   @media (max-width:640px){.panel-head.ph3:has([data-lbw]) > .ev-right{grid-row:2;grid-column:1/-1;justify-self:start;justify-content:flex-start}.panel-head.ph3:has([data-lbw]) > .seg{grid-row:3}}
   #profBox.ol-new::after{content:"";position:absolute;top:4px;right:4px;width:8px;height:8px;border-radius:50%;background:var(--primary);
@@ -3891,6 +3882,15 @@ $ReportTemplate = @'
   /* the build page's header */
   .page-head.bh{position:relative;isolation:isolate;min-height:212px;padding:18px 22px 20px;border-radius:16px;box-sizing:border-box;border:1px solid color-mix(in oklab,var(--ec) 34%,transparent)}
   .bh-art{position:absolute;inset:0;z-index:-1;border-radius:15px;overflow:hidden;background:linear-gradient(100deg,color-mix(in oklab,var(--ec) 16%,#121218),color-mix(in oklab,var(--ec) 34%,#15151c))}
+  /* behind a character: their splash art, blurred, under a dark gradient; without splash art a gradient of their portrait's colours */
+  .abk{position:absolute;inset:0;z-index:-2;overflow:hidden;pointer-events:none;border-radius:inherit}
+  .abk > img{position:absolute;inset:-12%;width:124%;height:124%;max-width:none;object-fit:cover;object-position:50% 34%;filter:blur(var(--abb,8px)) saturate(1.4)}
+  .abk::after{content:"";position:absolute;inset:0;background:var(--abd,linear-gradient(rgb(13 12 19 / .12),rgb(13 12 19 / .3) 50%,rgb(13 12 19 / .72)))}
+  .abk.on{background:linear-gradient(165deg,var(--g1),var(--g2) 55%,var(--g3));animation:pcGr .4s var(--ease) both}
+  .hc-band .abk{--abd:linear-gradient(90deg,rgb(13 12 19 / .48),rgb(13 12 19 / .24) 60%,rgb(13 12 19 / .1))}
+  .cnx .abk,.ux .abk{--abb:14px;--abd:linear-gradient(100deg,rgb(13 12 19 / .72),rgb(13 12 19 / .5) 55%,rgb(13 12 19 / .3))}
+  .sr .abk{--abb:38px;--abd:radial-gradient(75% 75% at 50% 45%,rgb(7 7 13 / .3),rgb(7 7 13 / .82))}
+  .bh-gr{position:absolute;inset:0;background:linear-gradient(100deg,color-mix(in oklab,var(--g1) 58%,#121218),color-mix(in oklab,var(--g2) 68%,#121218) 55%,color-mix(in oklab,var(--g3) 74%,#121218));animation:pcGr .5s var(--ease) both} @keyframes pcGr{from{opacity:0}}   /* their art's own colours */
   .bh-art img{position:absolute;right:0;top:0;width:66%;max-width:1100px;height:100%;object-fit:cover;object-position:50% 27%;--mk:linear-gradient(90deg,transparent,rgba(0,0,0,.5) 26%,#000 52%);-webkit-mask-image:var(--mk);mask-image:var(--mk);animation:pcIn .6s var(--ease) both}
   .bh-art img.sp,.pc-hero.sp .pc-nc,.pc-ncs.sp .pc-nco img{height:auto;inset:auto;right:0;top:46%;translate:0 calc(var(--f) * -1)} .bh-art img.po{width:min(46%,420px);object-position:50% 17%} .bh-art img.pt{object-position:50% 6%}
   .bh-l{min-width:0;flex:1 1 420px;max-width:640px;text-shadow:0 1px 8px rgba(10,10,14,.85)} .bh-l .pill,.bh-l .ch-s{text-shadow:none}
@@ -3920,7 +3920,9 @@ $ReportTemplate = @'
   /* the art viewer */
   .modal.gv{z-index:80;background:rgba(6,6,10,.9);flex-direction:column;gap:12px;padding:14px 18px 18px;box-sizing:border-box}
   .modal.gv[hidden]{display:none}
-  .gv-top{display:flex;align-items:center;gap:14px;width:100%;flex:none} .gv-top b{font-size:18px;line-height:24px;font-weight:700} #gvSw{margin:0 auto} #gvName,.gv-top .gv-c{flex:none} #gvName{min-width:0}
+  .gv-top{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:14px;width:100%;flex:none} .gv-top b{font-size:18px;line-height:24px;font-weight:700} .gv-top .gv-c{justify-self:end} #gvName{min-width:0}
+  #gvSw .seg{padding:3px;border-radius:12px} #gvSw .seg-ind{top:3px;bottom:3px;left:3px;width:calc((100% - 6px) / var(--n));border-radius:9px} #gvSw .seg-b{height:38px;padding:0 24px;font-size:15px;border-radius:9px}
+  @media (max-width:640px){.gv-top{grid-template-columns:minmax(0,1fr) auto;gap:10px} #gvSw{grid-row:2;grid-column:1/-1} #gvSw:empty{display:none} #gvSw .seg{display:grid}}
   .gv-c{display:grid;place-items:center;width:40px;height:40px;padding:0;border-radius:50%;border:1px solid rgba(255,255,255,.2);background:rgba(30,30,40,.8);color:#fff;cursor:pointer;transition:background .15s,border-color .15s} .gv-c:hover{background:rgba(60,60,76,.9);border-color:rgba(255,255,255,.5)} .gv-c svg{width:20px;height:20px}
   .gv-ar{position:absolute;top:50%;margin-top:-22px;width:44px;height:44px;z-index:1} .gv-ar.l{left:18px} .gv-ar.r{right:18px}
   .gv-st{flex:1;min-height:0;width:100%;display:grid;place-items:center;grid-template:minmax(0,1fr)/minmax(0,1fr)}
@@ -3928,7 +3930,7 @@ $ReportTemplate = @'
   .gv-im.gv-i{animation:gvI .3s var(--ease) both} .gv-im.gv-r{animation:gvR .3s var(--ease) both} .gv-im.gv-l{animation:gvL .3s var(--ease) both}
   @keyframes gvI{from{opacity:0;transform:scale(.97)}} @keyframes gvR{from{opacity:0;transform:translateX(36px)}} @keyframes gvL{from{opacity:0;transform:translateX(-36px)}}
   @media (max-width:640px){.page-head.bh{padding:14px 14px 16px} .bh-l{flex-basis:100%} .bh .ch-seg.sm .ch-s{min-width:0;padding:0 2px} .bh .ch-seg.sm .ch-s.no{padding:0 8px} .pn-hero .pn-ban{padding:8px} .pn-hero .pn-ban span,.pn-hero .pn-ban small{padding:0 8px;font-size:11px} .bh-art img{width:100%;opacity:.55} .bh-art img.po{width:75%;opacity:.6} .gv-b{top:12px;bottom:auto} .modal.gv{padding:10px 10px 14px} .gv-ar{top:auto;bottom:16px;margin:0;background:rgba(14,14,20,.8)} .gv-top b{font-size:15px}}
-  @media (prefers-reduced-motion:reduce){.hb,.as img,.ux-po img,.up-po img,.gv-b{transition:none} .bh-art img{animation:none}}
+  @media (prefers-reduced-motion:reduce){.hb,.as img,.ux-po img,.up-po img,.gv-b{transition:none} .bh-art img,.bh-gr,.abk{animation:none}}
   .ux-b{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:10px;min-width:0;text-shadow:0 1px 8px rgba(10,10,14,.9)}
   .ux-n{font-size:30px;line-height:34px;font-weight:700}
   .ux .up-tags{max-width:none} .ux .cnx-d b{font-size:16px;line-height:22px} .ux .cnx-wp{width:44px;height:44px} .ux .cnx-w{font-size:14px;line-height:19px} .ux .g8-btn{text-shadow:none}
@@ -4651,6 +4653,7 @@ $ReportTemplate = @'
   .rk-g{display:flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:3px}
   .rk-pct{font-size:12px;font-weight:700;color:var(--fg-75);font-variant-numeric:tabular-nums}
   #rkSort{flex:none}
+  .tdr-v{display:inline-flex;align-items:center;justify-content:center;gap:7px} .rk-st.tdr-st .tdr-v .it{position:static;width:24px;height:24px;margin:-3px 0;background:none;opacity:1;border-radius:0} .tdr-v .it[hidden]{display:none}
   .rk-sum{display:flex;flex-wrap:wrap;align-items:stretch;gap:8px;margin:-4px 0 28px}
   .rk-fl{margin-left:auto;align-self:center}
   /* bag */
@@ -4821,9 +4824,11 @@ $ReportTemplate = @'
   .panel-head.fb-head{margin-bottom:14px}
   .fbar{display:flex;align-items:center;flex-wrap:wrap;gap:10px 0;margin-bottom:26px;padding:8px 6px;border-radius:12px;background:color-mix(in oklab,var(--bg) 55%,transparent);border:1px solid var(--accent)}
   .fb-g{display:flex;align-items:center;gap:10px;padding:0 16px;min-width:0}
-  .fb-g + .fb-g{border-left:1px solid var(--accent)}
-  .fb-l{display:inline-flex;align-items:center;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-50);white-space:nowrap}
-  @media (max-width:640px){.fbar{flex-direction:column;align-items:stretch;padding:4px 0}.fb-g{justify-content:space-between;padding:6px 12px}.fb-g + .fb-g{border-left:0;border-top:1px solid var(--accent)}.fb-g.off{display:none}}
+  .fb-g + .fb-g{border-left:1px solid var(--accent)} .fb-g.pin{margin-left:auto;border-left:0}
+  .fbar .seg,.seg.lg{padding:3px;border-radius:11px} :is(.fbar .seg,.seg.lg) .seg-ind{top:3px;bottom:3px;left:3px;width:calc((100% - 6px) / var(--n));border-radius:8px} .fbar .seg-b{height:34px;padding:0 20px;font-size:14.5px;border-radius:8px}
+  .seg.lg .seg-b{height:40px;padding:0 30px;font-size:16px;border-radius:8px}
+  .fb-l{display:inline-flex;align-items:center;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-50);white-space:nowrap}
+  @media (max-width:640px){.fbar{flex-direction:column;align-items:stretch;padding:4px 0}.fb-g{justify-content:space-between;padding:6px 12px}.fb-g + .fb-g{border-left:0;border-top:1px solid var(--accent)}.fb-g.off{display:none}.fb-g.pin{margin-left:0}.fbar .seg-b{padding:0 11px;font-size:13.5px}.seg.lg{display:grid}#lbTabs{width:100%}}
   @keyframes scIn{from{opacity:0;transform:translateX(-6px)}to{opacity:1;transform:none}}
   .rk-sub{transition:opacity .2s}
   .rk-sub{transition:background .2s,color .2s}
@@ -5085,6 +5090,33 @@ $ReportTemplate = @'
   .hm-l{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:11.5px;color:var(--fg-75)}
   .hm-l .av{--s:56px}
   .hm-wait{display:flex;align-items:center;gap:10px;color:var(--fg-75)}
+  /* the page background (Settings > Background): someone's splash art blurred, a glow of their colours, or nothing */
+  #pageBg{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden}
+  #pageBg > i{position:absolute;inset:0;animation:pcGr .8s var(--ease) both}
+  #pageBg > i.out{opacity:0;animation:none;transition:opacity .6s var(--ease)}
+  #pageBg img{position:absolute;inset:-8%;width:116%;height:116%;max-width:none;object-fit:cover;object-position:50% 34%;filter:blur(46px) saturate(1.45)}
+  #pageBg .bl::after{content:"";position:absolute;inset:0;background:linear-gradient(color-mix(in srgb,var(--bg) 34%,transparent),color-mix(in srgb,var(--bg) 62%,transparent))}
+  :root.light #pageBg .bl::after{background:linear-gradient(color-mix(in srgb,var(--bg) 64%,transparent),color-mix(in srgb,var(--bg) 76%,transparent))}
+  #pageBg .gl,.st-bgp .gl{background:radial-gradient(75% 70% at 2% 0%,color-mix(in srgb,var(--g1) 78%,transparent),transparent 74%),radial-gradient(70% 65% at 100% 4%,color-mix(in srgb,var(--g2) 74%,transparent),transparent 74%),radial-gradient(85% 60% at 50% 106%,color-mix(in srgb,var(--g3) 72%,transparent),transparent 74%)}
+  :root.light #pageBg .gl::after{content:"";position:absolute;inset:0;background:color-mix(in srgb,var(--bg) 45%,transparent)}
+  /* Settings > Background: a small picture of each look */
+  .st-bgs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px}
+  .st-bgo{position:relative;display:flex;flex-direction:column;gap:9px;padding:7px 7px 10px;border-radius:11px;border:1px solid var(--accent);background:color-mix(in oklab,var(--card) 70%,transparent);
+          color:var(--fg-75);font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:border-color .2s,background .2s,color .2s,box-shadow .2s,transform .2s var(--ease)}
+  .st-bgo:hover{color:var(--fg);transform:translateY(-1px)}
+  .st-bgo.on{color:var(--fg);border-color:var(--primary);background:color-mix(in oklab,var(--primary) 10%,transparent);box-shadow:inset 0 0 0 1px var(--primary),0 0 14.5px color-mix(in oklab,var(--primary) 22%,transparent)}
+  .st-bgo.on .st-tick{opacity:1;transform:none}
+  .st-bgp{position:relative;display:block;aspect-ratio:16/9;border-radius:7px;overflow:hidden;background:var(--bg);box-shadow:inset 0 0 0 1px var(--fg-10)}
+  .st-bgp i{position:absolute;inset:0} .st-bgp .bl img{position:absolute;inset:-12%;width:124%;height:124%;max-width:none;object-fit:cover;object-position:50% 34%;filter:blur(7px) saturate(1.45)}
+  .st-bgp .bl::after{content:"";position:absolute;inset:0;background:color-mix(in srgb,var(--bg) 40%,transparent)}
+  :root.light .st-bgp :is(.bl,.gl)::after{content:"";position:absolute;inset:0;background:color-mix(in srgb,var(--bg) 50%,transparent)}
+  .st-bgp::before,.st-bgp::after{content:"";position:absolute;z-index:1;top:26%;bottom:14%;border-radius:4px;background:color-mix(in srgb,var(--card) 82%,transparent);box-shadow:inset 0 0 0 1px var(--fg-10)}
+  .st-bgp::before{left:14%;width:44%}.st-bgp::after{left:62%;width:24%;bottom:40%}
+  .st-bgw{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 16px;margin-top:16px;transition:opacity .25s} .st-bgw.off{opacity:.4;pointer-events:none}
+  .st-bgw > span{font-size:13px;font-weight:500;color:var(--fg-75);display:inline-flex;align-items:center} .st-bgw .seg-b{height:34px;padding:0 16px;font-size:13px}
+  @media (max-width:640px){.st-bgs{gap:7px}.st-bgo{font-size:12px;padding:5px 5px 8px}.st-bgw .seg{width:100%}.st-bgw .seg-b{padding:0 8px}}
+  :where(.art-bg) .view > .page-head:not(.bh) :is(h1,.sub){text-shadow:0 0 4px var(--bg),0 0 14px var(--bg),0 0 26px var(--bg)}
+  .art-bg .view > .page-head:not(.bh) .sub{color:var(--fg-75)} .art-bg footer,.art-bg footer .src-n{color:var(--fg-75)}
   /* first-visit card */
   .hm-wel{position:relative;margin-bottom:24px;padding:24px;border-radius:var(--r);box-shadow:var(--hl);
     background:linear-gradient(135deg,color-mix(in oklab,var(--primary) 18%,var(--card)),var(--card) 62%)}
@@ -5488,7 +5520,7 @@ $ReportTemplate = @'
       <h1>Leaderboard</h1>
       <div class="sub">Your builds and echoes ranked with your friends'.</div>
     </div>
-    <div class="head-right"><div class="pills" id="lbTabs"><button class="pill" data-t="builds">Builds</button><button class="pill" data-t="echoes">Echoes</button></div></div>
+    <div class="head-right"><div id="lbTabs"></div></div>
   </div>
   <div class="stack" id="lbJoin" hidden></div>
   <div class="stack" id="lbBestBox"><div class="panel" id="lbBest"></div></div>
@@ -5637,7 +5669,7 @@ const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { ret
 // ---------- profiles: several people on one PC. A profile is a name plus the UID of a game account: it shows that
 // account's pulls, and keeps its own settings, Collection edits, builds and plans. The profile in use keeps its things
 // in the usual wuwa.* keys; the others are packed away in wuwa.prof.<id> (all of it goes to saved.js).
-const PROF_SHARED = /^wuwa\.(theme$|profiles$|prof\.|_)/;
+const PROF_SHARED = /^wuwa\.(theme$|bg$|profiles$|prof\.|_)/;
 function profs() {
   let P = null; try { P = JSON.parse(store.get("wuwa.profiles") || "null"); } catch (e) { }
   if (!P || !Array.isArray(P.list) || !P.list.length) P = { list: [{ id: "p1", name: "", uid: "" }], cur: "p1", seen: "" };
@@ -5738,8 +5770,8 @@ function hcRes(name) {
   // your latest copy, from the Convene history
   const last = rover ? null : pools.reduce((a, p) => p.fives.reduce((m, x) => nameKey(x.n) === nk && x.t && (!m || x.t > m.t) ? x : m, a), null);
   if (last) rows.push(`<div class="hc-row"><span>Last copy</span><b>${new Date(last.t.replace(" ", "T")).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}${last.pity ? `<small>pity ${last.pity}</small>` : ""}</b></div>`);
-  const A = bigArt(name), aSrc = A.src || pic;
-  return `<div class="hc-top hc-band" style="--ec:${!rover && EL_COLOR[el] || "var(--five)"}">${aSrc ? `<span class="hc-art ${A.src ? A.c : "sq"}"><img src="${esc(aSrc)}" alt=""></span>` : ""}${live ? `<span class="hc-live">On the banner now</span>` : ""}
+  const A = ART[name] ? { src: ART[name], c: "pt" } : bigArt(name), aSrc = A.src || pic;   // the whole figure without a background; a poster only for someone who has none yet
+  return `<div class="hc-top hc-band" style="--ec:${!rover && EL_COLOR[el] || "var(--five)"}">${artBack(name)}${aSrc ? `<span class="hc-art ${A.src ? A.c : "sq"}"><img src="${esc(aSrc)}" alt=""></span>` : ""}${live ? `<span class="hc-live">On the banner now</span>` : ""}
     <span class="hc-id"><b>${esc(rover ? "Rover" : name)}</b><small>${hcStars(q)}${el && !rover ? `${ei ? `<img src="${esc(ei)}" alt="">` : ""}${esc(el)}` : ""}${wt ? `${wti ? `<img src="${esc(wti)}" alt="">` : DOT}${esc(wt)}` : ""}</small></span>${seq}</div>
     ${rows.length ? `<div class="hc-rows">${rows.join("")}</div>` : ""}`;
 }
@@ -5911,6 +5943,7 @@ function playMotion(root, snap) {
   bars.forEach(el => { el.style.transition = ""; el.style.width = el.dataset.to; });
 }
 function enterView() {
+  pageBg();
   const v = $("view-" + state.view);
   if (!v || REDUCED) return;
   playMotion(v, null);
@@ -8293,14 +8326,15 @@ ${e > 1 ? "So the reroll is " + e + " times likelier to get you a really good ec
   const filter = owners.length > 1 ? csel('id="tdWho"', [["", "All resonators"], ...owners.map(([k, I]) => [k, I.name])], td.who,
     { icon: k => k ? ICONS[avName(owners.find(o => o[0] === k)[1])] || "" : "", cls: "rk-who-sel" }) : "";
   const ag = invAg();
-  const tile = (v, s, tip) => `<span class="rk-st tdr-st"${tip ? ` data-tip="${esc(tip)}"` : ""}><b>${v}</b><small>${s}</small></span>`;
-  const tiles = `<div class="rk-sum">${tile("30 Coral", "1 discounted = " + pulls(30) + " pulls", "Each version the shop sells 2 Transducers for 30 Afterglow Coral each, then up to 99 more for 60. Spent on pulls instead, " + AG_TIDE + " Coral buy a Tide.")}
-    ${tile("60 Coral", "after that = " + pulls(60) + " pulls")}
-    ${tile(Math.round(avgPulls5) + " pulls", "per 5-star on average", "From the in-game Convene odds, as in the Planner: 30 Coral is about " + p1(share(30)) + " of a 5-star, 60 Coral about " + p1(share(60)) + ".")}
-    ${ag != null ? tile(fmt(ag) + " Coral", "you have = " + fmt(Math.floor(ag / AG_TIDE)) + " pulls", "Your Afterglow Coral from Inventory (Collection).") : ""}${filter ? `<span class="rk-fl">${filter}</span>` : ""}</div>`;
+  const tile = (ic, v, s, tip) => `<span class="rk-st tdr-st"${tip ? ` data-tip="${esc(tip)}"` : ""}><b class="tdr-v"><i class="it" data-ico="${ic}"></i>${v}</b><small>${s}</small></span>`;
+  const tiles = `<div class="rk-sum">${tile("ag", "30 Coral", "1 discounted = " + pulls(30) + " pulls", "Each version the shop sells 2 Transducers for 30 Afterglow Coral each, then up to 99 more for 60. Spent on pulls instead, " + AG_TIDE + " Coral buy a Tide.")}
+    ${tile("ag", "60 Coral", "after that = " + pulls(60) + " pulls")}
+    ${tile("rt", Math.round(avgPulls5) + " pulls", "per 5-star on average", "From the in-game Convene odds, as in the Planner: 30 Coral is about " + p1(share(30)) + " of a 5-star, 60 Coral about " + p1(share(60)) + ".")}
+    ${ag != null ? tile("ag", fmt(ag) + " Coral", "you have = " + fmt(Math.floor(ag / AG_TIDE)) + " pulls", "Your Afterglow Coral from Inventory (Collection).") : ""}${filter ? `<span class="rk-fl">${filter}</span>` : ""}</div>`;
   const help = "Where a Transducer does the most good right now, and how likely it is to pay off.\n\nA Transducer rerolls the substats you don't lock on a fully tuned (+25) 5-star echo: each unlocked slot gets a new random stat and value, as when tuning. Locking 2 or fewer costs 1 Transducer, 3 costs 2, 4 costs 3, and you can keep the old substats if the new ones are worse, so the echo never loses (the Transducers are spent either way).\n\nFor every echo on your builds (and in your Bag, for whoever it suits best) the app tries locking its best 0 to 4 substats and counts every possible reroll with the game's odds (any stat is equally likely, values from the published roll odds). The chance is how often the echo comes out better for whoever wears it; the gain is how much its grade goes up on average when it does. The echoes are ranked by expected gain per Coral, weighted by how much likelier the reroll is to pay off than farming a fresh echo (the 'vs farming' tag): an echo with rare rolls to lock (high Crit Rate and Crit DMG, say) is hard to replace and worth a Transducer, while one you'd easily beat by farming ranks low even if a reroll would help it. Each shows its best lock choice: hover the ? for the others.\n\nThe Coral prices assume this version's 2 discounted Transducers are still there. Next to them is what the same Coral would buy in pulls (" + AG_TIDE + " Coral a Tide) and how much of a 5-star that is on average.";
   box.innerHTML = `<div class="panel-head"><h2 class="hq">Transducer${qi(help)}</h2><span class="note">${l.length ? l.length + (l.length === 1 ? " echo" : " echoes") + " to reroll" : ""}</span></div>
     ${tiles}${l.length ? `<div class="tdr-list">${rows}</div>${more}` : `<div class="empty" style="text-align:center">No fully tuned echoes yet. Transducers only work on +25 5-star echoes: set your echoes' levels on their builds (or add them to your Bag) and they show up here.</div>`}`;
+  itemIcons(box);
 }
 $("ecTd").addEventListener("change", e => { if (e.target.id === "tdWho") { td.who = e.target.value; td.all = false; renderTd(); popIn($("ecTd").querySelectorAll(".td-row")); } });
 $("ecTd").addEventListener("click", e => {
@@ -8662,11 +8696,11 @@ const segGo = root => root.querySelectorAll(".seg[data-to]").forEach(el => { voi
 // off (the usefulness view): still there but invisible, so nothing beside it moves; it fades in when rarity is picked
 const SC_OFF = {};
 const scope = (p, v, off, px = "") => { const id = px + p + "Scope", was = SC_OFF[id]; SC_OFF[id] = !!off;
-  return segSw(id, [["all", "Overall"], ["for", "For them"]], v === "for" ? "for" : "all", "data-" + p + "sc", "sm sc-pills" + (off ? " off" : was ? " in" : "")); };
-// the filters above a ranking, on one bar, each with its name: Rank by, Show (when signed in), Rarity (only when ranking by
-// rarity: hidden but keeping its place otherwise, and fading in when rarity is picked)
+  return segSw(id, [["all", "Overall"], ["for", "For them"]], v === "for" ? "for" : "all", "data-" + p + "sc", "sc-pills" + (off ? " off" : was ? " in" : "")); };
+// the filters above a ranking, on one bar, each with its name: Rank by, Rarity (only when ranking by rarity: hidden but
+// keeping its place otherwise, and fading in when rarity is picked), and Show at the right end (when signed in)
 const SC_TIP = "Overall: how rare it is counting every substat.\n\nFor them: counting only the substats the resonator wearing it wants.";
-const rankSw = (id, v, attr) => segSw(id, [["use", "Usefulness"], ["rare", "Rarity"]], v, attr, "sm");
+const rankSw = (id, v, attr) => segSw(id, [["use", "Usefulness"], ["rare", "Rarity"]], v, attr);
 const scGroup = (p, v, off, px = "") => { const was = SC_OFF[px + p + "Scope"]; return ["Rarity", scope(p, v, off, px), SC_TIP, off ? "off" : was ? "in" : ""]; };
 const fbar = groups => { const g = groups.filter(x => x && x[1]); return g.length ? `<div class="fbar">${g.map(([l, seg, tip, cls]) =>
   `<div class="fb-g${cls ? " " + cls : ""}"><span class="fb-l">${l}${tip ? qi(tip) : ""}</span>${seg}</div>`).join("")}</div>` : ""; };
@@ -8697,7 +8731,8 @@ function renderBest(id = "ecBest") {   // ecBest: your builds (Echoes page); lbB
   olFbWant(lw);
   const all = buildScores(lw !== "mine").filter(x => lw === "all" || (lw === "friends") === !!x.who), box = $(id);
   bbEcp = [];
-  if (!all.length) { box.innerHTML = `<div class="panel-head fb-head"><h2>Best builds</h2></div>${fbar([LB && ["Show", lbSw(px + "bb")]])}<div class="empty" style="text-align:center">${lw === "friends" ? olLbEmpty() : "No builds with echo substats yet. Open a character from Collection and fill in their echoes: they show up here."}</div>`; segGo(box); return; }
+  const bar = [["Rank by", rankSw(px + "bbSort", best.by, "data-by")], scGroup("bb", best.sc, best.by !== "rare", px), LB && lbShow("bb")];   // the same bar with an empty list, so nothing moves
+  if (!all.length) { box.innerHTML = `<div class="panel-head fb-head"><h2>Best builds</h2></div>${fbar(LB && olLbOn() ? bar : [])}<div class="empty" style="text-align:center">${lw === "friends" ? olLbEmpty() : "No builds with echo substats yet. Open a character from Collection and fill in their echoes: they show up here."}</div>`; segGo(box); return; }
   const FT = best.by === "rare" && best.sc === "for", NN = x => FT ? x.nf : x.n;
   const byUse = all.slice().sort((a, b) => b.use - a.use || b.n - a.n), byRare = all.slice().sort((a, b) => NN(b) - NN(a) || b.use - a.use);
   const l = best.by === "rare" ? byRare : byUse;
@@ -8749,7 +8784,7 @@ function renderBest(id = "ecBest") {   // ecBest: your builds (Echoes page); lbB
   const head = rows ? `<div class="bb-hd" aria-hidden="true"><span>#</span><span>Resonator</span><span class="bb-h-ecs">Echoes</span><span class="bb-h-tier">${U ? "Grade" : "Rarity"}</span>
       <span class="bb-h-sc" data-tip="${U ? "What they're ranked by: how useful their five echoes are for them, on average" : "What they're ranked by: how rare a typical echo of the build is"}">${U ? "Score" : "Odds per echo"}</span><span class="bb-h-cv" data-tip="Crit Value of the five echoes">CV</span></div>` : "";
   const help = "Each resonator's five echoes.\n\nUsefulness is judged for that resonator: the average of their five echo grades (Divine 80%+, Godly 65%+, Great 55%+, Good 42%+, Usable 30%+, below that Fodder). An empty slot or one without substats counts as 0%, so a full build ranks above a half-done one.\n\nRarity is how lucky the echoes are: the odds of a typical echo of the build (the geometric mean of the five), with the same tiers and gems as single echoes. Overall counts how good all their substat rolls are, the same whoever wears them. For them counts only the substats that resonator wants: getting those exact ones, rolled this well.\n\nClick a resonator to open their build.";
-  box.innerHTML = `<div class="panel-head fb-head"><h2 class="hq">Best builds${qi(help)}</h2></div>${fbar([["Rank by", rankSw(px + "bbSort", best.by, "data-by")], LB && ["Show", lbSw(px + "bb")], scGroup("bb", best.sc, best.by !== "rare", px)])}
+  box.innerHTML = `<div class="panel-head fb-head"><h2 class="hq">Best builds${qi(help)}</h2></div>${fbar(bar)}
     ${podium}${rows ? `<div class="bb-list">${head}${rows}</div>` : ""}`;
   segGo(box);
 }
@@ -8843,7 +8878,7 @@ function renderRare(id = "ecRare") {   // ecRare: your echoes (Echoes page); lbR
       ${U ? `<span class="rk-g">${gradePill(x.g)}${x.g ? `<span class="rk-pct">${gPct(x.g[2])}%</span>` : ""}</span>`
         : `<span class="rk-rar">${rarChip(R(x)) || `<span class="rk-none">Common</span>`}${odds(x)}</span>`}</div>`).join("");
   const more = rest.length > shown.length ? `<button class="btn-sm rk-more" data-rkall>Show all ${l.length}</button>` : rare.all && rest.length > 17 ? `<button class="btn-sm rk-more" data-rkall>Show top 20</button>` : "";
-  box.innerHTML = `<div class="panel-head fb-head"><h2 class="hq">Best echoes${qi(help)}</h2></div>${fbar([["Rank by", rankSw(px + "rkSort", rare.by, "data-rkby")], LB && ["Show", lbSw(px + "rk")], scGroup("rk", rare.sc, U, px)])}
+  box.innerHTML = `<div class="panel-head fb-head"><h2 class="hq">Best echoes${qi(help)}</h2></div>${fbar([["Rank by", rankSw(px + "rkSort", rare.by, "data-rkby")], scGroup("rk", rare.sc, U, px), LB && lbShow("rk")])}
     ${sum || filter ? `<div class="rk-sum">${sum}${filter ? `<span class="rk-fl">${filter}</span>` : ""}</div>` : ""}${l.length ? podium + (rows ? `<div class="rk-list">${rows}</div>` : "") + more
       : `<div class="empty" style="text-align:center">${lw === "friends" ? olLbEmpty() : "No echoes with substats yet. Open a character from Collection and fill in their echoes: they show up here."}</div>`}`;
   segGo(box);
@@ -10129,12 +10164,18 @@ function renderBuild() {
     if (!bld.b) { bld.b = newBuild(roverName(bld.key) || (it ? it.name : bld.key)); bld.b.echoes = bld.b.echoes.map(q => Object.assign(bldEcho(q.cost), { set: "" })); }
   }
   const b = bld.b, I = buildInfo();
+  pageBg();
   $("bdTitle").textContent = I.name;
   // their splash art behind the title; 4-stars have a poster, Rover a portrait
   const hA = artsOf(I.name), hB = bigArt(I.name), hS = hA.sp || hB.src, hK = hS + "|" + I.el, hE = $("bdArt");
   if (hE.dataset.k !== hK) {
     hE.dataset.k = hK; $("bdHead").style.setProperty("--ec", EL_COLOR[I.el] || "var(--primary)");
     hE.innerHTML = (hS ? `<img class="${hA.sp ? "sp" : "po " + hB.c}" style="${spF(I.name)}" src="${esc(hS)}" alt="">` : "") + (hA.po || hA.sp ? gvBtn(I.name) : "");
+    artColors(I.name).then(P => {   // until then (or if their pictures can't be read) it's the element colour
+      if (!P || hE.dataset.k !== hK || hE.querySelector(".bh-gr")) return;
+      const g = document.createElement("i"); g.className = "bh-gr"; P.forEach((c, i) => g.style.setProperty("--g" + (i + 1), c)); hE.prepend(g);
+      $("bdHead").style.setProperty("--ec", P[0]);   // the thin border
+    });
   }
   olShareBtn();
   // Rover: which element this build is for, and the look used on the card
@@ -10533,6 +10574,43 @@ function cardImage(src) {
     document.head.appendChild(s);
   });
 }
+// the main colours of someone's splash art and portrait, for a gradient: up to three clearly different hues, the strongest first,
+// kept dark enough for white text. The portrait brings in their hair and outfit when the splash art is mostly scenery
+const artPal = {};
+function artColors(n) {
+  return artPal[n] = artPal[n] || Promise.all([artsOf(n).sp, ART[n] || bigArt(n).src].map(cardImage)).then(R => {
+    const B = Array.from({ length: 24 }, () => [0, 0, 0, 0]), S = 64; let sum = 0;
+    R.forEach((r, k) => {
+      if (!r.img || !r.safe) return;
+      const c = document.createElement("canvas"); c.width = c.height = S;
+      const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(r.img, 0, 0, S, S);
+      const d = x.getImageData(0, 0, S, S).data, px = []; let seen = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] < 128) continue;
+        seen++;
+        const [h, sa, l] = rgbHsl(d[i], d[i + 1], d[i + 2]), w = sa * (1 - Math.abs(2 * l - 1));
+        if (w >= .06 && !(k && h > 6 && h < 42 && l > .62)) px.push([i, h, w]);   // the portrait's skin tones don't count
+      }
+      px.forEach(([i, h, w]) => { w /= seen; const b = B[Math.floor(h / 15) % 24]; b[0] += d[i] * w; b[1] += d[i + 1] * w; b[2] += d[i + 2] * w; b[3] += w; sum += w; });
+    });
+    if (!sum) return null;
+    const grey = sum < .09, L = B.filter(b => b[3] > 0).map(b => ({ w: b[3], c: rgbHsl(b[0] / b[3], b[1] / b[3], b[2] / b[3]) })).sort((a, b) => b.w - a.w), P = [L[0]];
+    const far = (a, b) => { const q = Math.abs(a - b); return Math.min(q, 360 - q); };
+    L.forEach(y => { if (P.length < 3 && y.w > L[0].w * .06 && P.every(z => far(z.c[0], y.c[0]) >= 38)) P.push(y); });
+    while (P.length < 3) { const z = P[P.length - 1].c; P.push({ c: [(z[0] + 346) % 360, z[1], z[2] * .7], add: 1 }); }   // only one or two hues: deeper shades of the last one
+    return P.map(({ c: [h, sa, l], add }, i) => "hsl(" + Math.round(h) + "," + Math.round(grey ? Math.min(24, sa * 70) : Math.max(46, Math.min(74, sa * 120))) + "%," + Math.round(Math.max(add ? 34 - i * 4 : 40, Math.min(add ? 40 - i * 4 : 52, l * 100))) + "%)");
+  }).catch(() => null);
+}
+// the layer behind a character (see .abk); palFill colours the ones without splash art, once they are on the page
+const artBack = n => { const p = artsOf(n).sp; if (!p) setTimeout(palFill, 0); return `<i class="abk"${p ? "" : ` data-pal="${esc(n)}"`} aria-hidden="true">${p ? `<img src="${esc(p)}" alt="">` : ""}</i>`; };
+const palFill = () => document.querySelectorAll(".abk[data-pal]:not(.on)").forEach(x => artColors(x.dataset.pal).then(P => { if (P) { P.forEach((c, i) => x.style.setProperty("--g" + (i + 1), c)); x.classList.add("on"); } }));
+function rgbHsl(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const M = Math.max(r, g, b), m = Math.min(r, g, b), l = (M + m) / 2, q = M - m;
+  if (!q) return [0, 0, l];
+  const h = M === r ? (g - b) / q + (g < b ? 6 : 0) : M === g ? (b - r) / q + 2 : (r - g) / q + 4;
+  return [h * 60, q / (1 - Math.abs(2 * l - 1)), l];
+}
 const CARD_FONT = '"Inter","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif';
 const ELL = String.fromCharCode(8230);
 const SUB_SHORT = { cr: "Crit Rate", cd: "Crit DMG", atkP: "ATK", atkF: "ATK", hpP: "HP", hpF: "HP", defP: "DEF", defF: "DEF", er: "Energy Regen",
@@ -10588,7 +10666,7 @@ async function drawBuild() {
   const seq = ++drawSeq, b = bld.b, I = buildInfo(), C = I.color, F = CARD_FONT;
   const sets = setSummary(b.echoes);
   const setIcon = n => (n && DATA && DATA.sonata && DATA.sonata[nameKey(n)]) || "";
-  const want = { art: ART[I.name] || ICONS[I.name], wpn: b.wpn ? ART[b.wpn] || ICONS[b.wpn] : "", el: typeIcon(I.el) };
+  const want = { art: ART[I.name] || ICONS[I.name], wpn: b.wpn ? ART[b.wpn] || ICONS[b.wpn] : "", el: typeIcon(I.el), "fi:sp": artsOf(I.name).sp || "" };
   [...b.echoes.map(e => e.set), ...sets.map(s => s.n)].forEach(n => { if (n) want["set:" + n] = setIcon(n); });
   b.echoes.forEach(e => { const x = echoByName(e.echo); if (x && x.i) want["echo:" + x.n] = x.i; });
   const FT = forteOf(I.name); if (FT) for (let j = 0; j < 11; j++) if (j !== 7 && j !== 8) want["fi:" + j] = forteSrc(FT, j);
@@ -10598,6 +10676,8 @@ async function drawBuild() {
   if (seq !== drawSeq) return;
   // a skill or chain icon the page may not export yet (the script saves those copies) falls back to the plain node
   Object.keys(got).forEach(k => { if (k.startsWith("fi:") && !got[k].safe) got[k] = { img: null, safe: true }; });
+  const pal = got["fi:sp"].img ? null : await artColors(I.name);   // no splash art: a gradient of their portrait's colours
+  if (seq !== drawSeq) return;
   bld.safe = Object.values(got).every(r => r.safe);
   $("bdNote").textContent = bld.safe ? "" : "Run the script once more so the pictures are ready for the PNG (it saves a copy the page is allowed to export).";
   const img = k => got[k] && got[k].img;
@@ -10605,10 +10685,10 @@ async function drawBuild() {
   const ctx = cv.getContext("2d"), W = 1920, H = 960;
   if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
   ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.filter = "none";
-  const art = img("art"), wht = a => `rgba(255,255,255,${a})`, GOLD = "#ffd36a";
+  const sp = img("fi:sp"), soft = sp || pal, art = img("art"), wht = a => `rgba(255,255,255,${a})`, GOLD = "#ffd36a";
   const spacing = s => { if ("letterSpacing" in ctx) ctx.letterSpacing = s; };
   const glass = (x, y, w, h, r, a) => {
-    rr(ctx, x, y, w, h, r == null ? 16 : r); ctx.fillStyle = a == null ? "rgba(255,255,255,.06)" : a; ctx.fill();
+    rr(ctx, x, y, w, h, r == null ? 16 : r); ctx.fillStyle = a == null ? (soft ? "rgba(13,12,19,.3)" : "rgba(255,255,255,.06)") : a; ctx.fill();
     ctx.strokeStyle = wht(.12); ctx.lineWidth = 1; ctx.stroke();
   };
   const right = (s, x, y) => { ctx.textAlign = "right"; ctx.fillText(s, x, y); ctx.textAlign = "left"; };
@@ -10621,13 +10701,19 @@ async function drawBuild() {
     return f >= 1 ? GOLD : f > .6 ? "#d79bff" : f > .3 ? "#6cc8ff" : "#8fe0a0";
   };
 
-  // background: the portrait blown up and blurred, tinted with the element colour
+  // background: their splash art, blurred, under a dark gradient (no splash art: the portrait, tinted with the element colour)
+  const blurSp = (x, y, w, h, b) => { ctx.save(); ctx.filter = `blur(${b}px) saturate(1.5) brightness(1.2)`; const zw = w * .16, zh = h * .16; drawCover(ctx, sp, x - zw, y - zh, w + zw * 2, h + zh * 2, .34); ctx.restore(); ctx.filter = "none"; };
   ctx.fillStyle = "#0d0c13"; ctx.fillRect(0, 0, W, H);
-  if (art) { ctx.save(); ctx.globalAlpha = .6; ctx.filter = "blur(48px)"; drawCover(ctx, art, -120, -120, W + 240, H + 240, .3); ctx.restore(); ctx.filter = "none"; }
+  if (sp) blurSp(0, 0, W, H, 26);
+  else if (pal) {   // a smooth gradient of the art's own colours
+    let q = ctx.createLinearGradient(0, 0, W, H); pal.forEach((c, i) => q.addColorStop(i / 2, c)); ctx.fillStyle = q; ctx.fillRect(0, 0, W, H);
+  }
+  else if (art) { ctx.save(); ctx.globalAlpha = .6; ctx.filter = "blur(48px)"; drawCover(ctx, art, -120, -120, W + 240, H + 240, .3); ctx.restore(); ctx.filter = "none"; }
   let g = ctx.createLinearGradient(0, 0, W, H);
-  g.addColorStop(0, hexA(C, .3)); g.addColorStop(.5, "rgba(13,12,19,.5)"); g.addColorStop(1, "rgba(13,12,19,.78)");
+  if (soft) [.22, .46, .68].forEach((a, i) => g.addColorStop(i / 2, `rgba(13,12,19,${pal ? [.2, .34, .48][i] : a})`));
+  else { g.addColorStop(0, hexA(C, .3)); g.addColorStop(.5, "rgba(13,12,19,.5)"); g.addColorStop(1, "rgba(13,12,19,.78)"); }
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  [[W * .78, H * .18, 760, .2], [W * .55, H * 1.05, 700, .14]].forEach(([gx, gy, gr, ga]) => {
+  if (!soft) [[W * .78, H * .18, 760, .2], [W * .55, H * 1.05, 700, .14]].forEach(([gx, gy, gr, ga]) => {
     g = ctx.createRadialGradient(gx, gy, 10, gx, gy, gr); g.addColorStop(0, hexA(C, ga)); g.addColorStop(1, hexA(C, 0));
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   });
@@ -10635,7 +10721,12 @@ async function drawBuild() {
   // ---- left column: portrait, weapon, crit value
   const LX = 36, LW = 470;
   ctx.save(); rr(ctx, LX, 36, LW, 590, 18); ctx.clip();
-  ctx.fillStyle = hexA(C, .18); ctx.fillRect(LX, 36, LW, 590);
+  if (soft) {   // the same again, brighter and darkening towards the bottom, so they stand out from it
+    if (sp) blurSp(LX, 36, LW, 590, 14);
+    else { g = ctx.createLinearGradient(LX, 36, LX + LW * .5, 626); pal.forEach((c, i) => g.addColorStop(i / 2, c)); ctx.fillStyle = g; ctx.fillRect(LX, 36, LW, 590); }
+    g = ctx.createLinearGradient(0, 36, 0, 626); g.addColorStop(0, "rgba(13,12,19,.05)"); g.addColorStop(.55, "rgba(13,12,19,.2)"); g.addColorStop(1, "rgba(13,12,19,.7)");
+    ctx.fillStyle = g; ctx.fillRect(LX, 36, LW, 590);
+  } else { ctx.fillStyle = hexA(C, .18); ctx.fillRect(LX, 36, LW, 590); }
   if (art) drawCover(ctx, art, LX, 36, LW, 590, .12);
   else { ctx.fillStyle = hexA(C, .4); ctx.font = `900 260px ${F}`; center(I.name.slice(0, 1), LX + LW / 2, 420); }
   ctx.restore();
@@ -10693,7 +10784,7 @@ async function drawBuild() {
   };
   // ---- stats panel with the Resonance Chain down its left side
   const SY = 150, SW = 880, SH = 330;
-  glass(RX, SY, SW, SH, 18, "rgba(255,255,255,.07)");
+  glass(RX, SY, SW, SH, 18, soft ? "rgba(13,12,19,.3)" : "rgba(255,255,255,.07)");
   for (let i = 0; i < 6; i++) {
     const cy = SY + 40 + i * 50, on = i < I.seq, ci = img("fi:c" + i);
     if (ci) { node(ci, RX + 44, cy, 19, false, on, 34); continue; }
@@ -10929,7 +11020,7 @@ function homeUpcoming(C) {
   // a banner with someone new gets a card with their poster
   const card = x => { const n = x.res[0], a = artsOf(n), i = upInfo(x, n), p = a.po || soonPic(n);
     return `<button class="cnx" type="button" data-up="${esc(x.ver)}" style="--ec:${EL_COLOR[i.el] || "var(--primary)"}">
-      ${p ? `<img class="cnx-art${a.po ? "" : " sq"}" src="${esc(p)}" alt="">` : ""}
+      ${artBack(x.res[0])}${p ? `<img class="cnx-art${a.po ? "" : " sq"}" src="${esc(p)}" alt="">` : ""}
       <span class="cnx-b"><span class="cnx-top">${x.ver ? "Version " + esc(x.ver) : "New banner"}${x.phase ? DOT + "Phase " + (x.phase > 1 ? "II" : "I") : ""}</span>
         <b class="cnx-n">${esc(nameList(x.res))}</b>
         <span class="up-tags">${upTags(i)}</span>
@@ -11370,6 +11461,52 @@ function homeChrome() {
   if (a) a.classList.toggle("upd", !!appUpdate());
   if ($("appVer")) $("appVer").textContent = DATA && DATA.app && DATA.app.version ? " \u00b7 WuWa Companion " + DATA.app.version : "";
 }
+// ---- the page background, on every page: the resonator whose build is open, else the one on the banner now (or yours)
+// picked in Settings, kept as "look|whose": blur, glow or solid, and ban (the banner on now) or me
+const BG_K = [["solid", "Solid"], ["blur", "Blurred art"], ["glow", "Colour glow"]];
+const BG_TIP = "Banner on now: the featured resonator, so it changes by itself with every banner.\n\nYour resonator: the one in your profile picture, or your best build if you haven't picked one.\n\nA build page always uses its own resonator.";
+const hbg = (() => { const [k, w] = String(store.get("wuwa.bg") || "").split("|"); return { k: BG_K.some(x => x[0] === k) ? k : "blur", w: w === "me" ? "me" : "ban", key: "" }; })();
+const bgVal = () => hbg.k + "|" + hbg.w;
+function pageBgWho(any) {   // any: not the build page's own (for the pictures in Settings)
+  const ok = n => n && artsOf(n).sp;
+  if (!any && state.view === "build" && bld.b) { try { return buildInfo().name; } catch (e) { } }
+  if (hbg.w === "me") {
+    const a = ol.me && ol.me.avatar; if (ok(a)) return a;
+    try { const b = buildScores().filter(x => !x.who && ok(x.I.name)).sort((x, y) => y.use - x.use)[0]; if (b) return b.I.name; } catch (e) { }
+  }
+  return liveBanners(FEATURED_RES).flatMap(b => arr(b.five)).find(ok) || "";
+}
+function pageBg() {
+  if (!DATA) return;
+  let L = $("pageBg");
+  if (!L) { L = document.createElement("div"); L.id = "pageBg"; L.setAttribute("aria-hidden", "true"); document.body.prepend(L); }
+  const n = hbg.k === "solid" ? "" : pageBgWho(), sp = hbg.k === "blur" && n ? artsOf(n).sp : "", key = hbg.k + "|" + n; if (hbg.key === key) return; hbg.key = key;
+  const add = (cls, html, P) => {   // the new one fades in over the old one
+    if (hbg.key !== key) return;
+    const i = document.createElement("i"); i.className = cls; i.innerHTML = html; if (P) P.forEach((c, j) => i.style.setProperty("--g" + (j + 1), c));
+    const old = [...L.children]; L.append(i); if (cls !== "bl") old.forEach(x => x.classList.add("out")); setTimeout(() => old.forEach(x => x.remove()), 850);
+    document.documentElement.classList.toggle("art-bg", !!html);
+  };
+  if (sp) { const im = new Image(); im.onload = () => add("bl", `<img src="${esc(sp)}" alt="">`); im.onerror = () => add("", ""); im.src = sp; }
+  else if (n) artColors(n).then(P => add(P ? "gl" : "", "", P));
+  else add("", "");
+}
+// the Background card in Settings. Like the theme, a pick shows at once and goes back if the window is closed without saving
+function stBgHtml() {
+  const n = pageBgWho(true), sp = n && artsOf(n).sp;
+  if (n) artColors(n).then(P => { const g = document.querySelector("#pfBody .st-bgp .gl"); if (P && g) P.forEach((c, i) => g.style.setProperty("--g" + (i + 1), c)); });
+  return `<div class="st-card" id="stBg">${stHead("pic", "Background", "What shows behind every page")}
+      <div class="st-bgs" role="group" aria-label="Background">${BG_K.map(([k, l]) => `<button type="button" class="st-bgo${k === hbg.k ? " on" : ""}" data-bgk="${k}" aria-pressed="${k === hbg.k}"><span class="st-bgp">${k === "blur" && sp ? `<i class="bl"><img src="${esc(sp)}" alt=""></i>` : k === "glow" ? `<i class="gl"></i>` : ""}</span>${l}<span class="st-tick">${ST_IC.check}</span></button>`).join("")}</div>
+      <div class="st-bgw${hbg.k === "solid" ? " off" : ""}"><span>Whose art${qi(BG_TIP)}</span>${segSw("stBgW", [["ban", "Banner on now"], ["me", "Your resonator"]], hbg.w, "data-bgw")}</div></div>`;
+}
+function bgPick(k, w) {
+  if (k) hbg.k = k; if (w) hbg.w = w;
+  pageBg(); stDirty();
+  const c = $("stBg"); if (!c) return;
+  if (w) { c.outerHTML = stBgHtml(); segGo($("stBg")); const b = $("stBg").querySelector("[data-bgw].on"); if (b) b.focus({ preventScroll: true }); return; }
+  c.querySelectorAll(".st-bgo").forEach(b => { const on = b.dataset.bgk === hbg.k; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  c.querySelector(".st-bgw").classList.toggle("off", hbg.k === "solid"); c.querySelectorAll("[data-bgw]").forEach(b => b.disabled = hbg.k === "solid");
+}
 function renderHome() {
   if (!$("view-home")) return;
   const me = profCur(), acc = acctOf(me.uid);
@@ -11725,7 +11862,7 @@ function srShow() {
   const how = r.feat === false && sim.b === 1 ? `<span class="sr-c bad">Lost the 50/50</span>` : r.won ? `<span class="sr-c ok">Won the 50/50</span>` : "", el = r.w ? "" : elOf(r.n);
   sr.t = Date.now();
   const m = $("srModal"); m.style.setProperty("--ec", EL_COLOR[el] || "#ffd000");
-  $("srBody").innerHTML = `<div class="sr-fl"></div><img class="sr-im ${b.c}" src="${esc(b.src)}" alt="" draggable="false">
+  $("srBody").innerHTML = `${r.w ? "" : artBack(r.n)}<div class="sr-fl"></div><img class="sr-im ${b.c}" src="${esc(b.src)}" alt="" draggable="false">
     <div class="sr-t"><span class="sr-st">${STAR.repeat(5)}</span><b>${esc(r.n)}</b><span class="sr-cs">${el ? `<span class="sr-c el">${typeIcon(el) ? `<img src="${esc(typeIcon(el))}" alt="">` : ""}${esc(el)}</span>` : ""}<span class="sr-c">Pity ${r.pity}</span>${how}</span></div>
     <div class="sr-go">${sr.L.length > 1 ? `<b>${sr.i + 1} / ${sr.L.length}</b>` : ""}Click to continue</div>`;
 }
@@ -13012,6 +13149,7 @@ function renderAll() {
   renderHeader(); renderBanners(); renderPanels(); renderRecent(); renderHistPool(); renderHist();
   homeChrome();
   renderView(); achDot();
+  pageBg();
   if (!motion.first && pools.length) { motion.first = true; enterView(); }
 }
 
@@ -13184,6 +13322,7 @@ function renderProfBox() {
   // redrawn only when it changed, so the picture doesn't blink
   const bx = $("profBox");
   if (!sameH(bx, html) && !bx.querySelector(".dd.open")) setH(bx, html);
+  if (hbg.w === "me") pageBg();   // it can follow your profile picture
   navDot.fr = nNew; navDots();
 }
 $("profBox").addEventListener("change", e => {
@@ -13204,6 +13343,7 @@ const ST_IC = {
   lock: stI('<rect x="4.5" y="10.5" width="15" height="10.5" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/><path d="M12 15v2"/>'),
   users: stI('<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9" r="2.6"/><path d="M15.8 14.6c2.4-.3 4.3 1.2 4.8 4.4"/>'),
   cloud: stI('<path d="M7 18.5a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 8.5a4 4 0 0 1-.5 10Z"/>'),
+  pic: stI('<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m4 17 5-4 3.5 2.8L16.5 12l4 4"/>'),
   palette: stI('<path d="M12 3a9 9 0 0 0 0 18c1.1 0 1.7-.8 1.7-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.7-1.7H16a5 5 0 0 0 5-5c0-4-4-7.2-9-7.2Z"/><circle cx="7.5" cy="11" r="1.1" fill="currentColor"/><circle cx="10" cy="7.3" r="1.1" fill="currentColor"/><circle cx="14.5" cy="7.3" r="1.1" fill="currentColor"/><circle cx="17" cy="11" r="1.1" fill="currentColor"/>'),
   pen: stI('<path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17Z"/><path d="m14.5 7.5 3 3"/>'),
   hash: stI('<path d="M5 9h15M4 15h15M10 3 8 21M16 3l-2 18"/>'),
@@ -13288,7 +13428,7 @@ function stProfileHtml() {
         <label class="st-f"><span>UID</span><span class="st-inp">${ST_IC.hash}<input class="inp" type="text" data-stf="uid" value="${esc(d.uid)}" placeholder="9 digits" inputmode="numeric" maxlength="12" autocomplete="off">
           <button class="st-copy" type="button" data-st-copy aria-label="Copy UID" data-tip="Copy UID">${ST_IC.copy}</button></span></label>
       </div><div class="st-meta" id="stMeta">${meta}</div></div>`;
-  return hero + theme + det;
+  return hero + theme + stBgHtml() + det;
 }
 function stAccountHtml() {
   const { s, me } = stOnline();
@@ -13337,7 +13477,7 @@ function renderProfiles() {
 function stDirty() {
   try {
     if (!st.d) return;
-    const p = profCur(), dirty = st.d.name.trim() !== String(p.name || "") || st.d.uid !== String(p.uid || "") || stTheme() !== st.th0;
+    const p = profCur(), dirty = st.d.name.trim() !== String(p.name || "") || st.d.uid !== String(p.uid || "") || stTheme() !== st.th0 || bgVal() !== st.bg0;
     $("stSave").disabled = !dirty || !!st.err;
   } catch (e) { }
 }
@@ -13352,7 +13492,7 @@ function stSave() {
   if (twin) { st.err = "Profile " + profLabel(twin) + " already has this UID"; renderProfiles(); return; }
   const uidCh = (p.uid || "") !== d.uid;
   p.name = d.name.trim().slice(0, 24); p.uid = d.uid; profSave(P);
-  st.th0 = stTheme();
+  st.th0 = stTheme(); if (bgVal() !== st.bg0) { st.bg0 = bgVal(); store.set("wuwa.bg", st.bg0); }
   renderProfBox(); renderHeader(); if (uidCh && DATA) setData(DATA);   // the pulls shown follow the UID
   closeProfiles(); undoBar("Settings saved", null);
 }
@@ -13396,7 +13536,7 @@ function openUpcoming(v) {
   $("upHead").innerHTML = `Version ${esc(v)}${qi(big.length ? UP_EXP : "Teased for this version: none of them are on an official banner notice yet, so what's shown here (and the order they come in) can still change. The list is checked again every time the tracker runs.")}`;
   // someone new: their poster over their splash art, with their weapon and the reruns beside them
   const panel = (x, n, k) => { const a = artsOf(n), i = upInfo(x, n), p = a.po || soonPic(n), w = x.wpn.find(y => upInfo(x, y).wpn === i.wpn) || x.wpn[k];
-    return `<div class="ux" style="--ec:${EL_COLOR[i.el] || "var(--primary)"}">${a.sp ? `<img class="ux-bg" src="${esc(a.sp)}" alt="">` : ""}
+    return `<div class="ux" style="--ec:${EL_COLOR[i.el] || "var(--primary)"}">${artBack(n)}${a.sp ? `<img class="ux-bg" src="${esc(a.sp)}" alt="">` : ""}
       ${p ? `<${gvOk(n) ? `button type="button" ${gvAt(n)}` : "span"} class="ux-po"><img class="${a.po ? "" : "sq"}" src="${esc(p)}" alt=""></${gvOk(n) ? "button" : "span"}>` : ""}
       <div class="ux-b"><span class="cnx-top">${x.phase ? "Phase " + (x.phase > 1 ? "II" : "I") : "New 5" + STAR}</span><b class="ux-n">${esc(n)}</b><span class="up-tags">${upTags(i)}</span>
         <span class="cnx-d"><b>${esc(upDates(x))}</b><small>${x.start ? upIn(x.start) : ""}${x.exp && x.end ? (x.start ? DOT : "") + "expected" : ""}</small></span>
@@ -13420,7 +13560,7 @@ const gvList = () => arr(DATA && DATA.arts).filter(a => a && (a.po || a.sp));
 function gvShow(dir) {
   const a = artsOf(gv.n), k = a[gv.k] ? gv.k : a.po ? "po" : "sp", st = $("gvStage"), disp = nameListFix(a.name);
   $("gvName").textContent = disp;
-  $("gvSw").innerHTML = a.po && a.sp ? segSw("gvSeg", [["po", "Poster"], ["sp", "Splash art"]], k, "data-gvs", "sm") : ""; segGo($("gvSw"));
+  $("gvSw").innerHTML = a.po && a.sp ? segSw("gvSeg", [["po", "Poster"], ["sp", "Splash art"]], k, "data-gvs") : ""; segGo($("gvSw"));
   const im = new Image(); im.alt = disp; im.className = "gv-im " + k + (REDUCED || dir === undefined ? "" : dir > 0 ? " gv-r" : dir < 0 ? " gv-l" : " gv-i"); im.draggable = false; im.src = a[k];
   st.replaceChildren(im);
   // the ones either side, so the arrows don't wait
@@ -14012,7 +14152,8 @@ function pcWho(id) {
   return ((ol.fr && ol.fr.friends) || []).find(p => p.id === id) || null;
 }
 const pcMine = () => ol.me && pc.id === ol.me.id;
-const pcArt = n => { const po = artsOf(n).po; if (po) return po; const a = ART[n] || (/^Rover/.test(n) ? ART["Female Rover"] || ART["Male Rover"] : ""); return a ? (DATA.thumbs && DATA.thumbs[a]) || a : resPic(n); };
+// a favourite's picture: their portrait (the whole figure, no background), else the poster
+const pcArt = n => { const po = artsOf(n).po; if (po && !ART[n]) return po; const a = ART[n] || (/^Rover/.test(n) ? ART["Female Rover"] || ART["Male Rover"] : ""); return a || resPic(n); };
 const pcUidNow = () => { const p = profCur(); return (p && p.uid) || (DATA && DATA.player) || ""; };
 function pcTop(id) {
   const mine = ol.me && id === ol.me.id, of = x => mine ? !x.who : x.who && x.who.id === id;
@@ -14030,7 +14171,7 @@ function pcViewHtml() {
   if (p.since) meta.push(`<span class="pc-chip">${FR_IC.ppl}<small>Friends since</small><b>${esc(new Date(p.since).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }))}</b></span>`);
   const T = pcTop(p.id), U = x => `<span class="pc-pct" style="color:${x.grade ? x.grade[1] : x.g[1]}">${gPct(x.grade ? x.use : x.g[2])}<small>%</small></span>`;
   const sec = (h, body, empty) => `<section class="pc-sec"><h3>${h}</h3>${body || `<div class="pc-none">${empty}</div>`}</section>`;
-  const favH = favs.length ? `<div class="pc-favs">${favs.map(n => { const s = pcArt(n); const g = gvOk(n); return `<${g ? `button type="button" ${gvAt(n)}` : "div"} class="pc-fav">${s ? `<img${artsOf(n).po ? ' class="po"' : ""} src="${esc(s)}" alt="" loading="lazy">` : ""}<span>${esc(n)}</span></${g ? "button" : "div"}>`; }).join("")}</div>` : "";
+  const favH = favs.length ? `<div class="pc-favs">${favs.map(n => { const s = pcArt(n), g = gvOk(n); return `<${g ? `button type="button" ${gvAt(n)}` : "div"} class="pc-fav">${artBack(n)}${s ? `<img${s === artsOf(n).po ? ' class="po"' : ""} src="${esc(s)}" alt="" loading="lazy">` : ""}<span>${esc(n)}</span></${g ? "button" : "div"}>`; }).join("")}</div>` : "";
   const bH = T.B.length ? `<div class="pc-tops">${T.B.map(x => `<div class="pc-top">${avatar(avName(x.I), x.I.q)}<span class="pc-tn"><b>${esc(x.I.name)}</b>${gradePill(x.grade)}</span>${U(x)}</div>`).join("")}</div>` : "";
   const eH = T.E.length ? `<div class="pc-tops">${T.E.map(x => { const xi = echoByName(x.q.echo);
       return `<div class="pc-top"><span class="pc-ec">${xi && xi.i ? `<img src="${esc(xi.i)}" alt="">` : ""}</span><span class="pc-tn"><b>${esc(xi ? xi.n : "Cost " + x.q.cost + " echo")}</b><small>on ${esc(x.I.name)}</small></span>${gradePill(x.g)}${U(x)}</div>`; }).join("")}</div>` : "";
@@ -14054,7 +14195,7 @@ function pcEditHtml() {
   const spRank = n => { const i = f.favs.findIndex(x => x && nameKey(x) === nameKey(n)); return i >= 0 ? i : own.some(x => nameKey(x) === nameKey(n)) ? 5 : 9; };
   const BG = spOn ? spList().sort((a, b) => spRank(a[1]) - spRank(b[1]) || a[1].localeCompare(b[1])) : NC;
   return `<div class="pc-ed">
-    <div class="field"><span class="pc-bgh"><span class="hq">Background${qi("The picture at the top of your card: one of the game's namecards, or a resonator's splash art (your favourites come first).")}</span>${segSw("pcBg", [["nc", "Namecards"], ["sp", "Splash art"]], spOn ? "sp" : "nc", "data-pcbg", "sm")}</span>
+    <div class="field"><span class="pc-bgh"><span class="hq">Background${qi("The picture at the top of your card: one of the game's namecards, or a resonator's splash art (your favourites come first).")}</span>${segSw("pcBg", [["nc", "Namecards"], ["sp", "Splash art"]], spOn ? "sp" : "nc", "data-pcbg")}</span>
       ${NC.length || spOn ? "" : `<div class="pc-none">Run the app once more to get the namecards and titles</div>`}<div class="pc-ncs${spOn ? " sp" : ""}"${BG.length ? "" : " hidden"}>${[["", ""]].concat(BG).map(x => `<button type="button" class="pc-nco${String(f.namecard || "") === String(x[0]) ? " on" : ""}" data-pc="nc" data-v="${x[0]}" ${x[1] ? `data-tip="${esc(x[1])}"` : ""}>${x[2] ? `<img style="${x[3] ? spF(x[1]) : ""}" src="${esc(x[2])}" alt="" loading="lazy">` : "<span>None</span>"}</button>`).join("")}</div></div>
     <div class="field"><span class="hq">Title${qi("Shown under your name, like in the game.")}</span>
       <div class="pc-tts"${TT.length ? "" : " hidden"}><button type="button" class="pc-tto${!f.title ? " on" : ""}" data-pc="tt" data-v=""><span>None</span></button>${TT.map(t => `<button type="button" class="pc-tto${+f.title === t[0] ? " on" : ""}" data-pc="tt" data-v="${t[0]}">${titleHtml(t[0], 190)}</button>`).join("")}</div></div>
@@ -14142,7 +14283,8 @@ document.addEventListener("click", e => {
 // ---- the Leaderboard page: Best Builds and Best Echoes with your friends' (Everyone / Friends once you have a friend)
 const lb = { w: store.get("wuwa.lbWho") === "friends" ? "friends" : "all" };
 function olLbOn() { try { return !!(ol.s && ol.me && ol.fr && ol.fr.friends.length); } catch (e) { return false; } }
-function lbSw(p) { return olLbOn() ? segSw("lbw" + p, [["all", "Everyone"], ["friends", "Friends"]], lb.w, "data-lbw", "sm") : ""; }
+function lbSw(p) { return olLbOn() ? segSw("lbw" + p, [["all", "Everyone"], ["friends", "Friends"]], lb.w, "data-lbw") : ""; }
+const lbShow = k => ["Show", lbSw("lb" + k), "", "pin"];   // always at the right end of the bar
 // who a build or echo belongs to: friends always by name; "You" only when the list mixes yours with friends' (mixed),
 // since a list of only yours would say it on every row
 const lbTag = (x, mixed) => x.who ? `<span class="lb-own" data-pcid="${esc(x.who.id)}" role="button" tabindex="0" data-tip="${esc(olName(x.who))}'s build${x.who.username ? " (@" + esc(x.who.username) + ")" : ""}: click for their card">${olAv(x.who)}<span>${esc(olName(x.who))}</span></span>`
@@ -14161,9 +14303,8 @@ function olLbRedraw() {
 }
 const lbPage = { t: store.get("wuwa.lbTab") === "echoes" ? "echoes" : "builds" };
 function renderLb() {
-  const T = lbPage.t, mT = snapMotion($("lbTabs"));
-  $("lbTabs").querySelectorAll(".pill").forEach(b => b.classList.toggle("on", b.dataset.t === T));
-  playMotion($("lbTabs"), mT);
+  const T = lbPage.t;
+  if ($("lbTabs").dataset.t !== T) { $("lbTabs").dataset.t = T; $("lbTabs").innerHTML = segSw("lbSeg", [["builds", "Builds"], ["echoes", "Echoes"]], T, "data-lbt", "lg"); segGo($("lbTabs")); }
   $("lbBestBox").hidden = T !== "builds"; $("lbRareBox").hidden = T !== "echoes";
   const j = $("lbJoin"), me = olMeNow(), on = olLbOn();
   j.hidden = on;
@@ -14176,7 +14317,7 @@ function lbGoTab(t) {
   lbPage.t = t; store.set("wuwa.lbTab", t); renderLb();
   popIn(document.querySelectorAll(t === "echoes" ? "#lbRare .rk-card, #lbRare .rk-row" : "#lbBest .rk-card, #lbBest .bb-row"));
 }
-$("lbTabs").querySelectorAll(".pill").forEach(b => b.onclick = () => lbGoTab(b.dataset.t));
+$("lbTabs").addEventListener("click", e => { const b = e.target.closest("[data-lbt]"); if (!b) return; lbGoTab(b.dataset.lbt); const n = $("lbTabs").querySelector(".seg-b.on"); if (n) n.focus({ preventScroll: true }); });
 $("lbJoin").addEventListener("click", e => { if (e.target.closest("[data-lbjoin]")) openOl(); });
 function lbGo(e, render, box, sel) {
   const w = e.target.closest("[data-lbw]"); if (!w) return false;
@@ -14184,7 +14325,7 @@ function lbGo(e, render, box, sel) {
   return true;
 }
 function openProfiles() {
-  st.tab = "profile"; st.d = null; st.err = ""; st.th0 = stTheme(); st.avOpen = false;
+  st.tab = "profile"; st.d = null; st.err = ""; st.th0 = stTheme(); st.bg0 = bgVal(); st.avOpen = false;
   renderProfiles();
   const m = $("pfModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
 }
@@ -14192,6 +14333,7 @@ function closeProfiles() {
   const m = $("pfModal");
   if (m.hidden || m.classList.contains("closing")) return;
   if (st.th0 && stTheme() !== st.th0 && window.themePick) themePick(st.th0);   // not saved: the theme goes back
+  if (st.bg0 && bgVal() !== st.bg0) { [hbg.k, hbg.w] = st.bg0.split("|"); pageBg(); }   // and the background
   st.d = null;
   document.body.classList.remove("noscroll");
   if (REDUCED) { m.hidden = true; return; }
@@ -14217,6 +14359,7 @@ $("pfModal").addEventListener("click", e => {
     return;
   }
   const th = e.target.closest(".st-th"); if (th) { if (window.themePick) themePick(th.dataset.theme); return; }
+  const bk = e.target.closest("[data-bgk]"), bw = e.target.closest("[data-bgw]"); if (bk || bw) { bgPick(bk && bk.dataset.bgk, bw && bw.dataset.bgw); return; }
   const o = e.target.closest("[data-pf-ol]");
   if (o) {
     const a = o.dataset.pfOl;
