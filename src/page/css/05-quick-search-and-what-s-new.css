@@ -1,0 +1,60 @@
+  /* ---------- quick search and What's new */
+  .qs-btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 8px 0 10px;border-radius:8px;border:1px solid var(--accent);background:var(--bg);color:var(--fg-50);font:inherit;font-size:13px;cursor:pointer;flex:none;transition:color .15s,border-color .15s,background .15s}
+  .qs-btn:hover{color:var(--fg);border-color:var(--input)}
+  /* a wide search box where there is room: it gives way first when the bar gets tight */
+  .qs-btn{flex:0 30 300px;min-width:150px;padding-left:12px}
+  .qs-btn kbd{margin-left:auto}
+  @media (max-width:1300px){.qs-btn{flex:none;min-width:0}}
+  @media (min-width:1301px){.bar.main .nav{flex-shrink:0}}
+  .qs-btn svg{width:15px;height:15px}
+  .qs-btn kbd,.qs-hint kbd{font:inherit;font-size:11px;font-weight:600;line-height:18px;padding:0 6px;border-radius:5px;background:var(--accent);color:var(--fg-75)}
+  @media (max-width:1200px){.qs-btn .qs-l,.qs-btn kbd{display:none}.qs-btn{padding:0;width:32px;justify-content:center}}
+  .qs.modal{align-items:flex-start;padding-top:min(14vh,120px)}
+  .qs-box{width:min(640px,100%);background:var(--card);border:1px solid var(--accent);border-radius:14px;box-shadow:0 24px 64px rgba(0,0,0,.55);overflow:hidden;display:flex;flex-direction:column;max-height:min(70vh,620px)}
+  .qs-in{display:flex;align-items:center;gap:12px;padding:0 18px;border-bottom:1px solid var(--accent)}
+  .qs-in > svg{width:20px;height:20px;color:var(--fg-50);flex:none}
+  .qs-in input{flex:1;min-width:0;height:58px;border:0;background:transparent;color:var(--fg);font:inherit;font-size:17px;outline:none}
+  .qs-in input::placeholder{color:var(--fg-50)}
+  .qs-list{overflow:auto;padding:8px}
+  .qs-head{font-size:11.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-50);padding:6px 10px 4px}
+  .qs-it{display:grid;grid-template-columns:36px minmax(0,1fr) auto;align-items:center;gap:12px;width:100%;padding:7px 10px;border:0;border-radius:10px;background:transparent;color:var(--fg);font:inherit;text-align:left;cursor:pointer;transition:background .12s}
+  .qs-it.on{background:var(--fg-10)}
+  .qs-ic{width:36px;height:36px;border-radius:9px;display:grid;place-items:center;background:var(--accent);color:var(--fg-75);overflow:hidden}
+  .qs-ic svg{width:17px;height:17px}
+  .qs-ic.pic{border-radius:50%}
+  .qs-ic img{width:100%;height:100%;object-fit:cover}
+  .qs-it.on .qs-ic:not(.pic){background:color-mix(in oklab,var(--primary) 20%,var(--accent));color:var(--primary)}
+  .qs-t{display:flex;flex-direction:column;min-width:0}
+  .qs-t b{font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .qs-t b mark{background:none;color:var(--primary)}
+  .qs-t small{font-size:12px;color:var(--fg-50);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .qs-k{font-size:11px;font-weight:600;color:var(--fg-50);padding:2px 8px;border-radius:99px;background:var(--accent)}
+  .qs-none{padding:28px 12px;text-align:center;color:var(--fg-50)}
+  .qs-hint{display:flex;gap:16px;padding:9px 16px;border-top:1px solid var(--accent);font-size:12px;color:var(--fg-50)}
+  .qs-hint span{display:inline-flex;align-items:center;gap:5px}
+  @media (max-width:560px){.qs.modal{padding:12px}.qs-hint{display:none}.qs-k{display:none}.qs-it{grid-template-columns:36px minmax(0,1fr)}}
+  .qs.modal:not([hidden]) .qs-box{animation:qsIn .22s var(--ease)}
+  .qs.modal.closing .qs-box{animation:boxOut .16s ease forwards}
+  @keyframes qsIn{from{opacity:0;transform:translateY(-10px) scale(.98)}}
+  .wn-box{width:min(620px,100%)}
+  .wn-v{font-size:12px;font-weight:700;padding:2px 9px;border-radius:99px;background:color-mix(in oklab,var(--primary) 18%,transparent);color:var(--primary);vertical-align:3px;margin-left:6px}
+  .wn-list{display:flex;flex-direction:column;gap:6px;padding-top:12px}
+  .wn-it{display:grid;grid-template-columns:28px minmax(0,1fr) 16px;gap:12px;align-items:center;padding:10px 12px;border-radius:10px;color:var(--fg);text-decoration:none;background:var(--bg);box-shadow:var(--hl);animation:rise .4s var(--ease) backwards;animation-delay:calc(120ms + var(--i) * 45ms);transition:transform .18s var(--ease),background .15s}
+  a.wn-it:hover{transform:translateX(3px);background:var(--fg-10)}
+  .wn-n{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:12.5px;font-weight:800;background:color-mix(in oklab,var(--primary) 18%,transparent);color:var(--primary)}
+  .wn-it b{display:block;font-size:14px}
+  .wn-it small{display:block;font-size:12.5px;line-height:17px;color:var(--fg-75)}
+  /* each change: an icon and a tag for its kind (New / Improved / Fixed), the title and text lined up on the left */
+  .wn-it{--c:var(--fg-75)} .wn-it.k-new{--c:var(--primary)} .wn-it.k-imp{--c:var(--four)} .wn-it.k-fix{--c:var(--good-t)}
+  .wn-it[class*="k-"]{grid-template-columns:32px minmax(0,1fr) 16px;align-items:start;padding:12px 14px}
+  .wn-it[class*="k-"] .wn-go{align-self:center}
+  .wn-ic{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;color:var(--c);background:color-mix(in oklab,var(--c) 15%,transparent)}
+  .wn-ic svg{width:17px;height:17px}
+  @media (max-width:520px){ .wn-it[class*="k-"]{grid-template-columns:28px minmax(0,1fr);gap:10px;padding:10px} .wn-it[class*="k-"] .wn-go{display:none} .wn-ic{width:28px;height:28px;border-radius:8px} .wn-ic svg{width:15px;height:15px} .wn-tag{padding:2px 6px;font-size:9.5px} }
+  .wn-h{display:flex;align-items:flex-start;gap:10px;margin-bottom:2px}
+  .wn-h b{flex:1;min-width:0}
+  .wn-tag{flex:none;margin-top:1px;padding:2px 8px;border-radius:99px;font-size:10.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--c);background:color-mix(in oklab,var(--c) 15%,transparent)}
+  .wn-go{width:16px;height:16px;color:var(--fg-50)}
+  #wnAll > .wn-ver{margin:22px 0 -2px;font-size:16px;line-height:20px;font-weight:700;letter-spacing:0;color:var(--primary);scroll-margin-top:12px} #wnAll > .wn-ver:first-child{margin-top:4px}
+  .wn-foot{display:flex;justify-content:flex-end;align-items:center;gap:10px;padding-top:16px} .wn-foot .btn-sm{margin-right:auto;height:36px;padding:0 16px}
+  .wn-foot .btn-pri{height:36px;padding:0 20px}

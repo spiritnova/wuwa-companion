@@ -1,0 +1,53 @@
+  /* ---------- banner rail */
+  /* ---------- banner rail (248px column, 16:9 cards, 24px gap, list fades out at the bottom) */
+  .rail{position:sticky;top:96px;min-width:0}
+  .rail-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .rail-scroll{position:relative;height:75vh;max-height:75lvh}
+  #banners{height:100%;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;padding-top:24px;margin-top:-16px;
+           -webkit-mask-image:linear-gradient(#000 90%,transparent);mask-image:linear-gradient(#000 90%,transparent)}
+  #banners::-webkit-scrollbar{display:none}
+  #banners .list{display:flex;flex-direction:column;gap:24px;padding-bottom:40px}
+  .more{position:absolute;left:0;right:0;bottom:16px;width:max-content;margin:0 auto;display:flex;flex-direction:column;align-items:center;
+        padding:3px 12px 2px;border-radius:12px;background:color-mix(in oklab,var(--card) 82%,transparent);box-shadow:var(--hl);backdrop-filter:blur(6px);
+        font-size:12px;color:color-mix(in oklab,var(--fg) 92%,var(--bg));pointer-events:none;animation:bounce 1s infinite;transition:opacity .2s}
+  .more.hide{opacity:0}
+  @keyframes bounce{0%,100%{transform:translateY(-25%);animation-timing-function:cubic-bezier(.8,0,1,1)}50%{transform:none;animation-timing-function:cubic-bezier(0,0,.2,1)}}
+  .bcard{position:relative;flex:none;aspect-ratio:16/9;width:100%;border-radius:var(--r);background:var(--card);border:0;box-shadow:var(--hl);
+         cursor:pointer;text-align:left;padding:16px;display:flex;flex-direction:column;justify-content:space-between;
+         transition:box-shadow .15s,background .15s}
+  .bcard:hover{box-shadow:var(--hl-lg)}
+  .bcard.on{background:var(--accent)}
+  .bcard .art{position:absolute;right:0;bottom:-8px;width:50%;height:auto;display:block;pointer-events:none;
+              -webkit-mask-image:linear-gradient(#000 90%,transparent);mask-image:linear-gradient(#000 90%,transparent);
+              transition:transform .15s}
+  .bcard .art.wp{bottom:0}
+  .bcard .art.m2{width:44%} .bcard .art.m2.i1{right:30%}
+  .bcard .art.m3{width:38%} .bcard .art.m3.i1{right:19%} .bcard .art.m3.i2{right:38%}
+  .bcard .art.i1,.bcard .art.i2{filter:brightness(.8)}
+  /* several featured units: one at a time, crossfading in from the right (the old one drifts off to the left) */
+  .bcard .art.sl{opacity:0;transform:translateX(16px);transition:opacity .8s var(--ease),transform 1s var(--ease)}
+  .bcard .art.sl.was{transform:translateX(-16px)}
+  .bcard .art.sl.cur{opacity:1;transform:none}
+  .bcard:hover .art.wp.sl.cur{transform:scale(1.1)}
+  .bdots{display:flex;align-items:center;gap:4px;flex:none}
+  .bdots i{position:relative;display:block;width:6px;height:6px;border-radius:99px;background:color-mix(in oklab,var(--fg) 28%,transparent);cursor:pointer;
+           transition:width .3s var(--ease),background .3s}
+  .bdots i::after{content:"";position:absolute;inset:-5px -2px}
+  .bdots i:hover{background:var(--fg-50)}
+  .bdots i.cur{width:16px;background:var(--primary)}
+  .bwho{display:flex;align-items:center;gap:8px;height:16px;font-size:12px;line-height:16px;font-weight:600;color:var(--fg)}
+  .bwn{position:relative;flex:1;min-width:0;height:16px}
+  .bwn span{position:absolute;left:0;top:0;white-space:nowrap;opacity:0;transform:translateY(4px);transition:opacity .5s var(--ease),transform .5s var(--ease)}
+  .bwn span.cur{opacity:1;transform:none}
+  @media (prefers-reduced-motion:reduce){.bcard .art.sl,.bwn span,.bdots i{transition:none}}
+  .bfoot{position:relative;z-index:10;display:flex;flex-direction:column;gap:2px;filter:drop-shadow(0 1px 6px rgba(0,0,0,.5))}
+  .bleft{font-size:12px;line-height:16px;font-weight:600;color:var(--fg-75);white-space:nowrap}
+  .bcard:hover .art.wp{transform:scale(1.1)}
+  .bcard .pity{position:relative;z-index:1}
+  .bcard .pity > div{margin-bottom:8px}
+  .big{font-size:20px;line-height:28px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;filter:drop-shadow(0 25px 25px rgba(0,0,0,.15))}
+  .lbl{font-size:12px;line-height:16px;font-weight:600;white-space:nowrap}
+  .g{color:var(--five)} .p{color:var(--four)}
+  .bname{position:relative;z-index:10;max-width:21ch;font-weight:600;font-size:14px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+         filter:drop-shadow(0 25px 25px rgba(0,0,0,.15))}
+

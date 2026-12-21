@@ -78,6 +78,10 @@ The game folder is found automatically and remembered. If it isn't found, open `
 1. **Debug info**: click **Copy debug info** at the bottom of the page and paste it into the issue. It has the app version, your browser and any recent errors on the page. No UID or login links.
 2. **The log**: attach the newest file from the `wuwa-data\logs` folder. Every run of `run-wuwa.bat` is written there, one file per day. Old files delete themselves after 14 days. Your login link and Windows user name are left out, but your UID is in it.
 
+## Working on the code
+
+`wuwa-pulls.ps1` is built from the `src` folder: the PowerShell part is `src/app.ps1`, and the page is `src/page` (its markup in `index.html`, its style in `css`, its code in `js`, each joined in file-name order). Edit those, then run `node tools/build.js` (Node.js is only needed to build, not to use the app). `node tools/build.js --check` tells you if `wuwa-pulls.ps1` is out of date.
+
 ## Credits
 
 Data comes from the game's own Convene History, the [official Wuthering Waves site](https://wutheringwaves.kurogames.com/en/main/news/), [game8.co](https://game8.co/games/Wuthering-Waves), the [Wuthering Waves fandom wiki](https://wutheringwaves.fandom.com/), [encore.moe](https://encore.moe/), [prydwen.gg](https://www.prydwen.gg/wuthering-waves/characters) (simulated damage at each Resonance Chain level, version 3.8) and [wuwatracker.com](https://wuwatracker.com/) (portraits). Echo screenshots are read on your PC with [Tesseract.js](https://github.com/naptha/tesseract.js). The page footer lists exactly what comes from where.

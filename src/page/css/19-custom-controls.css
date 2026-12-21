@@ -1,0 +1,56 @@
+  /* ---------- custom controls (never the browser's own) */
+  *{scrollbar-color:var(--accent) transparent;scrollbar-width:thin}
+  input[type=number]{-moz-appearance:textfield;appearance:textfield}
+  input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+  .cs{position:relative;min-width:0}
+  .cs .dd-btn{width:100%;min-width:0;background:color-mix(in oklab,var(--input) 20%,transparent);text-align:left}
+  .cs .dd-btn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cs.open .dd-btn{box-shadow:0 0 0 3px color-mix(in oklab,var(--primary) 30%,transparent)}
+  .cs .dd-menu{max-height:300px;overscroll-behavior:contain}
+  .cs .dd-menu li.hide{display:none}
+  .cs .dd-menu li.find{position:sticky;top:-4px;margin:-4px -4px 4px;padding:6px;background:var(--card);border-bottom:1px solid var(--accent);border-radius:0;cursor:default;z-index:1}
+  .cs .dd-menu li.find:hover{background:var(--card)}
+  .cs .dd-menu li.find .inp{height:32px}
+  .cs .dd-menu li.act{background:var(--accent);color:var(--fg)}
+  .cs .dd-menu li.none{color:var(--fg-50);cursor:default;background:none;font-size:13px}
+  .srv-dd .dd-btn{height:24px;min-width:0;width:auto;border:0;background:transparent;padding:0 2px;gap:4px;font-size:12px;color:var(--fg-50);box-shadow:none}
+  .srv-dd .dd-btn:hover,.srv-dd.open .dd-btn{background:transparent;color:var(--fg);box-shadow:none}
+  .srv-dd .dd-btn svg{width:12px;height:12px}
+  .srv-dd .dd-menu{min-width:130px}
+  .dd .dd-btn svg.lead,.dd.open .dd-btn svg.lead{flex:none;width:13px;height:13px;margin-right:2px;transform:none;opacity:.85}
+  #tip{position:fixed;z-index:1000;left:0;top:0;pointer-events:none;max-width:300px;padding:6px 10px;border-radius:var(--r);background:var(--card);
+       border:1px solid var(--accent);box-shadow:0 8px 24px rgba(0,0,0,.45);font-size:12px;line-height:18px;font-weight:500;color:var(--fg);
+       white-space:pre-line;opacity:0;transform:translateY(2px);transition:opacity .12s,transform .12s}
+  #tip.on{opacity:1;transform:none}
+  #tip.rich{max-width:320px;min-width:230px;padding:10px 12px;white-space:normal}
+  .bt-h{display:flex;align-items:baseline;justify-content:space-between;gap:12px;font-size:13px}
+  .bt-h span{font-size:11.5px;color:var(--fg-75);white-space:nowrap}
+  .bt-list{display:grid;gap:6px;margin-top:9px;padding-top:9px;border-top:1px solid var(--accent)}
+  .bt-row{display:grid;grid-template-columns:34px minmax(0,1fr) auto;align-items:center;gap:10px}
+  .bt-pic{width:34px;height:34px;border-radius:50%;overflow:hidden;background:var(--accent);box-shadow:0 0 0 1px color-mix(in oklab,var(--gold, #e8b84a) 55%,transparent)}
+  .bt-pic img{width:100%;height:100%;object-fit:cover}
+  .bt-nm{display:grid;min-width:0}
+  .bt-nm b{font-size:13px;line-height:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .bt-nm small{display:flex;align-items:center;gap:4px;font-size:11px;line-height:15px;color:var(--fg-75)}
+  .bt-nm small img{width:13px;height:13px}
+  .bt-own{font-size:11px;font-weight:700;padding:1px 7px;border-radius:99px;background:color-mix(in oklab,var(--primary) 18%,transparent);color:var(--primary)}
+  .bt-own.no{background:var(--accent);color:var(--fg-50)}
+  /* "?" help icons: the explanation shows on hover / tap instead of sitting on the page */
+  .qi{flex:none;display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;border:1.5px solid currentColor;
+      color:var(--fg-50);font-style:normal;font-size:10px;line-height:1;font-weight:700;cursor:help;user-select:none;transition:color .12s}
+  .qi{position:relative;margin-left:6px}   /* never touching the words before it */
+  .qi::before{content:"";position:absolute;inset:-9px}   /* bigger tap target than the 15px icon */
+  .qi:hover,.qi:focus-visible{color:var(--primary);outline:none}
+  .hq{display:flex;align-items:center;gap:8px}
+  .hn-mid .qi{margin-left:6px;vertical-align:-2px}
+  .diff td > .qi{margin-left:8px;vertical-align:-2px}
+  .field > span.hq{gap:5px}
+  .it{display:inline-flex;width:20px;height:20px;flex:none;margin:-2px 1px -2px 0}
+  .it[hidden]{display:none}
+  .it img,.it-in{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 1px 1px rgba(0,0,0,.35))}
+  .it-in{width:18px;height:18px;vertical-align:-4px;margin-right:4px}
+  .field > span.hq b{font-weight:inherit;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .src-links{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:-4px 0 16px}
+  .src-links .lnk{display:inline-flex;align-items:center;gap:4px}
+  .lnk.warn{color:var(--bad-t)}
+

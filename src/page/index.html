@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WuWa Companion</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="saved.js"></script>
+<script>
+// Settings, Collection edits, builds and plans are kept in wuwa-data\saved.js on the PC. If the browser's copy is
+// missing (browsing data cleared) or older than that file, it's restored from the file before anything reads it.
+(function () { try {
+  var S = window.__wuwaSaved, ls = localStorage, stamp = +(ls.getItem("wuwa._stamp") || 0), k, i;
+  if (S && S.data && +S.at > stamp) {
+    for (i = ls.length - 1; i >= 0; i--) { k = ls.key(i); if (/^wuwa\.(?!_)/.test(k) && !(k in S.data)) ls.removeItem(k); }
+    for (k in S.data) ls.setItem(k, S.data[k]);
+    ls.setItem("wuwa._stamp", String(S.at));
+  }
+  // every later change is stamped, so the page knows the file needs writing
+  var P = Storage.prototype, set0 = P.setItem, rm0 = P.removeItem;
+  var touch = function (st, key) { if (st === localStorage && /^wuwa\.(?!_)/.test(key)) { set0.call(st, "wuwa._stamp", String(Date.now())); if (window.__wuwaDirty) window.__wuwaDirty(); } };
+  P.setItem = function (key, v) { var old = this.getItem(key); set0.call(this, key, v); if (old !== String(v)) touch(this, key); };
+  P.removeItem = function (key) { var had = this.getItem(key) !== null; rm0.call(this, key); if (had) touch(this, key); };
+  // Another tab of this page changed something. This tab's copy is out of date now: it saves nothing more and reloads,
+  // straight away if it's on screen, or when you come back to it. (Each run opens a new tab, and an old one left open
+  // used to save its older Collection, builds or plans over the newer ones.)
+  var stale = false, fresh = function () { if (stale && !document.hidden) { stale = false; location.reload(); } };
+  addEventListener("storage", function (e) {
+    if (e.storageArea !== localStorage || (e.key !== null && !/^wuwa\.(?!_)/.test(e.key))) return;
+    if (!stale) { stale = true; window.__wuwaLog && __wuwaLog("tabs", "changed in another tab, reloading this one"); }
+    setTimeout(fresh, 300);
+  });
+  document.addEventListener("visibilitychange", fresh);
+  var set1 = P.setItem, rm1 = P.removeItem;
+  P.setItem = function (key, v) { if (stale && this === localStorage && /^wuwa\.(?!_)/.test(key)) return; set1.call(this, key, v); };
+  P.removeItem = function (key) { if (stale && this === localStorage && /^wuwa\.(?!_)/.test(key)) return; rm1.call(this, key); };
+  // A small log of what went wrong on this page, for problem reports (Copy debug info in the footer):
+  // the newest 50 entries from the last 14 days. File paths are cut down to the file name.
+  window.__wuwaLog = function (kind, msg) {
+    try {
+      var L = JSON.parse(ls.getItem("wuwa._log") || "[]"), now = Date.now(), m = String(msg == null ? "" : msg).replace(/file:\/\/\/[^\s)]*\//g, "").slice(0, 800);
+      L = L.filter(function (x) { return now - x.t < 14 * 864e5; });
+      if (L.length && L[L.length - 1].k === kind && L[L.length - 1].m === m) L[L.length - 1].n = (L[L.length - 1].n || 1) + 1;
+      else L.push({ t: now, k: kind, m: m });
+      set0.call(ls, "wuwa._log", JSON.stringify(L.slice(-50)));
+    } catch (e) { }
+  };
+  addEventListener("error", function (e) {
+    if (!e.message) return;   // a picture that didn't load, not a script error
+    __wuwaLog("error", e.message + (e.filename ? " @ " + e.filename + ":" + e.lineno + ":" + e.colno : "") + (e.error && e.error.stack ? "\n" + e.error.stack : ""));
+  });
+  addEventListener("unhandledrejection", function (e) { var r = e.reason; __wuwaLog("error", (r && (r.stack || r.message)) || r); });
+} catch (e) { } })();
+</script>
+<script>try { var th = localStorage.getItem("wuwa.theme"); if (!/^(discord|navy|abyss|midnight|obsidian|graphite|tidal|twilight|aurora|light|paper|frost|blossom)$/.test(th || "")) th = "discord"; document.documentElement.dataset.theme = th; document.documentElement.classList.toggle("light", /^(light|paper|frost|blossom)$/.test(th)); } catch (e) { document.documentElement.dataset.theme = "discord"; }</script>
+<style>
+<!-- build:css -->
+</style>
+</head>
+<body>
+<div id="loadbar"></div>
+<div class="status hidden" id="status" role="status" aria-live="polite"><span class="spin"></span><span id="statusMsg"></span><button class="st-x" type="button" aria-label="Close">&times;</button><i class="st-time"></i></div>
+<header class="topbar">
+  <div class="bar main">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M12 5.5c.6 3.4 3.1 5.9 6.5 6.5-3.4.6-5.9 3.1-6.5 6.5-.6-3.4-3.1-5.9-6.5-6.5 3.4-.6 5.9-3.1 6.5-6.5Z" fill="currentColor" stroke="none"/></svg>
+      <span>WuWa Companion</span>
+    </div>
+    <nav class="nav">
+      <a href="#home" data-view="home" data-nav="home" class="on" aria-label="Home">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10.5 12 3.5l8.5 7"/><path d="M5.5 9v11.5h13V9"/><path d="M10 20.5v-6h4v6"/></svg>
+        <span class="nav-t">Home</span><i class="nav-dot"></i>
+      </a>
+      <a href="#tracker" data-nav="convene" data-grp aria-label="Convene">
+        <svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor"><path d="M208,144a15.78,15.78,0,0,1-10.42,14.94L146,178l-19,51.62a15.92,15.92,0,0,1-29.88,0L78,178l-51.62-19a15.92,15.92,0,0,1,0-29.88L78,110l19-51.62a15.92,15.92,0,0,1,29.88,0L146,110l51.62,19A15.78,15.78,0,0,1,208,144ZM152,48h16V64a8,8,0,0,0,16,0V48h16a8,8,0,0,0,0-16H184V16a8,8,0,0,0-16,0V32H152a8,8,0,0,0,0,16Zm88,32h-8V72a8,8,0,0,0-16,0v8h-8a8,8,0,0,0,0,16h8v8a8,8,0,0,0,16,0V96h8a8,8,0,0,0,0-16Z"/></svg>
+        <span class="nav-t">Convene</span><svg class="nav-car" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </a>
+      <a href="#collection" data-nav="res" data-grp aria-label="Resonators">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>
+        <span class="nav-t">Resonators</span><i class="nav-dot"></i><svg class="nav-car" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </a>
+      <a href="#echoes" data-nav="ec" data-grp aria-label="Echoes">
+        <span class="nav-ei"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 3.5h11l3.5 5-9 12-9-12Z"/><path d="M3 8.5h18M9.5 3.5 8 8.5l4 12 4-12-1.5-5"/></svg></span>
+        <span class="nav-t">Echoes</span><svg class="nav-car" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </a>
+      <a href="#leaderboard" data-nav="com" data-grp aria-label="Community">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9" r="2.6"/><path d="M15.8 14.6c2.4-.3 4.3 1.2 4.8 4.4"/></svg>
+        <span class="nav-t">Community</span><i class="nav-dot"></i><svg class="nav-car" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </a>
+    </nav>
+    <div class="spacer"></div>
+    <button class="qs-btn" id="qsBtn" type="button" aria-label="Search (Ctrl+K)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><span class="qs-l">Search</span><kbd>Ctrl K</kbd></button>
+    <div id="profBox"></div>
+  </div>
+  <div class="subbar"><div class="bar sub">
+    <div id="diskBox"></div>
+    <div id="themeBox" hidden></div>
+    <div id="srvBox"></div>
+    <div class="reset">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+      <span>Daily<span class="lbl-long"> Reset</span></span> <b id="rDaily">--</b>
+    </div>
+    <div class="reset">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="16" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></svg>
+      <span>Weekly<span class="lbl-long"> Reset</span></span> <b id="rWeekly">--</b>
+    </div>
+    <div class="reset eg" tabindex="0" aria-label="Endgame resets">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 21V9l4-5 4 5v12"/><path d="M5 21h14"/></svg>
+      <span id="egLbl">Endgame</span> <b id="egNext">--</b>
+      <svg class="eg-car" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+      <div class="eg-pop" id="egPop"></div>
+    </div>
+  </div></div>
+</header>
+<div class="nav-pop np-rich" id="navPop" role="menu"></div>
+  <div class="modal" id="pfModal" hidden>
+    <div class="modal-box st-box" role="dialog" aria-modal="true" aria-labelledby="stTitle">
+      <aside class="st-side">
+        <div class="st-brand"><span class="st-gear" id="stGear"></span><b>Settings</b><small>Manage your account and preferences</small></div>
+        <nav class="st-nav" id="stNav"></nav>
+        <div id="stOut"></div>
+      </aside>
+      <div class="st-main">
+        <button class="modal-x st-x" type="button" data-close aria-label="Close">&times;</button>
+        <div class="st-scroll" id="pfBody"></div>
+        <div class="st-foot"><button class="st-cancel" type="button" data-st-cancel>Cancel</button><button class="btn-pri st-save" type="button" data-st-save id="stSave"></button></div>
+      </div>
+    </div>
+  </div>
+  <div class="modal" id="olModal" hidden>
+    <div class="modal-box ol-box" role="dialog" aria-modal="true" aria-labelledby="olHead">
+      <div class="modal-head"><h2 class="hq" id="olHead">Friends</h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
+      <div class="modal-body" id="olBody"></div>
+    </div>
+  </div>
+  <div class="modal" id="upModal" hidden>
+    <div class="modal-box up-box" role="dialog" aria-modal="true" aria-labelledby="upHead">
+      <div class="modal-head"><h2 class="hq" id="upHead"></h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
+      <div class="modal-body" id="upBody"></div>
+    </div>
+  </div>
+  <div class="modal" id="invModal" hidden>
+    <div class="modal-box inv-box" role="dialog" aria-modal="true" aria-labelledby="invHead">
+      <div class="modal-head"><h2 class="hq" id="invHead">Inventory</h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
+      <div class="modal-body" id="invBody"></div>
+    </div>
+  </div>
+  <div class="modal qs" id="qsModal" hidden>
+    <div class="qs-box" role="dialog" aria-modal="true" aria-label="Search">
+      <div class="qs-in"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input id="qsInp" type="text" placeholder="Search pages, resonators, weapons..." autocomplete="off" spellcheck="false" role="combobox" aria-controls="qsList"></div>
+      <div class="qs-list" id="qsList" role="listbox"></div>
+      <div class="qs-hint"><span><kbd>&uarr;</kbd><kbd>&darr;</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+    </div>
+  </div>
+  <div class="modal" id="wnModal" hidden>
+    <div class="modal-box wn-box" role="dialog" aria-modal="true" aria-labelledby="wnHead">
+      <div class="modal-head"><h2 class="hq" id="wnHead"></h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
+      <div class="modal-body" id="wnBody"></div>
+    </div>
+  </div>
+  <div class="modal" id="vsModal" hidden>
+    <div class="modal-box vs-box" role="dialog" aria-modal="true" aria-labelledby="vsHead">
+      <div class="modal-head"><h2 class="hq" id="vsHead"></h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
+      <div class="modal-body" id="vsBody"></div>
+    </div>
+  </div>
+  <div class="modal" id="eiModal" hidden>
+    <div class="modal-box ei-box" role="dialog" aria-modal="true" aria-labelledby="eiHead">
+      <div class="modal-head"><h2 class="hq" id="eiHead"></h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
+      <div class="modal-body" id="eiBody"></div>
+    </div>
+  </div>
+  <div class="modal" id="pcModal" hidden>
+    <div class="modal-box pc-box" role="dialog" aria-modal="true" aria-labelledby="pcHead">
+      <div class="modal-head"><h2 id="pcHead"></h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
+      <div class="modal-body" id="pcBody"></div>
+    </div>
+  </div>
+  <div class="modal sr" id="srModal" role="dialog" aria-modal="true" aria-label="Your 5-star" tabindex="-1" hidden><div id="srBody"></div></div>
+  <div class="modal gv" id="gvModal" role="dialog" aria-modal="true" aria-labelledby="gvName" hidden>
+    <div class="gv-top"><b id="gvName"></b><span id="gvSw"></span><button class="gv-c" id="gvX" type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    <button class="gv-c gv-ar l" type="button" data-gvd="-1" aria-label="Previous"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
+    <div class="gv-st" id="gvStage"></div>
+    <button class="gv-c gv-ar r" type="button" data-gvd="1" aria-label="Next"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></button>
+  </div>
+  <div class="modal" id="chModal" hidden>
+    <div class="modal-box ch-box" role="dialog" aria-modal="true" aria-labelledby="chHead">
+      <div class="modal-head"><h2 class="ch-hd" id="chHead"></h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
+      <div class="modal-body" id="chBody"></div>
+    </div>
+  </div>
+  <div class="modal" id="cfModal" hidden>
+    <div class="modal-box cf-box" role="alertdialog" aria-modal="true" aria-labelledby="cfHead" aria-describedby="cfText">
+      <div class="modal-head"><h2 id="cfHead"></h2><button class="modal-x" type="button" data-cf="0" aria-label="Close">&times;</button></div>
+      <div class="modal-body"><p id="cfText"></p>
+        <label class="cf-type" id="cfType" hidden><span id="cfTypeL"></span><input class="inp" type="text" id="cfTypeIn" autocomplete="off" spellcheck="false"></label>
+        <div class="cf-btns"><button class="btn-sm" type="button" data-cf="0">Cancel</button><button class="btn-danger" type="button" data-cf="1" id="cfOk"></button></div></div>
+    </div>
+  </div>
+
+<div class="wrap">
+<section class="view on" id="view-home">
+  <div class="page-head">
+    <div>
+      <h1>Home</h1>
+      <div class="sub" id="hmSub"></div>
+    </div>
+    <div class="head-right hm-wallet" id="hmWallet"></div>
+  </div>
+  <div id="hmUpd"></div>
+  <div id="hmWelcome"></div>
+  <div class="hm-grid">
+    <div class="panel" id="hmNow"></div>
+    <div class="panel" id="hmTodo"></div>
+  </div>
+  <div class="panel" id="hmPull"></div>
+  <div class="panel" id="hmAcct"></div>
+</section>
+
+<section class="view" id="view-tracker">
+  <div class="page-head">
+    <div>
+      <h1>Pull Tracker</h1>
+      <div class="sub" id="sub"></div>
+    </div>
+    <div class="head-right" id="chips"></div>
+    <div class="gtabs pills" hidden></div>
+  </div>
+  <div class="boot"><span class="spin"></span><b>Fetching your pulls</b><span id="bootMsg">Waiting for the script...</span></div>
+  <div class="boot-empty" id="bootEmpty"></div>
+
+  <div class="layout">
+    <aside class="rail">
+      <div class="rail-label">Banner List</div>
+      <div class="rail-scroll">
+        <div id="banners"></div>
+        <div class="more" id="more">Scroll for More<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></div>
+      </div>
+    </aside>
+
+    <div class="col">
+      <div class="row2">
+        <div class="panel ov">
+          <div class="panel-head"><h2 id="ovTitle">Overview</h2></div>
+          <div id="overview"></div>
+        </div>
+        <div class="panel lk">
+          <div class="panel-head">
+            <h2 id="luckTitle">5&#10022; Luck Rating</h2>
+            <div class="arrows">
+              <button class="ibtn" id="luckPrev" title="5&#10022; Luck Rating"></button>
+              <button class="ibtn" id="luckNext" title="4&#10022; Luck Rating"></button>
+            </div>
+          </div>
+          <div id="luck"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Recent Convenes</h2>
+          <div class="pills" id="recentPills">
+            <button class="pill q4" data-q="4">4<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5c.7 5.6 4.9 9.8 10.5 10.5-5.6.7-9.8 4.9-10.5 10.5-.7-5.6-4.9-9.8-10.5-10.5C7.1 11.3 11.3 7.1 12 1.5Z"/></svg></button>
+            <button class="pill q5 on" data-q="5">5<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5c.7 5.6 4.9 9.8 10.5 10.5-5.6.7-9.8 4.9-10.5 10.5-.7-5.6-4.9-9.8-10.5-10.5C7.1 11.3 11.3 7.1 12 1.5Z"/></svg></button>
+          </div>
+        </div>
+        <div class="grid-av" id="recent"></div>
+        <div class="pager" id="recentPager"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Pull History</h2>
+        </div>
+        <div class="tools" style="margin:-8px 0 16px">
+          <label class="search">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="histSearch" type="text" placeholder="Search for something..." autocomplete="off">
+          </label>
+          <div class="spacer" style="flex:1"></div>
+          <div class="dd" id="histPool"></div>
+          <div class="pills" id="histPills">
+            <button class="pill q5 on" data-q="5">5<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5c.7 5.6 4.9 9.8 10.5 10.5-5.6.7-9.8 4.9-10.5 10.5-.7-5.6-4.9-9.8-10.5-10.5C7.1 11.3 11.3 7.1 12 1.5Z"/></svg></button>
+            <button class="pill q4 on" data-q="4">4<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5c.7 5.6 4.9 9.8 10.5 10.5-5.6.7-9.8 4.9-10.5 10.5-.7-5.6-4.9-9.8-10.5-10.5C7.1 11.3 11.3 7.1 12 1.5Z"/></svg></button>
+          </div>
+        </div>
+        <div class="tw">
+          <table class="tbl">
+            <thead><tr><th>Pull No.</th><th>Item Name</th><th>Banner</th><th class="num">Pity</th><th>Date Received</th></tr></thead>
+            <tbody id="histRows"></tbody>
+          </table>
+        </div>
+        <div class="pager" id="histPager"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="view" id="view-planner">
+  <div class="page-head">
+    <div>
+      <h1>Pull Planner</h1>
+      <div class="sub">Your chance of getting the featured 5&#10022; with what you have saved.</div>
+    </div>
+    <div class="gtabs pills" hidden></div>
+  </div>
+  <div class="row2">
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Your Convenes</h2>
+        <div class="pills" id="plBanner"><button class="pill" data-b="1">Resonator</button><button class="pill" data-b="2">Weapon</button></div>
+      </div>
+      <div class="pl-have" id="plHave"></div>
+      <div class="form">
+        <label class="field"><span class="hq"><i class="it" data-ico="ast"></i><b>Astrites per day</b><i class="qi" tabindex="0" role="img" aria-label="Help" data-tip="About 60 from the daily activities. Don't count the Lunite Subscription here: it's in your Inventory and counted on its own.">?</i></span><input class="inp" id="plDaily" type="number" min="0" step="1"></label>
+        <label class="field"><span class="hq"><b>Days of saving</b><i class="qi" tabindex="0" role="img" aria-label="Help" data-tip="How many days you'll keep saving before you pull. 0 = pulling now.&#10;&#10;Counted from tomorrow: each day is one daily reset, and you pull after that day's dailies. So update your Astrites after today's dailies and Lunite Subscription, and nothing is counted twice.">?</i></span><input class="inp" id="plDays" type="number" min="0" step="1"><small id="plDaysH"></small></label>
+        <label class="field"><span class="hq"><b>Current 5&#10022; pity</b><i class="qi" tabindex="0" role="img" aria-label="Help" id="plPityQ" data-tip="">?</i></span><input class="inp" id="plPity" type="number" min="0" max="79" step="1"><small id="plPityH"></small></label>
+        <div class="field" id="plGuarF"><span>Next 5&#10022;</span><div id="plGuarBox"></div></div>
+        <div class="field"><span>Goal</span><div id="plGoalBox"></div></div>
+        <div class="field"><span class="hq"><i class="it" data-ico="ag"></i><b>Afterglow Coral</b><i class="qi" tabindex="0" role="img" aria-label="Help" id="plAgQ" data-tip="">?</i></span>
+          <button type="button" class="sw" role="switch" id="plAgUse" aria-checked="true"><i></i><span>Spend on Tides<small id="plAgH"></small></span></button></div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2 class="hq" id="plTitle">Your Chances</h2></div>
+      <div id="plOut"></div>
+    </div>
+  </div>
+  <div class="panel" id="cmpPanel" style="margin-top:24px"></div>
+  <div class="panel" id="rcPanel" style="margin-top:24px"></div>
+
+</section>
+
+<section class="view" id="view-collection">
+  <div class="page-head">
+    <div>
+      <h1>Collection</h1>
+      <div class="sub" id="coSub">Everything you've pulled, with Resonance Chains and weapon ranks.</div>
+    </div>
+    <div class="head-right" id="coChips"></div>
+    <div class="gtabs pills" hidden></div>
+  </div>
+  <div class="panel" id="coPanel">
+    <div class="tools" style="margin-bottom:16px">
+      <div class="pills" id="coKind"><button class="pill" data-k="res">Resonators</button><button class="pill" data-k="wp">Weapons</button><button class="pill" data-k="inv">Inventory</button></div>
+      <label class="search">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="coSearch" type="text" placeholder="Search..." autocomplete="off">
+      </label>
+      <div class="spacer" style="flex:1"></div>
+      <button class="pill" id="coUnowned">Show not owned</button>
+      <button class="pill" id="coReset">Cancel</button>
+      <button class="pill" id="coEdit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span>Edit</span></button>
+      <i class="qi" tabindex="0" role="img" aria-label="Help" style="margin-left:4px" data-tip="Counts come from your pull history and the Wavebands you bought with Corals. Click Edit, then a resonator to set their Resonance Chain (S0 to S6) or a weapon to set its rank, for copies you got elsewhere (events, shop, free characters). Extra copies past S6 from your pulls are kept. Done keeps your changes, Cancel drops them. Your changes are saved with your other settings (see the save status in the top bar).">?</i>
+    </div>
+    <div class="co-filt" id="coFilt"></div>
+    <div id="coList"></div>
+    <div id="coInv" hidden></div>
+  </div>
+  <div class="row2" id="coInvRow" style="margin-top:24px" hidden>
+    <div class="panel" id="crPanel"></div>
+    <div class="panel" id="wbPanel"></div>
+  </div>
+</section>
+
+<section class="view" id="view-echoes">
+  <div class="page-head">
+    <div>
+      <h1>Echoes</h1>
+      <div class="sub" id="ecSub">Should you swap an echo? Compares the one a character is wearing with another, using their real stats.</div>
+    </div>
+    <div class="head-right"><div class="pills" id="ecTabs"><button class="pill" data-t="swap">Swap Checker</button><button class="pill" data-t="find">Swap Finder</button><button class="pill" data-t="rare">Best Echoes</button><button class="pill" data-t="best">Best Builds</button><button class="pill" data-t="td">Transducer</button><button class="pill" data-t="plan">Echo Plan</button><button class="pill" data-go="#extras/tune" data-ic="tune">Tuning Simulator</button></div><button class="ec-bag" id="ecBagBtn" type="button"><span class="ec-bag-i"></span>Bag<b class="ec-bag-n"></b></button></div>
+  </div>
+  <div class="stack" id="ecFindBox" hidden><div class="panel" id="ecFind"></div></div>
+  <div class="stack" id="ecRareBox" hidden><div class="panel" id="ecRare"></div></div>
+  <div class="stack" id="ecBestBox" hidden><div class="panel" id="ecBest"></div></div>
+  <div class="stack" id="ecTdBox" hidden><div class="panel" id="ecTd"></div></div>
+  <div class="stack" id="ecBagBox" hidden><div class="panel" id="ecBag"></div></div>
+  <div class="stack" id="ecPlanBox" hidden><div class="panel" id="ecPlan"></div></div>
+  <div class="stack" id="ecSwap">
+    <div class="row2">
+      <div class="panel" id="ecKit"></div>
+      <div class="panel" id="ecStats"></div>
+    </div>
+    <div class="row2">
+      <div class="panel" id="ecA"></div>
+      <div class="panel" id="ecB"></div>
+    </div>
+    <div class="panel" id="ecOut"></div>
+  </div>
+</section>
+
+<section class="view" id="view-teams">
+  <div class="page-head">
+    <div>
+      <h1>Teams</h1>
+      <div class="sub">Who to build next, and the teams you can make with your resonators.</div>
+    </div>
+    <div class="gtabs pills" hidden></div>
+  </div>
+  <div class="stack">
+    <div class="panel" id="tmFocus"></div>
+    <div class="panel" id="tmTeams"></div>
+  </div>
+</section>
+<section class="view" id="view-matrix">
+  <div class="page-head">
+    <div>
+      <h1>Endstate Matrix</h1>
+      <div class="sub" id="mxSub">This phase's bosses, and the teams to bring.</div>
+    </div>
+    <div class="gtabs pills" hidden></div>
+  </div>
+  <div class="stack">
+    <div class="panel" id="mxPhase"></div>
+    <div class="panel" id="mxTeams"></div>
+  </div>
+</section>
+<section class="view" id="view-leaderboard">
+  <div class="page-head">
+    <div>
+      <h1>Leaderboard</h1>
+      <div class="sub">Your builds and echoes ranked with your friends'.</div>
+    </div>
+    <div class="head-right"><div id="lbTabs"></div></div>
+  </div>
+  <div class="stack" id="lbJoin" hidden></div>
+  <div class="stack" id="lbBestBox"><div class="panel" id="lbBest"></div></div>
+  <div class="stack" id="lbRareBox" hidden><div class="panel" id="lbRare"></div></div>
+</section>
+<section class="view" id="view-extras">
+  <div class="page-head">
+    <div>
+      <h1 id="exH">Extras</h1>
+      <div class="sub" id="exSub"></div>
+    </div>
+    <div class="head-right"><div class="pills" id="exTabs"><button class="pill" data-t="wrap"><span class="ex-long">WuWa</span>Wrapped</button><button class="pill" data-t="sim"><span class="ex-long">Convene</span>Simulator</button><button class="pill" data-t="tune">Tuning<span class="ex-long">Simulator</span></button><button class="pill" data-t="ach">Achievements</button></div></div>
+    <div class="gtabs pills" hidden></div>
+  </div>
+  <div id="exBody"></div>
+  <div class="stack" id="ecSimBox" hidden><div class="panel" id="ecSim"></div><div class="panel" id="ecSimTop"></div></div>
+</section>
+<section class="view" id="view-build">
+  <div class="page-head bh" id="bdHead">
+    <div class="bh-art" id="bdArt"></div>
+    <div class="bh-l">
+      <a class="lnk back" href="#collection">&larr; Collection</a>
+      <h1 id="bdTitle">Build</h1>
+      <div class="bd-rover" id="bdRover" hidden></div>
+      <div class="bd-chain" id="bdChain" hidden></div>
+      <div class="sub">Fill in their weapon, skills and echoes, then save the card as a picture to share.</div>
+    </div>
+    <div class="head-right">
+      <button class="btn-sm" id="bdVs" data-tip="Put this build next to another one, or next to a setup you saved earlier"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px;margin-right:6px;vertical-align:-3px"><path d="M7 4v16M17 4v16M3 8h8M13 16h8"/></svg>Compare</button>
+      <button class="btn-sm bd-share" id="bdShare" type="button" hidden></button>
+      <button class="btn-sm" id="bdReset">Clear build</button>
+      <button class="btn-pri" id="bdPng"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>Download PNG</button>
+    </div>
+  </div>
+  <div class="panel bd-prev"><canvas id="bdCanvas" width="1920" height="960"></canvas><p class="note" id="bdNote"></p></div>
+  <div class="row2" style="margin-top:24px">
+    <div class="panel" id="bdChar"></div>
+    <div class="panel" id="bdStats"></div>
+  </div>
+  <div class="bd-echoes" id="bdEchoes"></div>
+  <div class="panel" id="bdAdvice"></div>
+  <div class="modal" id="epModal" hidden>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="Select Echo">
+      <div class="modal-head"><h2>Select Echo</h2><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
+      <div class="modal-tools"><input class="inp" id="epFind" type="text" placeholder="Search echoes..." autocomplete="off"><div id="epSetBox"></div></div>
+      <div class="modal-body" id="epBody"></div>
+    </div>
+  </div>
+</section>
+  <footer>
+    <div class="src-h">Where the data comes from</div>
+    <dl class="src">
+      <dt>Your pulls</dt><dd>The game's own Convene History</dd>
+      <dt>Banners &amp; 50/50</dt><dd><a href="https://wutheringwaves.kurogames.com/en/main/news/" target="_blank" rel="noopener">Official Wuthering Waves site</a>: current banners, 50/50 rules, Resonator Reviews</dd>
+      <dt>Builds &amp; teams</dt><dd><a href="https://game8.co/games/Wuthering-Waves/archives/454729" target="_blank" rel="noopener">game8.co</a>: tier list, teams, substat priority, main stats, Sonata sets, main echoes, weapon ranking, Energy Regen and stat goals, damage types, scaling stat, skill priority, Lv 90 base stats, redemption codes, upcoming characters and when their banners are expected</dd>
+      <dt>Damage numbers</dt><dd><a href="https://www.prydwen.gg/wuthering-waves/characters" target="_blank" rel="noopener">prydwen.gg</a>: simulated damage at each Resonance Chain level, and Mornye's and Iuno's builds: weapons, Sonata sets, main stats, substat priority, skill order and stat goals (version 3.8, copied once: they don't update by themselves)</dd>
+      <dt>Game data</dt><dd><a href="https://wutheringwaves.fandom.com/wiki/Wuthering_Waves_Wiki" target="_blank" rel="noopener">Wuthering Waves fandom wiki</a>: substat roll odds (as published by Kuro), echoes, Sonata effects and icons, weapon stats, effects and types, resonators' posters and splash art</dd>
+      <dt>Newest additions</dt><dd><a href="https://encore.moe/" target="_blank" rel="noopener">encore.moe</a>: weapons the wiki has no stats for yet, base stats a build guide doesn't list, skill tree stat nodes and how stats grow with level, the skill tree and Resonance Chain icons, namecards and titles</dd>
+      <dt>Portraits</dt><dd><a href="https://wuwatracker.com/" target="_blank" rel="noopener">wuwatracker.com</a></dd>
+    </dl>
+    <div class="src-n"><span>Astrite = pulls &times; 160 &middot; Odds from the in-game Convene rules<span id="appVer"></span></span><span class="dbg"><button class="lnk" data-wn>What's new</button> &middot; <button class="lnk" data-dbg>Copy debug info</button><i class="qi" tabindex="0" role="img" aria-label="Help" data-tip="Something not working? Click this, then paste it into your report on GitHub, along with the newest file from the wuwa-data\logs folder. It holds the app version, your browser and recent errors on this page. Nothing private: no UID, no login links.">?</i></span></div>
+  </footer>
+</div>
+
+<script>
+<!-- build:js -->
+</script>
+</body>
+</html>

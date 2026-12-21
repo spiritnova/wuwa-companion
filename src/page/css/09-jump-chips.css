@@ -1,0 +1,25 @@
+  /* ---------- jump chips */
+  .jump{position:fixed;left:50%;z-index:35;display:flex;gap:4px;max-width:calc(100% - 24px);padding:4px;border-radius:99px;overflow-x:auto;scrollbar-width:none;
+    background:color-mix(in oklab,var(--card) 82%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border:1px solid var(--accent);box-shadow:var(--hl-lg);
+    transform:translate(-50%,-12px);opacity:0;pointer-events:none;transition:transform .3s var(--ease),opacity .2s}
+  .jump::-webkit-scrollbar{display:none}
+  .jump.on{transform:translate(-50%,0);opacity:1;pointer-events:auto}
+  .jump button{flex:none;height:28px;padding:0 12px;border:0;border-radius:99px;background:transparent;color:var(--fg-75);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;
+    white-space:nowrap;transition:background-color .2s,color .3s,transform .15s}
+  .jump button:hover{background:var(--input);color:var(--fg)}
+  .jump-ink{position:absolute;left:4px;top:4px;height:28px;width:0;border-radius:99px;background:var(--primary);pointer-events:none;
+    box-shadow:0 2px 10px color-mix(in oklab,var(--primary) 40%,transparent);transition:transform .45s cubic-bezier(.3,1.2,.5,1),width .45s cubic-bezier(.3,1.2,.5,1)}
+  .jump-ink.na{transition:none}
+  .jump-ink.mv{animation:jumpSquash .4s ease}
+  @keyframes jumpSquash{40%{scale:1.08 .82}}
+  .jump button{position:relative;z-index:1}
+  .jump button.act{color:var(--on-primary)}
+  .jump button.act:hover{background:transparent}
+  .jump button:active{transform:scale(.94)}
+  .jump.on button{animation:jumpIn .4s var(--ease) both;animation-delay:calc(var(--i,0) * 35ms)}
+  @keyframes jumpIn{from{opacity:0;transform:translateY(-8px)}}
+  @media (max-width:520px){.jump-ink{height:26px}}
+  @media (prefers-reduced-motion:reduce){.jump-ink{transition:none}.jump-ink.mv,.jump.on button{animation:none}}
+  .jump button:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+  @media (max-width:520px){.jump button{height:26px;padding:0 10px;font-size:12px}}
+

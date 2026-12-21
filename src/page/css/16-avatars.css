@@ -1,0 +1,21 @@
+  /* ---------- avatars (round, pity badge bottom-right, sparkle = won 50/50) */
+  .av{--s:64px;position:relative;width:var(--s);height:var(--s);flex:none}
+  .av .img{position:absolute;inset:0;border-radius:50%;overflow:hidden;background:color-mix(in oklab,var(--card),var(--accent))}
+  .av .img i{position:absolute;inset:0;background-repeat:no-repeat;background-size:cover;background-position:center}
+/* Rover: both looks in one picture, split on a slant (each shifted toward its side, then cut along the line) */
+.av .img i.rv-l{transform:translateX(-20%);clip-path:polygon(0 0,75% 0,65% 100%,0 100%)}
+.av .img i.rv-r{transform:translateX(20%);clip-path:polygon(35% 0,100% 0,100% 100%,25% 100%)}
+  .av.wp .img i{background-size:80%}
+  .av .img .ini{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--fg-50);font-size:calc(var(--s) * .3)}
+  .av .badge{position:absolute;right:-4px;bottom:-2px;min-width:24px;height:24px;padding:0 4px;border-radius:99px;
+             display:flex;align-items:center;justify-content:center;font-size:11.5px;font-weight:600;color:#fff;
+             box-shadow:0 0 0 2px var(--card);font-variant-numeric:tabular-nums}
+  .av .spark{position:absolute;left:-3px;top:-5px;width:24px;height:24px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
+  .av.sm{--s:28px}
+  .bg-good{background:#4a7d52} .bg-mid{background:#9a7414} .bg-bad{background:#c0392f}
+  .t-good{color:var(--good-t)} .t-mid{color:var(--mid-t)} .t-bad{color:var(--bad-t)}
+
+  .grid-av{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:16px;min-height:64px}
+  @media (min-width:1024px){.grid-av{grid-template-columns:repeat(auto-fill,minmax(64px,1fr))}}
+  .grid-av .cell{cursor:default}
+

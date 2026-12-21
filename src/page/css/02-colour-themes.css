@@ -1,0 +1,57 @@
+  /* ---------- colour themes (picked in the top bar, saved as wuwa.theme); 5/4-star gold and purple stay the same */
+  :root[data-theme="discord"]{--bg:#1e1f22;--card:#2b2d31;--header:#232428;--accent:#3a3c42;--input:#4e5058;--fg:#dbdee1;--primary:#5865f2;--on-primary:#ffffff}
+  :root[data-theme="navy"]{--bg:#0a1528;--card:#111f38;--header:#0e1b32;--accent:#1c2e4e;--input:#2b4066;--fg:#e3eaf5;--primary:#f5c451;--on-primary:#1d1600}
+  :root[data-theme="abyss"]{--bg:#0a0e17;--card:#111827;--header:#0f1522;--accent:#1e2a3d;--input:#2e3d56;--fg:#e2e8f3;--primary:#6ea8ff;--on-primary:#071a38}
+  :root[data-theme="midnight"]{--bg:#05070c;--card:#0d1119;--header:#0a0d14;--accent:#182030;--input:#26324a;--fg:#dfe5f0;--primary:#8fb4ff;--on-primary:#0a1730}
+  :root[data-theme="obsidian"]{--bg:#000000;--card:#0e0e10;--header:#09090b;--accent:#1d1d21;--input:#2e2e34;--fg:#ececf0;--primary:#ffd000;--on-primary:#1d1600}
+  :root[data-theme="graphite"]{--bg:#111214;--card:#18191c;--header:#16171a;--accent:#26282c;--input:#3a3c42;--fg:#e8e8e8;--primary:#f1f1f1;--on-primary:#141414}
+  :root[data-theme="tidal"]{--bg:#0b1416;--card:#111d20;--header:#101c1f;--accent:#1c2c30;--input:#2b4146;--fg:#e3eef0;--primary:#4fd1c5;--on-primary:#06302c}
+  :root[data-theme="twilight"]{--bg:#100d18;--card:#181424;--header:#15111f;--accent:#2a2340;--input:#3d3459;--fg:#ece8f6;--primary:#a98bff;--on-primary:#1d0f45}
+  /* Aurora: colourful glows behind see-through cards, gradient accents */
+  /* light themes: same variables, plus darker 5/4-star, rating and highlight colours so they read on a pale background */
+  :root[data-theme="light"]{--bg:#f2f3f5;--card:#ffffff;--header:#ffffff;--accent:#e3e5e8;--input:#c7ccd1;--fg:#2e3338;--primary:#5865f2;--on-primary:#ffffff}
+  :root[data-theme="paper"]{--bg:#f3efe6;--card:#fbf8f2;--header:#fbf8f2;--accent:#e7e0d1;--input:#cdc3ae;--fg:#2d2820;--primary:#a86a12;--on-primary:#ffffff}
+  :root[data-theme="frost"]{--bg:#eaf0f6;--card:#f9fbfd;--header:#f9fbfd;--accent:#d9e3ee;--input:#b5c5d6;--fg:#1d2935;--primary:#2b78d0;--on-primary:#ffffff}
+  :root[data-theme="blossom"]{--bg:#f7eff3;--card:#fffafc;--header:#fffafc;--accent:#efdde6;--input:#d9bccb;--fg:#33242c;--primary:#c94f86;--on-primary:#ffffff}
+  :root.light{color-scheme:light;
+    --five:#b07d00;--five-soft:rgba(176,125,0,.12);--four:#9149c7;--four-soft:rgba(145,73,199,.1);--three:#3b6fd0;
+    --good-t:#1d8a50;--mid-t:#946a00;--bad-t:#c8332d;
+    /* secondary text needs more ink on a pale background than on a dark one (50% would be under 3:1) */
+    --fg-75:color-mix(in oklab,var(--fg) 86%,transparent);--fg-50:color-mix(in oklab,var(--fg) 68%,transparent);
+    --hl:inset 0 0 0 1px rgba(0,0,0,.06),0 1px 2px rgba(0,0,0,.05);
+    --hl-lg:inset 0 0 0 1px rgba(0,0,0,.07),0 8px 24px rgba(0,0,0,.1)}
+  :root.light .subbar{box-shadow:inset 0 1px 0 var(--fg-10),0 2px 4px rgba(0,0,0,.05)}
+  /* cards inside a panel sit on the page colour (in dark themes they use the lighter input colour) */
+  :root.light :is(.fc,.tc,.tm-pull,.adv-echo,.sim-row){background:var(--bg)}
+  /* text over character art gets a soft light halo instead of a dark shadow */
+  :root.light .bfoot{filter:drop-shadow(0 0 4px var(--card)) drop-shadow(0 0 2px var(--card))}
+  /* Collection art cards stay dark in every theme, like the game's own cards: the text on them uses the dark colours */
+  :root.light .cv{--bg:#17171d;--fg:#ebebf0;--fg-75:rgba(235,235,240,.78);--fg-50:rgba(235,235,240,.6);--fg-10:rgba(235,235,240,.12);
+                  --five:#ffd000;--four:#c883ec;--three:#7fa7ee;color:var(--fg);background-color:#17171d}
+  :root.light .cv-bd{background:var(--primary);color:var(--on-primary)}
+  :root[data-theme="aurora"]{--bg:#0d0b1e;--card:rgba(30,24,64,.6);--header:rgba(16,12,38,.72);--accent:rgba(140,120,240,.22);--input:#4a3f86;--fg:#f1edff;
+    --primary:#ff7ad9;--on-primary:#2a0630;--grad:linear-gradient(90deg,#7c5cff,#ff5fa2 55%,#ffb86b)}
+  :root[data-theme="aurora"] body{background:radial-gradient(55% 45% at 8% 0%,rgba(124,92,255,.38),transparent 70%),radial-gradient(45% 40% at 96% 8%,rgba(255,95,162,.3),transparent 70%),
+    radial-gradient(60% 45% at 50% 100%,rgba(40,200,230,.22),transparent 70%),#0d0b1e;background-attachment:fixed}
+  :root[data-theme="aurora"] .topbar{backdrop-filter:blur(14px)}
+  :root[data-theme="aurora"] .pill.on,:root[data-theme="aurora"] .btn-pri{background:var(--grad);border-color:transparent}
+  :root[data-theme="aurora"] .nav-ink,:root[data-theme="aurora"] .track i{background:var(--grad)}
+  /* the see-through cards are only for the page itself: anything floating over it (menus, toasts, tips, pickers) is solid */
+  :root[data-theme="aurora"] .dd-menu,:root[data-theme="aurora"] .modal-box,:root[data-theme="aurora"] #tip,:root[data-theme="aurora"] .nav-pop,:root[data-theme="aurora"] .ctx,:root[data-theme="aurora"] .eg-pop,:root[data-theme="aurora"] .fr-menu,:root[data-theme="aurora"] .cs .dd-menu li.find,:root[data-theme="aurora"] #status,:root[data-theme="aurora"] #undoBar,:root[data-theme="aurora"] .bd-slot .set,:root[data-theme="aurora"] .bd-slot .cost{background:#1b1638}
+  :root[data-theme="aurora"] .tile.hero .v{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+  /* switching themes fades the colours instead of snapping */
+  :root.theme-fade *,:root.theme-fade *::before,:root.theme-fade *::after{transition:background-color .35s ease,color .35s ease,border-color .35s ease,fill .35s ease!important}
+  .theme-dd .li-l img,.theme-dd .dd-btn img{border-radius:50%}
+  .theme-dd li[data-v="light"]{border-top:1px solid var(--accent);margin-top:4px}
+  *{box-sizing:border-box}
+  html{scrollbar-color:var(--input) var(--bg);scrollbar-width:thin;scrollbar-gutter:stable}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:var(--accent);border-radius:99px;border:3px solid transparent;background-clip:padding-box}
+  ::-webkit-scrollbar-thumb:hover{background:var(--input);background-clip:padding-box;border:3px solid transparent}
+  ::-webkit-scrollbar-corner{background:transparent}
+  body{margin:0;background:var(--bg);color:var(--fg);
+       font:14px/1.45 Inter,"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+  button{font:inherit;color:inherit}
+  svg{flex:none}
+

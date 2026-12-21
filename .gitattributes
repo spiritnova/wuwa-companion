@@ -1,0 +1,4 @@
+src/** text eol=lf
+tools/** text eol=lf
+wuwa-pulls.ps1 -text
+*.bat -text

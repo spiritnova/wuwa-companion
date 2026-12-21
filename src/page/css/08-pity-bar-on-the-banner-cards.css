@@ -1,0 +1,16 @@
+  /* ---------- pity bar on the banner cards */
+  .pbar{position:relative;width:min(170px,62%);height:6px;margin:6px 0 2px;border-radius:99px;background:color-mix(in oklab,var(--fg) 14%,transparent);overflow:visible}
+  .pbar .pb-soft{position:absolute;inset:0 0 0 var(--s);border-radius:0 99px 99px 0;
+    background:repeating-linear-gradient(-45deg,color-mix(in oklab,var(--five) 60%,transparent) 0 3px,color-mix(in oklab,var(--five) 22%,transparent) 3px 6px)}
+  .pbar .pb-med{position:absolute;left:var(--m);top:-3px;bottom:-3px;width:2px;margin-left:-1px;border-radius:2px;background:color-mix(in oklab,var(--fg) 45%,transparent)}
+  .pbar .pb-fill{position:absolute;left:0;top:0;bottom:0;width:var(--p);border-radius:99px;background:linear-gradient(90deg,color-mix(in oklab,var(--five) 55%,transparent),var(--five));
+    transition:width .7s var(--ease)}
+  .pbar .pb-fill::after{content:"";position:absolute;right:-4px;top:50%;width:9px;height:9px;margin-top:-4.5px;border-radius:50%;background:var(--five);
+    box-shadow:0 0 0 2px color-mix(in oklab,var(--five) 30%,transparent)}
+  .pbar.hot .pb-fill::after{animation:pbHot 1.6s ease-in-out infinite}
+  @keyframes pbHot{50%{box-shadow:0 0 0 5px color-mix(in oklab,var(--five) 0%,transparent),0 0 12px var(--five)}}
+  .bt-pity{display:grid;gap:4px;margin-top:10px;padding-top:10px;border-top:1px solid var(--accent);font-size:12.5px}
+  .bt-pity > div{display:flex;justify-content:space-between;gap:12px} .bt-pity span{color:var(--fg-75)} .bt-pity b{color:var(--five)}
+  .bt-pity small{color:var(--fg-50);font-size:11.5px;line-height:1.4}
+  :root.light .bt-pity b{color:color-mix(in oklab,var(--five) 60%,var(--fg))}
+

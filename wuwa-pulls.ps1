@@ -2,6 +2,8 @@
   wuwa-pulls.ps1 - Fetch your Wuthering Waves convene (gacha) history locally.
   No website needed. Saves full history, CSV export, and prints pity per banner.
 
+  This file is built from the src folder by tools/build.js (node tools/build.js): edit the files there, not this one.
+
   BEFORE RUNNING: open the game -> Convene -> History once, so the game writes a fresh link to its log.
 
   Usage (from the folder this script is in):
@@ -12192,7 +12194,6 @@ document.addEventListener("click", e => {
   else if (e.target.closest("[data-imp]")) impPick();
 });
 
-// ================================================================== page tabs
 // ================================================================== Extras: WuWa Wrapped, Convene Simulator, Achievements
 const EX_TABS = [["wrap", "WuWa Wrapped"], ["sim", "Convene Simulator"], ["tune", "Tuning Simulator"], ["ach", "Achievements"]];
 const ex = { t: EX_TABS.some(x => x[0] === store.get("wuwa.exTab")) ? store.get("wuwa.exTab") : "wrap", y: "", sig: "" };

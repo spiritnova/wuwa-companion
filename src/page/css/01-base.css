@@ -1,0 +1,21 @@
+  :root{
+    color-scheme:dark;
+    --bg:oklch(14.08% .009 285.14);
+    --card:oklch(19.41% .012 285.23);
+    --header:oklch(19.74% .0103 285.16);
+    --accent:oklch(27.42% .0175 285.27);
+    --input:oklch(37.05% .021 285.07);
+    --fg:oklch(92.35% .0112 285.65);
+    --fg-75:color-mix(in oklab,var(--fg) 75%,transparent);
+    --fg-50:color-mix(in oklab,var(--fg) 50%,transparent);
+    --fg-10:color-mix(in oklab,var(--fg) 10%,transparent);
+    --primary:oklch(83.3% .1642 83.42); --on-primary:#1d1600;
+    --five:#ffd000; --five-soft:rgba(255,208,0,.12);
+    --four:#c883ec; --four-soft:rgba(200,131,236,.12);
+    --three:#7fa7ee;
+    --good:#2f9e63; --mid:#b08a12; --bad:#c0443f;
+    --good-t:#5fd394; --mid-t:#f0c85a; --bad-t:#ff7a74;
+    --r:6px;
+    --hl:inset 0 1px 0 rgba(255,255,255,.05),inset 0 0 0 1px rgba(255,255,255,.02),0 0 0 1px rgba(0,0,0,.15);
+    --hl-lg:inset 0 1px 0 rgba(255,255,255,.08),inset 0 0 0 1px rgba(255,255,255,.04),0 0 0 1px rgba(0,0,0,.2),0 8px 24px rgba(0,0,0,.25);
+  }

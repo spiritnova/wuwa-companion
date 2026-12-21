@@ -1,0 +1,25 @@
+  /* ---------- build page */
+  .back{display:inline-flex;align-items:center;gap:4px;margin-bottom:10px;font-size:13px;text-decoration:none}
+  .bd-prev{padding:16px}
+  .bd-prev canvas{display:block;width:100%;height:auto;border-radius:var(--r);background:#0b0b10}
+  .bd-prev .note{margin:10px 4px 0}
+  /* echo checker: set bonuses the swap breaks or completes */
+  .diff tr.dim td{opacity:.45}
+  .diff.types .share{height:3px;margin-top:5px;border-radius:3px;background:var(--accent);max-width:160px;overflow:hidden}
+  .diff.types .share i{display:block;height:100%;background:var(--primary);border-radius:3px;transition:width .7s var(--ease)}
+  .ec-from{gap:12px;justify-content:flex-start;margin:4px 0 18px}
+  .ec-from .bd-slot{width:52px;height:52px}
+  .ec-from .bd-slot .set{width:22px;height:22px;padding:2px;right:-4px;bottom:-4px}
+  .ec-from .bd-slot .cost{width:19px;height:19px;font-size:10px;left:-4px;top:-4px}
+  .ec-from .bd-slot .plus{font-size:16px;font-weight:600}
+  .ec-from .bd-slotw{font-size:11px;gap:6px}
+  .ec-bagh{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap} .ec-bagh h3{margin:0} .ec-bagh .seg-b{height:28px;padding:0 12px;font-size:12px}
+  .bd-slots.ec-frbag{margin-top:12px;flex-wrap:wrap} .ec-frbag .bd-slotw .sim-grade{font-size:9.5px}
+  .set-chg{display:grid;gap:8px;margin:14px 0 10px}
+  .sc{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:var(--r);background:var(--bg);box-shadow:var(--hl);border-left:3px solid var(--bad-t)}
+  .sc.on{border-left-color:var(--good-t)}
+  .sc img{width:28px;height:28px;flex:none}
+  .sc b{display:block;font-size:13px;font-weight:600;color:var(--bad-t)}
+  .sc.on b{color:var(--good-t)}
+  .sc span{font-size:12px;line-height:17px;color:var(--fg-75)}
+  .bd-echoes{margin-top:24px}

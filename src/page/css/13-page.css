@@ -1,0 +1,17 @@
+  /* ---------- page */
+  .wrap{padding-top:32px;padding-bottom:60px}
+  .page-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:24px}
+  h1{margin:0;font-size:30px;font-weight:700;line-height:36px}
+  .sub{color:var(--fg-50);font-size:16px;line-height:24px;margin-top:8px}
+  .head-right{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+  .chip{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 13px;border-radius:var(--r);
+        border:1px solid var(--input);background:color-mix(in oklab,var(--input) 30%,transparent);font-size:13px;font-weight:500;white-space:nowrap}
+  .chip b{font-weight:700;font-variant-numeric:tabular-nums}
+  .chip small{color:var(--fg-50);font-size:13px;font-weight:500}
+  .chip.g b{color:var(--five)}
+  .chip-star{width:17px;height:17px;flex:none;fill:var(--five);filter:drop-shadow(0 0 4px color-mix(in oklab,var(--five) 45%,transparent))}
+
+  /* banner column = 3/12 of the container (4/12 on mid-size screens), like wuwatracker */
+  .layout{display:grid;grid-template-columns:25% minmax(0,1fr);gap:24px;align-items:start}
+  .col{display:flex;flex-direction:column;gap:24px;min-width:0}
+

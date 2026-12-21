@@ -1,0 +1,6 @@
+  /* ---------- pictures shimmer until loaded */
+  img[loading="lazy"]:not(.ld){background:linear-gradient(100deg,transparent 30%,color-mix(in oklab,var(--fg) 9%,transparent) 50%,transparent 70%) 0 0/300% 100%,
+    color-mix(in oklab,var(--fg) 5%,transparent);animation:shim 1.3s linear infinite}
+  @keyframes shim{from{background-position:120% 0,0 0}to{background-position:-180% 0,0 0}}
+  @media (prefers-reduced-motion:reduce){img[loading="lazy"]:not(.ld){animation:none}}
+
