@@ -29,7 +29,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.5.12"
+$AppVersion = "1.5.13"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -2900,7 +2900,7 @@ $ReportTemplate = @'
   /* phones: the four links are icons (their menus still say what's inside) */
   @media (max-width:560px){
     .nav a .nav-t{display:none}
-    .nav a svg:not(.nav-car){display:block!important;width:18px;height:18px}
+    .nav a svg:not(.nav-car){display:block!important;width:18px;height:18px} .nav-ei .ic-echo{width:20px;height:20px}
     .nav a{gap:4px;padding:0 10px}
     .nav a .nav-dot{margin:-12px 0 0 -6px}
   }
@@ -3108,6 +3108,15 @@ $ReportTemplate = @'
         font-weight:600;font-size:14px;cursor:pointer;display:flex;align-items:center;gap:4px;color:var(--fg);
         transition:background .15s,border-color .15s,color .15s;user-select:none;white-space:nowrap;flex:none}
   .pill svg{width:13px;height:13px}
+  .nav-ei{display:flex} .nav-ei svg{width:14px;height:14px} .nav-ei .ic-echo{width:16px;height:16px}
+  .gtabs{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:10px}
+  .gtabs .pill{height:40px;padding:0 15px;font-size:15px;border-radius:calc(var(--r) + 2px)}
+  .gtabs .gt-n{margin-left:6px;padding:1px 7px;border-radius:99px;font-size:12px;background:var(--accent);color:var(--fg)}
+  .gtabs .pill.on .gt-n{background:rgba(0,0,0,.18);color:inherit}
+  .gtabs .gt-d{width:7px;height:7px;margin-left:6px;border-radius:50%;background:var(--primary)}
+  @media (max-width:860px){.gtabs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.gtabs .pill{justify-content:center;height:38px;padding:0 10px;font-size:14px}}
+  @media (max-width:380px){.gtabs{grid-template-columns:repeat(2,minmax(0,1fr))}.gtabs .pill{padding:0 6px}}
+  @media (max-width:860px){.gtabs .ec-bag{grid-column:1/-1;justify-self:end}}
   .ic-echo{display:block;width:18px;height:18px;flex:none;background:currentColor;-webkit-mask:var(--ic-echo) center/165% no-repeat;mask:var(--ic-echo) center/165% no-repeat}
   .np-ic .ic-echo{width:20px;height:20px}
   .pill-ic{display:flex;flex:none;margin-right:4px;opacity:.85;transition:transform .3s var(--ease)} .pill-ic svg,.pill-ic .ic-echo{width:17px;height:17px}
@@ -3137,7 +3146,7 @@ $ReportTemplate = @'
   .pill.on .cf-st{color:inherit}
   .head-right:has(> #ecBagBtn){flex:1 1 100%;justify-content:flex-start}
   #ecTabs{gap:10px}
-  #ecTabs .pill{height:40px;padding:0 18px;font-size:15px;border-radius:calc(var(--r) + 2px)}
+  #ecTabs .pill{height:40px;padding:0 15px;font-size:15px;border-radius:calc(var(--r) + 2px)}
   .ec-bag{position:relative;height:40px;margin-left:auto;padding:0 14px 0 12px;border-radius:calc(var(--r) + 2px);border:1px solid var(--accent);background:var(--bg);color:var(--fg);
           font-weight:700;font-size:15px;cursor:pointer;display:flex;align-items:center;gap:10px;white-space:nowrap;flex:none;user-select:none;
           transition:background .2s,border-color .2s,box-shadow .2s}
@@ -3524,8 +3533,11 @@ $ReportTemplate = @'
   /* Friends: an Add Friends card above the friends list */
   .modal-box.ol-box.fr-box{width:min(940px,100%);background:none;border:0;box-shadow:none;overflow:visible}
   .fr-box > .modal-head{display:none}
-  .fr-box #olBody{padding:0;gap:21px;overflow:auto;max-height:min(90vh,720px);scrollbar-width:none}
-  .fr-box #olBody::-webkit-scrollbar{display:none}
+  /* the cards float on their own, so the whole window scrolls (to the screen's edge), not a box inside it that would cut the top card off */
+  .fr-box #olBody{padding:0;gap:21px;overflow:visible;max-height:none}
+  .modal:has(> .fr-box){overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
+  .modal:has(> .fr-box)::-webkit-scrollbar{display:none}
+  .modal > .modal-box.fr-box{margin:auto;max-height:none;flex:none}
   .fr-card{position:relative;padding:21px 22.5px;border-radius:16px;border:1px solid var(--accent);background:var(--card);box-shadow:var(--hl-lg);display:flex;flex-direction:column;gap:16px}
   .fr-addc{width:100%}
   .fr-x{position:absolute;top:13px;right:13px;width:32px;height:32px;border-radius:9.5px;border:1px solid var(--accent)}
@@ -5409,6 +5421,10 @@ $ReportTemplate = @'
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>
         <span class="nav-t">Resonators</span><i class="nav-dot"></i><svg class="nav-car" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </a>
+      <a href="#echoes" data-nav="ec" data-grp aria-label="Echoes">
+        <span class="nav-ei"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 3.5h11l3.5 5-9 12-9-12Z"/><path d="M3 8.5h18M9.5 3.5 8 8.5l4 12 4-12-1.5-5"/></svg></span>
+        <span class="nav-t">Echoes</span><svg class="nav-car" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </a>
       <a href="#leaderboard" data-nav="com" data-grp aria-label="Community">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9" r="2.6"/><path d="M15.8 14.6c2.4-.3 4.3 1.2 4.8 4.4"/></svg>
         <span class="nav-t">Community</span><i class="nav-dot"></i><svg class="nav-car" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
@@ -5550,6 +5566,7 @@ $ReportTemplate = @'
       <div class="sub" id="sub"></div>
     </div>
     <div class="head-right" id="chips"></div>
+    <div class="gtabs pills" hidden></div>
   </div>
   <div class="boot"><span class="spin"></span><b>Fetching your pulls</b><span id="bootMsg">Waiting for the script...</span></div>
   <div class="boot-empty" id="bootEmpty"></div>
@@ -5627,6 +5644,7 @@ $ReportTemplate = @'
       <h1>Pull Planner</h1>
       <div class="sub">Your chance of getting the featured 5&#10022; with what you have saved.</div>
     </div>
+    <div class="gtabs pills" hidden></div>
   </div>
   <div class="row2">
     <div class="panel">
@@ -5662,6 +5680,7 @@ $ReportTemplate = @'
       <div class="sub" id="coSub">Everything you've pulled, with Resonance Chains and weapon ranks.</div>
     </div>
     <div class="head-right" id="coChips"></div>
+    <div class="gtabs pills" hidden></div>
   </div>
   <div class="panel" id="coPanel">
     <div class="tools" style="margin-bottom:16px">
@@ -5692,7 +5711,7 @@ $ReportTemplate = @'
       <h1>Echoes</h1>
       <div class="sub" id="ecSub">Should you swap an echo? Compares the one a character is wearing with another, using their real stats.</div>
     </div>
-    <div class="head-right"><div class="pills" id="ecTabs"><button class="pill" data-t="swap">Swap Checker</button><button class="pill" data-t="find">Swap Finder</button><button class="pill" data-t="rare">Best Echoes</button><button class="pill" data-t="best">Best Builds</button><button class="pill" data-t="td">Transducer</button><button class="pill" data-t="plan">Echo Plan</button></div><button class="ec-bag" id="ecBagBtn" type="button"><span class="ec-bag-i"></span>Bag<b class="ec-bag-n"></b></button></div>
+    <div class="head-right"><div class="pills" id="ecTabs"><button class="pill" data-t="swap">Swap Checker</button><button class="pill" data-t="find">Swap Finder</button><button class="pill" data-t="rare">Best Echoes</button><button class="pill" data-t="best">Best Builds</button><button class="pill" data-t="td">Transducer</button><button class="pill" data-t="plan">Echo Plan</button><button class="pill" data-go="#extras/tune" data-ic="tune">Tuning Simulator</button></div><button class="ec-bag" id="ecBagBtn" type="button"><span class="ec-bag-i"></span>Bag<b class="ec-bag-n"></b></button></div>
   </div>
   <div class="stack" id="ecFindBox" hidden><div class="panel" id="ecFind"></div></div>
   <div class="stack" id="ecRareBox" hidden><div class="panel" id="ecRare"></div></div>
@@ -5719,6 +5738,7 @@ $ReportTemplate = @'
       <h1>Teams</h1>
       <div class="sub">Who to build next, and the teams you can make with your resonators.</div>
     </div>
+    <div class="gtabs pills" hidden></div>
   </div>
   <div class="stack">
     <div class="panel" id="tmFocus"></div>
@@ -5731,6 +5751,7 @@ $ReportTemplate = @'
       <h1>Endstate Matrix</h1>
       <div class="sub" id="mxSub">This phase's bosses, and the teams to bring.</div>
     </div>
+    <div class="gtabs pills" hidden></div>
   </div>
   <div class="stack">
     <div class="panel" id="mxPhase"></div>
@@ -5756,6 +5777,7 @@ $ReportTemplate = @'
       <div class="sub" id="exSub"></div>
     </div>
     <div class="head-right"><div class="pills" id="exTabs"><button class="pill" data-t="wrap"><span class="ex-long">WuWa</span>Wrapped</button><button class="pill" data-t="sim"><span class="ex-long">Convene</span>Simulator</button><button class="pill" data-t="tune">Tuning<span class="ex-long">Simulator</span></button><button class="pill" data-t="ach">Achievements</button></div></div>
+    <div class="gtabs pills" hidden></div>
   </div>
   <div id="exBody"></div>
   <div class="stack" id="ecSimBox" hidden><div class="panel" id="ecSim"></div><div class="panel" id="ecSimTop"></div></div>
@@ -8278,7 +8300,7 @@ const EC_SUB = { swap: "Should you swap an echo? Compares the one a character is
 const EC_POP = { swap: "#ecSwap > *", find: "#ecFind .sf-card, #ecFind .empty", rare: "#ecRare .rk-card, #ecRare .rk-row", best: "#ecBest .rk-card, #ecBest .bb-row", td: "#ecTd .rk-st, #ecTd .td-row", bag: "#ecBag .bd-slotw, #ecBag .bd-edit, #ecBag .empty", plan: "#ecPlan .epl-top, #ecPlan .epl-set, #ecPlan .epl-ph, #ecPlan .epl-st" };
 function renderEchoPage() {
   const T = ecTab.t, mT = snapMotion($("ecTabs"));
-  $("ecTabs").querySelectorAll(".pill").forEach(x => x.classList.toggle("on", x.dataset.t === T));
+  $("ecTabs").querySelectorAll(".pill[data-t]").forEach(x => x.classList.toggle("on", x.dataset.t === T));
   playMotion($("ecTabs"), mT);
   $("ecBagBtn").classList.toggle("on", T === "bag"); $("ecBagBtn").querySelector(".ec-bag-n").textContent = BAG.length || "";
   $("ecSwap").hidden = T !== "swap"; $("ecFindBox").hidden = T !== "find"; $("ecRareBox").hidden = T !== "rare"; $("ecBestBox").hidden = T !== "best"; $("ecTdBox").hidden = T !== "td"; $("ecBagBox").hidden = T !== "bag"; $("ecPlanBox").hidden = T !== "plan"; $("ecSub").textContent = EC_SUB[T];
@@ -8289,7 +8311,7 @@ function ecGo(t) {
   ecTab.t = t; store.set("wuwa.ecTab", t); renderEchoPage();
   popIn(document.querySelectorAll(EC_POP[t]));
 }
-$("ecTabs").querySelectorAll(".pill").forEach(b => b.onclick = () => ecGo(b.dataset.t));
+$("ecTabs").querySelectorAll(".pill").forEach(b => b.onclick = () => b.dataset.go ? (location.hash = b.dataset.go) : ecGo(b.dataset.t));
 $("ecBagBtn").onclick = () => ecGo("bag");
 
 // ---------- swap finder: echoes worth trading between two resonators. Only trades the game allows as they stand: the
@@ -8595,7 +8617,7 @@ const bag = { sel: 0 };
 const BAG_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M4 8.9V3.1Q4 1.7 5.4 1.7H9.6V8.9ZM20 8.9V3.1Q20 1.7 18.6 1.7H14.4V8.9ZM10.2 8.9V1.5Q10.2 .6 11.1 .6H12.9Q13.8 .6 13.8 1.5V8.9ZM12 2.6Q12.42 6.6 12 8.3Q11.58 6.6 12 2.6ZM4 9.6H20V21.2Q20 22.6 18.6 22.6H5.4Q4 22.6 4 21.2ZM12 10.2Q12.45 12.75 13.9 13.2Q12.45 13.65 12 21.8Q11.55 13.65 10.1 13.2Q11.55 12.75 12 10.2ZM8 10.3Q8.36 12.84 9.85 13.2Q8.36 13.56 8 17.3Q7.64 13.56 6.15 13.2Q7.64 12.84 8 10.3ZM16 10.3Q16.36 12.84 17.85 13.2Q16.36 13.56 16 17.3Q15.64 13.56 14.15 13.2Q15.64 12.84 16 10.3ZM3.4 4.6L1.7 5.6Q1 6 1 6.8V17.5Q1 18.3 1.7 18.7L3.4 19.8ZM20.6 4.6L22.3 5.6Q23 6 23 6.8V17.5Q23 18.3 22.3 18.7L20.6 19.8Z"/></svg>';
 $("ecBagBtn").querySelector(".ec-bag-i").innerHTML = BAG_SVG;
 // the Echoes page tabs get the same icons as their menu entries (the Echo icon on Best Echoes)
-const ecTabIc = () => $("ecTabs").querySelectorAll(".pill").forEach(b => { const k = b.dataset.t, h = k === "rare" ? ECHO_I() : NAV_IC[k] ? NI(NAV_IC[k]) : "";
+const ecTabIc = () => $("ecTabs").querySelectorAll(".pill").forEach(b => { const k = b.dataset.t || b.dataset.ic, h = k === "rare" ? ECHO_I() : NAV_IC[k] ? NI(NAV_IC[k]) : "";
   let i = b.querySelector(".pill-ic"); if (!h) return; if (!i) { i = document.createElement("span"); i.className = "pill-ic"; b.prepend(i); } if (i.innerHTML !== h) i.innerHTML = h; });   // run once DATA is in (setData)
 const bagBlank = q => !q || (!q.echo && !(q.subs || []).some(s => s.k));
 // a slot any levelled echo improves: empty, or an echo below +5, which has no substats yet. (One at +5 or more with none
@@ -12668,17 +12690,18 @@ const NAV_GROUPS = {
     { go: "#planner", t: "Pull Planner", d: "Plan your Astrites, see your odds", ic: "planner", on: () => state.view === "planner" },
     { go: "#extras/sim", t: "Convene Simulator", d: "Pull for free with the real odds", ic: "sim", on: exOn("sim") },
     { go: "#extras/wrap", t: "WuWa Wrapped", d: "Your year of pulls and luck", ic: "wrap", on: exOn("wrap") }]]] },
-  res: { label: "Resonators", wide: true, cols: [
-    ["Roster", [
+  res: { label: "Resonators", cols: [
+    ["", [
       { go: "#collection", t: "Collection", d: "Your resonators and weapons", ic: "collection", on: () => state.view === "collection" || state.view === "build" },
       { go: "#teams", t: "Teams", d: "Who to build next, and your teams", ic: "teams", on: () => state.view === "teams" },
       { go: "#matrix", t: "Endstate Matrix", d: "Teams for this phase's bosses", ic: "matrix", on: () => state.view === "matrix" },
-      { go: "#extras/ach", t: "Achievements", d: "Milestones you've unlocked", ic: "ach", on: exOn("ach"), dot: () => navDot.ach }]],
-    ["Builds", [
-      { go: "#echoes/best", t: () => ecLbl("best"), d: "Every build graded", ic: "best", on: ecOn("best") },
-      { go: "#echoes/rare", t: () => ecLbl("rare"), d: "Your rarest echo rolls", ic: "echo", on: ecOn("rare") },
+      { go: "#extras/ach", t: "Achievements", d: "Milestones you've unlocked", ic: "ach", on: exOn("ach"), dot: () => navDot.ach }]]] },
+  ec: { label: "Echoes", cols: [
+    ["", [
       { go: "#echoes/swap", t: () => ecLbl("swap"), d: "Is that echo an upgrade?", ic: "swap", on: ecOn("swap") },
       { go: "#echoes/find", t: () => ecLbl("find"), d: "Better echoes you already own", ic: "find", on: ecOn("find") },
+      { go: "#echoes/rare", t: () => ecLbl("rare"), d: "Your rarest echo rolls", ic: "echo", on: ecOn("rare") },
+      { go: "#echoes/best", t: () => ecLbl("best"), d: "Every build graded", ic: "best", on: ecOn("best") },
       { go: "#echoes/td", t: () => ecLbl("td"), d: "What to feed the Transducer", ic: "td", on: ecOn("td") },
       { go: "#echoes/bag", t: "Bag", d: "Echoes you aren't wearing", ic: "bag", on: ecOn("bag"), n: () => BAG.length },
       { go: "#echoes/plan", t: () => ecLbl("plan"), d: "What the game locks or discards", ic: "plan", on: ecOn("plan") },
@@ -12691,15 +12714,36 @@ const NAV_GROUPS = {
 function navGroupOf() {
   const v = state.view;
   if (v === "tracker" || v === "planner") return "convene";
-  if (v === "extras") return ex.t === "sim" || ex.t === "wrap" ? "convene" : "res";
-  if (v === "collection" || v === "build" || v === "teams" || v === "matrix" || v === "echoes") return "res";
+  if (v === "extras") return ex.t === "sim" || ex.t === "wrap" ? "convene" : ex.t === "tune" ? "ec" : "res";
+  if (v === "echoes") return "ec";
+  if (v === "collection" || v === "build" || v === "teams" || v === "matrix") return "res";
   if (v === "leaderboard") return "com";
   return "home";
 }
 function navMark() {
   const g = navGroupOf();
   document.querySelectorAll(".nav a[data-nav]").forEach(a => a.classList.toggle("on", a.dataset.nav === g));
+  gtabsSync();
 }
+// page tabs: under a page's title, the other pages of its menu, so they're one click away (the Echoes page has its own)
+function gtabsHtml(g) {
+  const G = NAV_GROUPS[g]; if (!G) return "";
+  const L = G.cols.flatMap(c => c[1]).filter(x => x.go); if (L.length < 2) return "";
+  const val = v => typeof v === "function" ? v() : v;
+  // the Bag is its own button on the right, as on the Echoes page
+  const bag = L.find(x => x.ic === "bag"), bagHtml = bag ? `<button type="button" class="ec-bag${bag.on() ? " on" : ""}" data-go="${bag.go}"><span class="ec-bag-i">${BAG_SVG}</span>Bag<b class="ec-bag-n">${val(bag.n) || ""}</b></button>` : "";
+  return L.filter(x => x !== bag).map(x => { const on = x.on(), n = x.n ? val(x.n) : 0;
+    return `<button type="button" class="pill${on ? " on" : ""}" data-go="${x.go}"${on ? ' aria-current="page"' : ""}><span class="pill-ic">${x.ic === "bag" ? BAG_SVG : x.ic === "echo" ? ECHO_I() : NI(NAV_IC[x.ic])}</span>${esc(val(x.t))}${n ? `<b class="gt-n">${n}</b>` : ""}${x.dot && x.dot() ? '<i class="gt-d"></i>' : ""}</button>`; }).join("") + bagHtml;
+}
+function gtabsSync() {
+  const v = state.view, el = document.querySelector(`#view-${v} .gtabs`); if (!el) return;
+  const h = gtabsHtml(navGroupOf()); if (el._h !== h) { el._h = h; el.innerHTML = h; } el.hidden = !h;
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest(".gtabs [data-go]"); if (!b) return;
+  if (b.classList.contains("on")) { scrollTo({ top: 0, behavior: REDUCED ? "auto" : "smooth" }); return; }
+  location.hash = b.dataset.go;
+});
 // little dots on a group while something inside is new (an achievement, a friend request)
 var navDot = { ach: false, fr: 0 };   // var: the profile button sets it before this line runs
 function navDots() {
@@ -12799,7 +12843,7 @@ function qsIndex() {
   page("Redemption codes", "Planner", hash("#planner/codes"), "codes redeem");
   page("Collection", "Resonators and weapons", hash("#collection"), "roster chains");
   page("Inventory", "Collection: Astrites, Lunite, Tides and Corals", hash("#collection/inv"), "astrite lunite coral tides currency");
-  $("ecTabs").querySelectorAll(".pill").forEach(b => page(b.textContent, "Echoes", hash("#echoes/" + b.dataset.t), "echoes"));
+  $("ecTabs").querySelectorAll(".pill[data-t]").forEach(b => page(b.textContent, "Echoes", hash("#echoes/" + b.dataset.t), "echoes"));
   page("Bag", "Echoes you own but aren't wearing", hash("#echoes/bag"), "echoes bag spare");
   page("Echo Management plan", "Echoes: which echoes the game locks or discards", hash("#echoes/plan"), "echo management plan lock discard code share import data bank");
   L.push({ t: "Import pull history", s: "From another pull tracker's export", k: "Action", ic: "act", kw: "import export json wuwatracker pulls history old", go: () => impPick() });
@@ -12898,6 +12942,11 @@ const WN_ICON = {
   fix: wnSvg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>')
 };
 const WHATS_NEW = [
+  { v: "1.5.13", items: [
+    ["Echoes menu", "The echo tools have their own menu in the top bar, so Resonators is down to Collection, Teams, the Endstate Matrix and Achievements.", "#echoes", "new"],
+    ["Page tabs", "Every page shows the other pages of its menu as tabs under the title, so they're one click away. The Echoes page has a Tuning Simulator tab too.", "#tracker", "new"],
+    ["Friends", "The window scrolls as a whole, so the top card no longer gets cut off.", "", "fix"]
+  ] },
   { v: "1.5.12", items: [
     ["Endstate Matrix", "A new page under Resonators: this phase's bosses in order with what they resist and what they're weak to, the buffs, and a lineup of your teams for it. Each team plays on until it falls, so the lineup shows which bosses it will likely face. Log your points and mark teams used as you go.", "#matrix", "new"],
     ["Build scores", "Builds now score lower when they're set up wrong: a Sonata set that isn't one of the recommended ones or is broken by one echo, the wrong main echo, or off-guide main stats. A warning sign by the score says what was taken off. Sets whose bonus is the same count as equal.", "#echoes/best", "imp"],
@@ -15007,7 +15056,7 @@ $("pfModal").addEventListener("input", e => {
 function setData(d) {
   if (upd.on && d && d.app && d.app.version && d.app.version !== upd.from) { sessionStorage.removeItem("wuwa.upd"); location.reload(); return; }   // the new version is in
   DATA = d;
-  try { ecTabIc(); } catch (e) { }
+  try { ecTabIc(); const ni = document.querySelector(".nav .nav-ei"); if (ni && DATA.echoIc && !ni.querySelector(".ic-echo")) ni.innerHTML = ECHO_I(); gtabsSync(); } catch (e) { }
   if (profOnData()) return;   // switching to the account that was just fetched
   computePools();
   if (!pools.some(p => p.type === state.pool)) state.pool = (pools.find(p => p.type === FEATURED_RES) || pools[0] || {}).type;
