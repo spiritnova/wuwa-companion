@@ -29,7 +29,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.5.11"
+$AppVersion = "1.5.12"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -1652,16 +1652,19 @@ function Get-ResonatorArt([string]$outDir, $names, [switch]$CacheOnly) {
 function Get-ItemIcons([string]$outDir, [switch]$CacheOnly) {
     $dir = [IO.Path]::Combine($outDir, "official", "items")
     $want = [ordered]@{ ast = "Astrite"; lun = "Lunite"; rt = "Radiant Tide"; ft = "Forging Tide"; lt = "Lustrous Tide"; osc = "Oscillated Coral"; ag = "Afterglow Coral"; td = "Transducer"; tun = "Premium Tuner"; sub = "Lunite Subscription" }
+    # game icons under their own file names: the Endstate Matrix bosses' weak points (Echo Skill, Unison, Tune Break, Negative Status)
+    $files = [ordered]@{ "mx-echo" = "Icon Echo Skill Damage.png"; "mx-unison" = "Icon Unison.png"; "mx-tune" = "Icon Tune Break Boost.png"; "mx-neg" = "Negative Status.png" }
+    $titleOf = [ordered]@{}; foreach ($k in $want.Keys) { $titleOf[$k] = "File:Item $($want[$k]).png" }; foreach ($k in $files.Keys) { $titleOf[$k] = "File:" + $files[$k] }
     $have = { param($k) @(Get-ChildItem -LiteralPath $dir -Filter "$k.*" -File -ErrorAction SilentlyContinue) }
-    if (-not $CacheOnly -and @($want.Keys | Where-Object { -not (& $have $_).Count }).Count) {
+    if (-not $CacheOnly -and @($titleOf.Keys | Where-Object { -not (& $have $_).Count }).Count) {
         try {
             New-Item -ItemType Directory -Force $dir | Out-Null
             $ua = "Mozilla/5.0"   # the picture server refuses a full browser one
             $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = $ua
-            $titles = (@($want.Values) | ForEach-Object { "File:Item $_.png" }) -join "|"
+            $titles = @($titleOf.Values) -join "|"
             $j = [Text.Encoding]::UTF8.GetString($wc.DownloadData("https://wutheringwaves.fandom.com/api.php?action=query&prop=imageinfo&iiprop=url&iiurlwidth=64&format=json&titles=" + [uri]::EscapeDataString($titles))) | ConvertFrom-Json
             foreach ($pg in $j.query.pages.PSObject.Properties.Value) {
-                $k = @($want.Keys | Where-Object { "File:Item $($want[$_]).png" -eq $pg.title })[0]
+                $k = @($titleOf.Keys | Where-Object { $titleOf[$_] -eq $pg.title })[0]
                 if (-not $k -or (& $have $k).Count -or -not $pg.imageinfo) { continue }
                 $b = $null
                 foreach ($u in @($pg.imageinfo[0].thumburl, $pg.imageinfo[0].thumburl, $pg.imageinfo[0].url) | Where-Object { $_ }) { try { Start-Sleep -Milliseconds 400; $wc.Headers["User-Agent"] = $ua; $b = $wc.DownloadData($u); break } catch { } }   # the small copy, else the full one (the small one is sometimes busy)
@@ -1672,7 +1675,7 @@ function Get-ItemIcons([string]$outDir, [switch]$CacheOnly) {
         } catch { Write-Host "Item pictures skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
     }
     $out = [ordered]@{}
-    foreach ($k in $want.Keys) { $f = @(& $have $k); if ($f.Count) { $out[$k] = "official/items/" + $f[0].Name } }
+    foreach ($k in $titleOf.Keys) { $f = @(& $have $k); if ($f.Count) { $out[$k] = "official/items/" + $f[0].Name } }
     return [pscustomobject]$out
 }
 # profile cards: the game's namecards and titles (lists from encore.moe), each picture saved once in official\namecards and official\titles
@@ -1965,6 +1968,127 @@ function Get-Game8([string]$outDir, $wstats, $setFx, $echoList, [switch]$CacheOn
         return (Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json)
     } catch { Write-Host "Couldn't load game8 guides ($($_.Exception.Message)) - using the saved ones." -ForegroundColor DarkGray; return $old }
 }
+# The Endstate Matrix this version, from game8's two Matrix pages (the user's source): the bosses in order (element,
+# what they're weak to, game8's tip), the Power Circuit buffs with game8's recommended teams for each, the boosted
+# resonators and who has 2 Vigor. Cached in official\matrix.json, refreshed daily; boss pictures in official\matrix\.
+function ConvertTo-MxText([string]$html) {
+    $t = [regex]::Replace($html, '(?s)<script.*?</script>|<style.*?</style>', ' ')
+    $t = [regex]::Replace($t, '<[^>]+>', ' ')
+    $t = [Net.WebUtility]::HtmlDecode($t) -replace [char]0xA0, ' ' -replace [char]0x3000, ' '
+    return ([regex]::Replace($t, '\s+', ' ') -replace '\s+([.,:)])', '$1').Trim()
+}
+function Split-MxBullets([string]$t) {
+    return @($t -split ('\s*[' + [char]0x2022 + ']\s*') | ForEach-Object { ($_ -replace '^\s*-\s+', '').Trim() } | Where-Object { $_.Length -gt 3 })
+}
+function Get-MxNames([string]$html) {
+    return @([regex]::Matches($html, 'alt=["'']Wuthering Waves - ([^"'']+)["'']') | ForEach-Object { [Net.WebUtility]::HtmlDecode($_.Groups[1].Value).Trim() })
+}
+function Get-Matrix([string]$outDir, [switch]$CacheOnly) {
+    $dir = [IO.Path]::Combine($outDir, "official")
+    $index = [IO.Path]::Combine($dir, "matrix.json")
+    $old = $null
+    if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
+    $MXV = 3   # raise when the reader below learns something new
+    if ($CacheOnly -or ($old -and [int]$old.v -ge $MXV -and [string]$old.fetched -eq (Get-Date -Format "yyyy-MM-dd"))) { return $old }
+    try {
+        $get = { param($id) $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"; [Text.Encoding]::UTF8.GetString($wc.DownloadData("https://game8.co/games/Wuthering-Waves/archives/" + $id)) }
+        $stage = & $get "572519"; Start-Sleep -Milliseconds 400
+        $reset = & $get "572518"
+        $elems = @("Glacio", "Fusion", "Electro", "Aero", "Spectro", "Havoc")
+        $ver = [regex]::Match($stage, 'Enemy Order for Version ([\d.]+)').Groups[1].Value
+        if (-not $ver) { throw "no boss list on the stage page" }
+        # ---- the bosses, in order: the order table, then each boss's own section
+        $i = $stage.IndexOf("Enemy Order for Version"); $tb = $stage.Substring($i); $tb = $tb.Substring(0, $tb.IndexOf("</table>"))
+        $bosses = @()
+        foreach ($r in [regex]::Matches($tb, '(?s)<tr>\s*<th[^>]*>\s*(\d+)\s*</th>(.*?)</tr>')) {
+            $cells = @([regex]::Matches($r.Groups[2].Value, '(?s)<td[^>]*>(.*?)</td>') | ForEach-Object { $_.Groups[1].Value })
+            if ($cells.Count -lt 2) { continue }
+            $c0 = $cells[0]; $nm = ConvertTo-MxText (($c0 -split '<hr')[0])
+            $el = ""; foreach ($m in [regex]::Matches($c0, 'alt=["''](?:Wuthering Waves - )?([^"'']+)["'']')) { if ($elems -contains $m.Groups[1].Value) { $el = $m.Groups[1].Value } }
+            $img = [regex]::Match($c0, 'data-src=["'']([^"'']+)["'']').Groups[1].Value
+            $bosses += [ordered]@{ n = $nm; el = $el; img = $img; sum = @(Split-MxBullets (ConvertTo-MxText $cells[1])); mech = @(); fx = @(); tip = ""; tipP = "" }
+        }
+        if ($bosses.Count -lt 3) { throw "only $($bosses.Count) bosses" }
+        $secs = [regex]::Split($stage, '<h[23][^>]*>')
+        foreach ($s in $secs) {
+            $m = [regex]::Match($s, '^\s*(?:<[^>]+>\s*)*Boss \d+:\s*([^<]+)<'); if (-not $m.Success) { continue }
+            $b = $bosses | Where-Object { $_.n -eq $m.Groups[1].Value.Trim() } | Select-Object -First 1; if (-not $b) { continue }
+            $h4 = [regex]::Match($s, '(?s)<h4[^>]*>(.*?)</h4>(.*)$')
+            $body = ConvertTo-MxText $(if ($h4.Success) { $s.Substring(0, $h4.Index) } else { $s })
+            $mm = [regex]::Match($body, 'Main Mechanics:\s*(.*?)\s*(?:Matrix Buffs and Characteristics|Viral Infection)\s*(.*)$')
+            if ($mm.Success) {
+                $b.mech = @(Split-MxBullets $mm.Groups[1].Value)
+                $b.fx = @(Split-MxBullets ($mm.Groups[2].Value -replace '^\s*Singularity Expansion\s*:\s*', ''))
+            }
+            if ($h4.Success) {
+                $b.tip = ConvertTo-MxText $h4.Groups[1].Value
+                $ps = @([regex]::Matches($h4.Groups[2].Value, '(?s)<p[^>]*>(.*?)</p>') | ForEach-Object { ConvertTo-MxText $_.Groups[1].Value } | Where-Object { $_.Length -gt 40 })
+                $b.tipP = ($ps -join " ")
+            }
+        }
+        # ---- the buffs: the summary table, then each buff's section with its team tables
+        $rt = [regex]::Match($stage, '<h2[^>]*>(?:<[^>]+>|\s)*Recommended Teams and Buffs').Index; if ($rt -le 0) { throw "no team section" } $rend = $stage.IndexOf("<h2", $rt + 40); if ($rend -lt 0) { $rend = $stage.Length }
+        $rec = $stage.Substring($rt, $rend - $rt)
+        $parts = [regex]::Split($rec, '<h3[^>]*>')
+        $buffs = @()
+        $sumT = $parts[1].Substring(0, [Math]::Max(0, $parts[1].IndexOf("</table>")))
+        foreach ($r in [regex]::Matches($sumT, '(?s)<tr>\s*<td[^>]*>(.*?)</td>\s*<td[^>]*>(.*?)</td>\s*</tr>')) {
+            $n = ConvertTo-MxText $r.Groups[1].Value
+            if ($n) { $buffs += [ordered]@{ n = $n; fx = @(Split-MxBullets (ConvertTo-MxText $r.Groups[2].Value)); dmg = ""; teams = @(); img = [regex]::Match($r.Groups[1].Value, 'data-src=["'']([^"'']+)["'']').Groups[1].Value; pic = "" } }
+        }
+        if ($buffs.Count -lt 2) { throw "only $($buffs.Count) buffs" }
+        for ($p = 2; $p -lt $parts.Count; $p++) {
+            $s = $parts[$p]; $tx = ConvertTo-MxText $s
+            $bi = $tx.IndexOf("Power Circuit Buff Details"); if ($bi -lt 0) { continue }
+            $after = $tx.Substring($bi + 26).Trim()
+            $buff = $buffs | Where-Object { $after.StartsWith($_.n) } | Select-Object -First 1; if (-not $buff) { continue }
+            $dm = [regex]::Match($tx, 'DMG Type II\s+(.+?)\s+-\s'); if ($dm.Success) { $buff.dmg = $dm.Groups[1].Value.Trim() }
+            foreach ($t in [regex]::Matches($s, '(?s)<table[^>]*>(.*?)</table>')) {
+                if ($t.Groups[1].Value -notmatch '>\s*Main DPS\s*<') { continue }
+                foreach ($r in [regex]::Matches($t.Groups[1].Value, '(?s)<tr>(.*?)</tr>')) {
+                    $cells = @([regex]::Matches($r.Groups[1].Value, '(?s)<td[^>]*>(.*?)</td>') | ForEach-Object { $_.Groups[1].Value })
+                    if ($cells.Count -lt 3) { continue }
+                    $main = @(Get-MxNames $cells[0]); if (-not $main.Count) { continue }
+                    $note = [regex]::Match((ConvertTo-MxText $cells[0]), '\(([^)]+)\)').Groups[1].Value
+                    $buff.teams += [ordered]@{ m = $main[0]; note = $note; sub = @(Get-MxNames $cells[1]); sup = @(Get-MxNames $cells[2]) }
+                }
+            }
+        }
+        # ---- the phase, the boosted resonators and who has 2 Vigor (the reset page)
+        $ph = [regex]::Match((ConvertTo-MxText $reset), 'Current Challenge Cycle\s+(.+?)\s+Phase (\d+)\s*\(Current[^)]*\)\s*Version ([\d.]+)\s+(\w+ \d+, \d{4})\s*-\s*(\w+ \d+, \d{4})')
+        $boost = @()
+        $rm = [regex]::Match($reset, '<h3[^>]*>[^<]*?Resonator Enhancements'); $ri = $(if ($rm.Success) { $rm.Index } else { -1 })
+        if ($ri -ge 0) {
+            $rtb = $reset.Substring($ri); $rtb = $rtb.Substring(0, $rtb.IndexOf("</table>"))
+            foreach ($r in [regex]::Matches($rtb, '(?s)<tr>\s*<td[^>]*>(.*?)</td>\s*<td[^>]*>(.*?)</td>\s*</tr>')) {
+                $who = @(Get-MxNames $r.Groups[1].Value); if (-not $who.Count) { continue }
+                $fxH = $r.Groups[2].Value
+                $bn = ConvertTo-MxText ([regex]::Match($fxH, '(?s)<b[^>]*>(.*?)</b>').Groups[1].Value); $bfx = ConvertTo-MxText (($fxH -split '<hr[^>]*>', 2)[-1])
+                if ($bn -and $bfx.StartsWith($bn)) { $bfx = $bfx.Substring($bn.Length).Trim() }
+                $boost += [ordered]@{ c = $who[0]; new = [bool]($r.Groups[1].Value -match '>\s*NEW\s*<'); n = $bn; fx = $bfx }
+            }
+        }
+        $vig = @()
+        $vi = $reset.IndexOf("Permanent 2 Vigor Characters")
+        if ($vi -ge 0) { $vtb = $reset.Substring($vi); $vig = @(Get-MxNames ($vtb.Substring(0, $vtb.IndexOf("</table>")))) }
+        # ---- boss pictures, saved once each
+        $pd = [IO.Path]::Combine($dir, "matrix"); New-Item -ItemType Directory -Force $pd | Out-Null
+        foreach ($b in $bosses) {
+            $f = ($b.n.ToLower() -replace '[^a-z0-9]+', '-').Trim('-') + ".png"; $dest = [IO.Path]::Combine($pd, $f)
+            if ($b.img -and -not (Test-Path -LiteralPath $dest)) { try { Invoke-WebRequest -UseBasicParsing -Headers @{ "User-Agent" = "Mozilla/5.0" } -Uri $b.img -OutFile $dest } catch { } }
+            $b.pic = $(if (Test-Path -LiteralPath $dest) { "official/matrix/" + $f } else { "" })
+        }
+        foreach ($b in $buffs) {
+            $f = "buff-" + ($b.n.ToLower() -replace '[^a-z0-9]+', '-').Trim('-') + ".png"; $dest = [IO.Path]::Combine($pd, $f)
+            if ($b.img -and -not (Test-Path -LiteralPath $dest)) { try { Invoke-WebRequest -UseBasicParsing -Headers @{ "User-Agent" = "Mozilla/5.0" } -Uri $b.img -OutFile $dest } catch { } }
+            $b.pic = $(if (Test-Path -LiteralPath $dest) { "official/matrix/" + $f } else { "" })
+        }
+        $out = [ordered]@{ v = $MXV; fetched = (Get-Date -Format "yyyy-MM-dd"); ver = $ver; bosses = $bosses; buffs = $buffs; boost = $boost; vigor2 = $vig
+                           cycle = $ph.Groups[1].Value; phase = $ph.Groups[2].Value; pver = $ph.Groups[3].Value; from = $ph.Groups[4].Value; to = $ph.Groups[5].Value }
+        $out | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $index -Encoding UTF8
+        return (Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json)
+    } catch { Write-Host "Couldn't load the Endstate Matrix guide ($($_.Exception.Message)) - using the saved one." -ForegroundColor DarkGray; return $old }
+}
 # Every picture also saved as a tiny script holding it as a data URL. The page loads these to draw the build
 # card: browsers refuse to export a canvas that used pictures from file:// paths, but data URLs are fine.
 function Write-ImageData([string]$outDir, $extra) {
@@ -1997,6 +2121,7 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
     $setFx = Get-SonataSets $outDir -CacheOnly
     $wstats = Get-WeaponStats $outDir -CacheOnly
     $game8 = Get-Game8 $outDir $wstats $setFx $echoes -CacheOnly
+    $matrix = Get-Matrix $outDir -CacheOnly
     $trees = Get-SkillTrees $outDir -CacheOnly
     $codes = Get-RedeemCodes $outDir -CacheOnly
     $upd = Get-UpdateInfo $outDir -CacheOnly
@@ -2018,6 +2143,8 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
         $script:UpdateInfo = $upd
         Set-Status "loading" "Checking game8 build guides..."
         $game8 = Get-Game8 $outDir $wstats $setFx $echoes
+        Set-Status "loading" "Checking the Endstate Matrix guide..."
+        $matrix = Get-Matrix $outDir
         Set-Status "loading" "Checking current banners..."
         $banners = Get-CurrentBanners $outDir
         Set-Status "loading" "Checking official banner notices..."
@@ -2069,7 +2196,7 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
                                accounts = $accounts; icons = $imgs.icons; art = $imgs.art; roster = $imgs.names; banners = $banners; official = $official
                                sonata = $sonata; wtypes = $wtypes; echoes = $echoes; thumbs = $thumbs; setFx = $setFx; wstats = $wstats; g8 = $game8; trees = $(if ($trees) { $trees.trees } else { $null }); chains = $(if ($trees -and $trees.chains) { $trees.chains } else { $null }); forte = $(if ($trees -and $trees.icons) { $trees.icons } else { $null }); chainIcons = $(if ($trees -and $trees.cicons) { $trees.cicons } else { $null })
                                codes = $(if ($codes) { @($codes.codes) } else { @() })
-                               app = [pscustomobject]@{ version = $AppVersion; repo = $UpdateRepo }; update = $upd; leaks = $leaks; phases = $phases; arts = $(if ($arts) { @($arts) } else { @() }); items = $items; cards = $cards }
+                               app = [pscustomobject]@{ version = $AppVersion; repo = $UpdateRepo }; update = $upd; leaks = $leaks; phases = $phases; arts = $(if ($arts) { @($arts) } else { @() }); items = $items; echoIc = $(try { $ef = [IO.Path]::Combine($outDir, "official", "items", "mx-echo.webp"); if (Test-Path -LiteralPath $ef) { "data:image/webp;base64," + [Convert]::ToBase64String([IO.File]::ReadAllBytes($ef)) } else { "" } } catch { "" }); cards = $cards; mx = $matrix }
     $json = ($data | ConvertTo-Json -Depth 8 -Compress).Replace('</', '<\/')
     Write-JsFile ([IO.Path]::Combine($outDir, "data.js")) ("window.__wuwaData(" + $json + ");")
     return $stamp
@@ -2981,6 +3108,12 @@ $ReportTemplate = @'
         font-weight:600;font-size:14px;cursor:pointer;display:flex;align-items:center;gap:4px;color:var(--fg);
         transition:background .15s,border-color .15s,color .15s;user-select:none;white-space:nowrap;flex:none}
   .pill svg{width:13px;height:13px}
+  .ic-echo{display:block;width:18px;height:18px;flex:none;background:currentColor;-webkit-mask:var(--ic-echo) center/165% no-repeat;mask:var(--ic-echo) center/165% no-repeat}
+  .np-ic .ic-echo{width:20px;height:20px}
+  .pill-ic{display:flex;flex:none;margin-right:4px;opacity:.85;transition:transform .3s var(--ease)} .pill-ic svg,.pill-ic .ic-echo{width:17px;height:17px}
+  .pill:hover .pill-ic{transform:translateY(-1px) scale(1.08)} .pill.on .pill-ic{opacity:1}
+  .seg-ic{display:inline-flex;vertical-align:-3px;margin-right:8px} .seg-ic svg,.seg-ic .ic-echo{width:17px;height:17px}
+  @media (prefers-reduced-motion:reduce){.pill-ic{transition:none}}
   .pill:hover{background:var(--accent)}
   .pill.on{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
   .pill.on:hover{background:color-mix(in oklab,var(--primary) 86%,var(--fg));border-color:color-mix(in oklab,var(--primary) 86%,var(--fg))}
@@ -3534,7 +3667,7 @@ $ReportTemplate = @'
   .fr-pc:focus-visible{outline:2px solid var(--primary);outline-offset:4px}
   .lb-own[data-pcid]{cursor:pointer} .lb-own[data-pcid]:hover{box-shadow:0 0 0 1px var(--primary)}
   .pc-box{width:min(620px,100%)} .pc-box.pc-wide{width:min(880px,100%)}
-  .pc-hero{position:relative;aspect-ratio:3/1;border-radius:14px;overflow:hidden;background:linear-gradient(135deg,oklch(32% .05 260),oklch(22% .03 260))}
+  .pc-hero{position:relative;aspect-ratio:4.2/1;border-radius:14px;overflow:hidden;background:linear-gradient(135deg,oklch(32% .05 260),oklch(22% .03 260))}
   .pc-hero.plain{aspect-ratio:auto;height:150px}
   .pc-nc{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 30%;animation:pcIn .6s var(--ease) both}
   .pc-bgh{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap} .pc-bgh .seg-b{height:32px;padding:0 18px}
@@ -3617,7 +3750,7 @@ $ReportTemplate = @'
   .pc-fsel{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
   .pc-row2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
   .pc-bd{display:grid;grid-template-columns:1.5fr 1fr;gap:8px}
-  @media (max-width:640px){.pc-two,.pc-row2,.pc-fsel{grid-template-columns:minmax(0,1fr)} .pc-id .av{--s:60px} .pc-nm b{font-size:19px} .pc-hero{aspect-ratio:2/1} .pc-favs{gap:8px} .pc-fav span{padding:24px 4px 8px;font-size:12px;line-height:15px}
+  @media (max-width:640px){.pc-two,.pc-row2,.pc-fsel{grid-template-columns:minmax(0,1fr)} .pc-id .av{--s:60px} .pc-nm b{font-size:19px} .pc-hero{aspect-ratio:2.6/1} .pc-favs{gap:8px} .pc-fav span{padding:24px 4px 8px;font-size:12px;line-height:15px}
     .pc-nm .tt{transform:scale(.56);transform-origin:0 0;margin-bottom:-24px;margin-right:-141px}}
   .lb-own .av,.bb-pc .lb-own .av,.bb-pc.p1 .lb-own .av,.bb-row .rk-who .lb-own .av,.rk-who .lb-own .av{--s:16px}
   .lb-own .av .ini{font-size:7.5px}
@@ -3980,6 +4113,8 @@ $ReportTemplate = @'
   .ec-from .bd-slot .cost{width:19px;height:19px;font-size:10px;left:-4px;top:-4px}
   .ec-from .bd-slot .plus{font-size:16px;font-weight:600}
   .ec-from .bd-slotw{font-size:11px;gap:6px}
+  .ec-bagh{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap} .ec-bagh h3{margin:0} .ec-bagh .seg-b{height:28px;padding:0 12px;font-size:12px}
+  .bd-slots.ec-frbag{margin-top:12px;flex-wrap:wrap} .ec-frbag .bd-slotw .sim-grade{font-size:9.5px}
   .set-chg{display:grid;gap:8px;margin:14px 0 10px}
   .sc{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:var(--r);background:var(--bg);box-shadow:var(--hl);border-left:3px solid var(--bad-t)}
   .sc.on{border-left-color:var(--good-t)}
@@ -3988,6 +4123,79 @@ $ReportTemplate = @'
   .sc.on b{color:var(--good-t)}
   .sc span{font-size:12px;line-height:17px;color:var(--fg-75)}
   .bd-echoes{margin-top:24px}
+  /* ---------- Endstate Matrix page */
+  .mx-stale{margin:0 0 16px;padding:10px 14px;border-radius:10px;font-size:13px;color:var(--mid-t);background:color-mix(in oklab,var(--mid) 14%,transparent)}
+  .mx-bosses{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+  .mx-boss{position:relative;display:flex;flex-direction:column;align-items:center;gap:8px;padding:16px 12px 14px;border-radius:12px;background:var(--input);border:1px solid var(--accent);
+    text-align:center;cursor:pointer;transition:border-color .2s var(--ease),transform .2s var(--ease),box-shadow .2s var(--ease)}
+  .mx-boss:hover{border-color:color-mix(in oklab,var(--primary) 55%,var(--accent));transform:translateY(-2px)}
+  .mx-boss.on{border-color:var(--primary);box-shadow:0 0 0 1px var(--primary),0 8px 24px color-mix(in oklab,var(--primary) 18%,transparent)}
+  .mx-bn{position:absolute;top:10px;left:12px;font-size:12px;font-weight:800;color:var(--fg-50);font-variant-numeric:tabular-nums}
+  .mx-boss.on .mx-bn{color:var(--primary)}
+  .mx-bp{width:84px;height:84px;border-radius:12px;object-fit:cover;background:var(--card)}
+  .mx-bt{display:inline-flex;align-items:center;font-size:14px;font-weight:700;line-height:18px}
+  .mx-chips{display:flex;flex-wrap:wrap;justify-content:center;gap:5px}
+  .mx-c{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:99px;font-size:11.5px;font-weight:700;white-space:nowrap;color:var(--fg-75);background:var(--fg-10)}
+  .mx-c img{width:14px;height:14px;object-fit:contain}
+  .mx-c img.mx-mi{width:15px;height:15px;filter:brightness(0) invert(1);opacity:.9} .mx-c img.mx-mi.col{width:20px;filter:none;opacity:1}
+  :root.light .mx-c img.mx-mi:not(.col){filter:brightness(0);opacity:.7}
+  .mx-c.good{color:var(--good-t);background:color-mix(in oklab,var(--good) 16%,transparent)}
+  .mx-c.bad{color:var(--bad-t);background:color-mix(in oklab,var(--bad) 14%,transparent)}
+  .mx-two{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:28px;margin-top:28px}
+  .mx-two h3{margin:0 0 12px}
+  .mx-buffs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .mx-buff{padding:12px 14px;border-radius:12px;background:var(--input);border:1px solid var(--accent)}
+  .mx-buff b{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:700}
+  .mx-buff b img{width:26px;height:26px;border-radius:6px;object-fit:contain;flex:none}
+  .mx-buff ul{margin:6px 0 0;padding-left:16px;font-size:12.5px;line-height:18px;color:var(--fg-75)}
+  .mx-buff li+li{margin-top:3px}
+  .mx-boosts{display:flex;flex-wrap:wrap;gap:14px 12px}
+  .mx-bo{position:relative;display:inline-flex;flex-direction:column;align-items:center}
+  .mx-bo .tm-pic{width:50px;height:50px}
+  .mx-bo.miss .tm-pic{opacity:.35;filter:grayscale(1)}
+  .mx-bo i,.mx-up{position:absolute;left:50%;bottom:-6px;translate:-50% 0;padding:1px 6px;border-radius:99px;font-size:10.5px;font-style:normal;font-weight:800;line-height:15px;white-space:nowrap;
+    color:var(--on-primary);background:var(--primary)}
+  .mx-bo em{position:absolute;top:-4px;right:-8px;padding:0 5px;border-radius:99px;font-size:9.5px;font-style:normal;font-weight:800;line-height:15px;color:var(--good-t);background:var(--card);border:1px solid var(--good)}
+  .mx-bo.miss i{opacity:.6}
+  .mx-ts{display:flex;flex-direction:column;gap:10px}
+  .mx-t{container-type:inline-size;padding:14px 18px;border-radius:12px;background:var(--input);border:1px solid var(--accent);transition:opacity .25s var(--ease),border-color .2s var(--ease)}
+  .mx-tin{display:grid;grid-template-columns:30px auto minmax(0,1fr) auto;grid-template-areas:"no ms inf act";align-items:center;gap:12px 22px}
+  .mx-no{grid-area:no} .mx-ms{grid-area:ms} .mx-inf{grid-area:inf} .mx-act{grid-area:act}
+  @container (max-width:860px){.mx-tin{grid-template-columns:30px auto minmax(0,1fr);grid-template-areas:"no ms act" "inf inf inf"}
+    .mx-inf{padding-top:12px;border-top:1px solid var(--accent)} .mx-act{justify-self:end}}
+  @container (max-width:520px){.mx-tin{grid-template-columns:minmax(0,1fr);grid-template-areas:"ms" "inf" "act"} .mx-no{display:none} .mx-ms{justify-content:space-between}
+    .mx-act{justify-self:stretch;flex-direction:row;align-items:center;justify-content:space-between} .mx-str{margin-left:0}}
+  .mx-t.used{opacity:.5}
+  .mx-no{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;font-size:13px;font-weight:800;color:var(--fg-75);background:var(--fg-10);font-variant-numeric:tabular-nums}
+  .mx-ms{display:flex;gap:4px}
+  .mx-m{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;width:76px;padding:6px 2px;border-radius:10px;font-size:12px;font-weight:600;line-height:15px;text-align:center;
+    color:inherit;text-decoration:none;transition:background .2s var(--ease)}
+  .mx-m:hover{background:var(--fg-10)}
+  .mx-m .tm-pic{width:46px;height:46px}
+  .mx-m .mx-up{bottom:auto;top:40px}
+  .mx-inf{display:flex;flex-direction:column;gap:8px;min-width:0}
+  .mx-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+  .mx-buffc{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:99px;font-size:12px;font-weight:700;color:var(--primary);background:color-mix(in oklab,var(--primary) 14%,transparent)}
+  .mx-str{margin-left:auto;display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--fg-50);white-space:nowrap} .mx-str b{color:var(--fg);font-size:13px}
+  .mx-str .track{width:110px}
+  .mx-str .track i{display:block;height:100%;border-radius:12px;background:var(--primary)}
+  :root[data-theme="aurora"] .mx-str .track i{background:var(--grad)}
+  .mx-face{font-size:12px;color:var(--fg-50)} .mx-face b{color:var(--fg-75);font-weight:600}
+  .mx-act{display:flex;flex-direction:column;align-items:stretch;gap:8px}
+  .mx-pts{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--fg-50)}
+  .mx-pts .inp{width:96px;height:32px;padding:0 10px;font-size:13px;text-align:right;background:var(--card);border:1px solid var(--accent);border-radius:8px}
+  .mx-pts .inp:focus{border-color:var(--primary)}
+  .mx-act .btn-sm.on{color:var(--good-t);border-color:var(--good)}
+  .mx-next{margin:0 0 14px;padding:14px 16px;border-radius:12px;border:1px solid var(--primary);background:color-mix(in oklab,var(--primary) 7%,var(--input))}
+  .mx-nh{display:flex;align-items:center;gap:12px;margin-bottom:10px}
+  .mx-nh img{width:44px;height:44px;border-radius:10px;object-fit:cover}
+  .mx-nh b{display:block;font-size:14px} .mx-nh span{font-size:12px;color:var(--fg-50)}
+  .mx-next ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
+  .mx-next li{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px}
+  .mx-nm{display:flex} .mx-nm .tm-pic{width:32px;height:32px;margin-right:-6px;border-width:2px}
+  @media (min-width:1900px){.mx-ts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media (max-width:1180px){.mx-bosses{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))} .mx-two{grid-template-columns:minmax(0,1fr)}}
+  @media (max-width:760px){.mx-buffs{grid-template-columns:minmax(0,1fr)} .mx-bosses{grid-template-columns:repeat(2,minmax(0,1fr))} .mx-str{margin-left:0}}
   /* ---------- Teams page */
   .fc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr));gap:12px}
   .fc{position:relative;display:grid;grid-template-columns:56px minmax(0,1fr);gap:14px;padding:14px 16px 14px 14px;border-radius:12px;background:var(--input);border:1px solid var(--accent);
@@ -4877,6 +5085,8 @@ $ReportTemplate = @'
   .bb-whot .lb-own{height:18px;font-size:11px;font-weight:600;color:var(--fg-75)}
   .bb-tier{display:flex;min-width:0}
   .bb-tier .ev-rar{margin-left:0}
+  .bb-su{display:inline-flex;vertical-align:middle;width:15px;height:15px;margin:0 6px 2px 0;color:var(--mid-t);cursor:help} .bb-su svg{width:100%;height:100%}
+  .rk-odds .bb-su{margin:0 0 4px 6px;width:16px;height:16px}
   .bb-sc{text-align:right;font-size:19px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
   .bb-sc small{font-size:12px;font-weight:600;color:var(--fg-50);margin:0 1px}
   .bb-ecs{display:flex;gap:6px}
@@ -5515,6 +5725,18 @@ $ReportTemplate = @'
     <div class="panel" id="tmTeams"></div>
   </div>
 </section>
+<section class="view" id="view-matrix">
+  <div class="page-head">
+    <div>
+      <h1>Endstate Matrix</h1>
+      <div class="sub" id="mxSub">This phase's bosses, and the teams to bring.</div>
+    </div>
+  </div>
+  <div class="stack">
+    <div class="panel" id="mxPhase"></div>
+    <div class="panel" id="mxTeams"></div>
+  </div>
+</section>
 <section class="view" id="view-leaderboard">
   <div class="page-head">
     <div>
@@ -5579,7 +5801,6 @@ $ReportTemplate = @'
       <dt>Damage numbers</dt><dd><a href="https://www.prydwen.gg/wuthering-waves/characters" target="_blank" rel="noopener">prydwen.gg</a>: simulated damage at each Resonance Chain level, and Mornye's and Iuno's builds: weapons, Sonata sets, main stats, substat priority, skill order and stat goals (version 3.8, copied once: they don't update by themselves)</dd>
       <dt>Game data</dt><dd><a href="https://wutheringwaves.fandom.com/wiki/Wuthering_Waves_Wiki" target="_blank" rel="noopener">Wuthering Waves fandom wiki</a>: substat roll odds (as published by Kuro), echoes, Sonata effects and icons, weapon stats, effects and types, resonators' posters and splash art</dd>
       <dt>Newest additions</dt><dd><a href="https://encore.moe/" target="_blank" rel="noopener">encore.moe</a>: weapons the wiki has no stats for yet, base stats a build guide doesn't list, skill tree stat nodes and how stats grow with level, the skill tree and Resonance Chain icons, namecards and titles</dd>
-      <dt>Screenshots</dt><dd><a href="https://github.com/naptha/tesseract.js" target="_blank" rel="noopener">Tesseract.js</a>: reads echo screenshots on your PC (nothing is uploaded)</dd>
       <dt>Portraits</dt><dd><a href="https://wuwatracker.com/" target="_blank" rel="noopener">wuwatracker.com</a></dd>
     </dl>
     <div class="src-n"><span>Astrite = pulls &times; 160 &middot; Odds from the in-game Convene rules<span id="appVer"></span></span><span class="dbg"><button class="lnk" data-wn>What's new</button> &middot; <button class="lnk" data-dbg>Copy debug info</button><i class="qi" tabindex="0" role="img" aria-label="Help" data-tip="Something not working? Click this, then paste it into your report on GitHub, along with the newest file from the wuwa-data\logs folder. It holds the app version, your browser and recent errors on this page. Nothing private: no UID, no login links.">?</i></span></div>
@@ -7622,6 +7843,7 @@ function fillFromBuild(S, kit, bb) {
   const cnt = setCounts(setPieces(bb.echoes));
   if (Object.keys(cnt).length) S.sets = Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([n, c]) => ({ n, c: String(c) }));
 }
+const ecBagAll = { on: false };
 function renderEchoCard(which) {
   const e = ecChar()[which], kit = ecKit();
   const sec = SECOND[e.cost];
@@ -7634,6 +7856,23 @@ function renderEchoCard(which) {
         ${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">${q.cost}</span>`}<span class="cost">${q.cost}</span>
         ${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</button><span>CV ${echoCV(q).toFixed(1)}</span></div>`;
     }).join("")}</div>` : "";
+  // New Echo: pick one from the Bag (the same cost as the equipped one, or every cost), graded for this resonator
+  let bagRow = "";
+  if (which === "B" && BAG.length) {
+    const cost = +ecChar().A.cost, mine = BAG.map((q, n) => ({ q, n })).filter(o => o.q.echo || o.q.subs.some(x => x.k)), same = mine.filter(o => +o.q.cost === cost);
+    const all = ecBagAll.on || !same.length, L = all ? mine : same, bx = buildCtx()[ecKey()];
+    let G = {};
+    if (bx) { try { const F = bagFits({ [ecKey()]: bx }); L.forEach(o => { const y = F[o.n][0]; if (y) G[o.n] = y.s; }); } catch (er) { } }
+    L.sort((a, b) => (all ? +b.q.cost - +a.q.cost : 0) || (G[b.n] ?? -1) - (G[a.n] ?? -1));
+    bagRow = `<div class="ec-bagh"><h3 class="hq">From your Bag${qi("Click one of the echoes in your Bag to fill this one in, graded for " + EC.cur + ". You can still change anything after.\n\nPress Equip if it comes out better: it goes on their build, and the echo it replaces goes into your Bag in its place, like in the game.")}</h3>
+      ${same.length && same.length < mine.length ? segSw("ecBagAll", [["same", "Cost " + cost], ["all", "All costs"]], all ? "all" : "same", "data-ecbagall") : ""}</div>
+    <div class="bd-slots ec-from ec-frbag">${L.length ? L.map(({ q, n }) => {
+      const xi = echoByName(q.echo), si = setIconSrc(q.set), on = e.bag === n;
+      return `<div class="bd-slotw ${on ? "on" : ""}"><button type="button" class="bd-slot ${xi ? "has" : ""} ${on ? "on" : ""}" data-frombag="${n}"${echoTip(q)} title="${esc((xi ? xi.n : "Echo") + (q.set ? DOT + q.set : ""))}">
+        ${xi && xi.i ? `<img class="pic" src="${esc(xi.i)}" alt="">` : `<span class="plus">${q.cost}</span>`}<span class="cost">${q.cost}</span>
+        ${si ? `<img class="set" src="${esc(si)}" alt="">` : ""}</button>${n in G ? gradePill(gradeOf(G[n])) : `<span>CV ${echoCV(q).toFixed(1)}</span>`}</div>`;
+    }).join("") : `<span class="note">No echoes in your Bag yet.</span>`}</div>`;
+  }
   // which echo it is: any echo that can have its Sonata set, 4-costs first
   const eOpts = [["", "Not picked"], ...echoList().filter(x => !e.set || !(x.s || []).length || x.s.includes(e.set) || x.n === e.echo)
     .sort((a, b) => b.c - a.c || a.n.localeCompare(b.n)).map(x => [x.n, x.n + "  (Cost " + x.c + ")"])];
@@ -7642,10 +7881,10 @@ function renderEchoCard(which) {
   const room = slot ? costRoom(eqB, eA.from) : 0, hasSubs = e.subs.some(x => x.k);
   const eqTip = !slot ? "" : +e.cost > room ? `A ${e.cost}-cost echo doesn't fit: ${EC.cur}'s other echoes leave room for cost ${room}.`
     : !e.echo ? "Pick which echo it is first." : !hasSubs ? "Add its substats first."
-    : `Puts this echo on ${EC.cur}'s build in place of ${eA.echo || "echo " + (eA.from + 1)}, and moves that one here so you can compare back. Undo is at the bottom of the page for a few seconds.`;
+    : `Puts this echo on ${EC.cur}'s build in place of ${eA.echo || "echo " + (eA.from + 1)}, and moves that one here so you can compare back. ${e.bag != null && BAG[e.bag] && echoSig(BAG[e.bag]) === echoSig(e) ? "It comes out of your Bag, and the one it replaces goes in. " : ""}Undo is at the bottom of the page for a few seconds.`;
   const equip = slot ? `<button class="btn-sm go" data-equip${+e.cost <= room && e.echo && hasSubs ? "" : " disabled"} data-tip="${esc(eqTip)}">Equip on ${esc(EC.cur)}</button>` : "";
   $("ec" + which).innerHTML = `<div class="panel-head"><h2>${which === "A" ? "Equipped Echo" : "New Echo"}</h2><div class="hq"><span class="note" id="ecWorth${which}"></span>${equip}<button class="btn-sm" data-clear="${which}">Clear</button></div></div>
-    ${fromRow}<h3>Echo</h3>${sel(which + ".echo", eOpts, e.echo || "", 'data-re="1"', { search: true, icon: v => { const x = echoByName(v); return (x && x.i) || ""; } })}
+    ${fromRow}${bagRow}<h3>Echo</h3>${sel(which + ".echo", eOpts, e.echo || "", 'data-re="1"', { search: true, icon: v => { const x = echoByName(v); return (x && x.i) || ""; } })}
     <h3 class="hq" style="margin-top:16px">Main stat${qi("Set the echo's level under the cost: a substat unlocks every 5 levels, and the main stat values follow the cost, level and stat.")}</h3>
     <div class="erow three">${sel(which + ".cost", [[4, "Cost 4"], [3, "Cost 3"], [1, "Cost 1"]], e.cost, 'data-re="1"')}
       ${(RM => sel(which + ".main", recFirst(MAINS[e.cost].map(([k]) => [k, STAT_LABEL[k]]), RM), e.main, 'data-re="1"', { search: true, rec: RM }))(recMainMap(EC.cur, ecKit().el, e.cost))}
@@ -8355,6 +8594,9 @@ const bag = { sel: 0 };
 // the game's echo bag icon: a backpack with side pockets, a strap and three sparkles
 const BAG_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M4 8.9V3.1Q4 1.7 5.4 1.7H9.6V8.9ZM20 8.9V3.1Q20 1.7 18.6 1.7H14.4V8.9ZM10.2 8.9V1.5Q10.2 .6 11.1 .6H12.9Q13.8 .6 13.8 1.5V8.9ZM12 2.6Q12.42 6.6 12 8.3Q11.58 6.6 12 2.6ZM4 9.6H20V21.2Q20 22.6 18.6 22.6H5.4Q4 22.6 4 21.2ZM12 10.2Q12.45 12.75 13.9 13.2Q12.45 13.65 12 21.8Q11.55 13.65 10.1 13.2Q11.55 12.75 12 10.2ZM8 10.3Q8.36 12.84 9.85 13.2Q8.36 13.56 8 17.3Q7.64 13.56 6.15 13.2Q7.64 12.84 8 10.3ZM16 10.3Q16.36 12.84 17.85 13.2Q16.36 13.56 16 17.3Q15.64 13.56 14.15 13.2Q15.64 12.84 16 10.3ZM3.4 4.6L1.7 5.6Q1 6 1 6.8V17.5Q1 18.3 1.7 18.7L3.4 19.8ZM20.6 4.6L22.3 5.6Q23 6 23 6.8V17.5Q23 18.3 22.3 18.7L20.6 19.8Z"/></svg>';
 $("ecBagBtn").querySelector(".ec-bag-i").innerHTML = BAG_SVG;
+// the Echoes page tabs get the same icons as their menu entries (the Echo icon on Best Echoes)
+const ecTabIc = () => $("ecTabs").querySelectorAll(".pill").forEach(b => { const k = b.dataset.t, h = k === "rare" ? ECHO_I() : NAV_IC[k] ? NI(NAV_IC[k]) : "";
+  let i = b.querySelector(".pill-ic"); if (!h) return; if (!i) { i = document.createElement("span"); i.className = "pill-ic"; b.prepend(i); } if (i.innerHTML !== h) i.innerHTML = h; });   // run once DATA is in (setData)
 const bagBlank = q => !q || (!q.echo && !(q.subs || []).some(s => s.k));
 // a slot any levelled echo improves: empty, or an echo below +5, which has no substats yet. (One at +5 or more with none
 // entered is unknown, not worse)
@@ -8561,13 +8803,18 @@ function renderBag() {
       || rest.filter(c => c.g).sort((p, q) => p.g[2] - q.g[2])[0] || rest[0];
     if (!c) return "";
     const up = t => `<span class="bg-vs up">${ICON_UP}<span>${t}</span></span>`, lv = echoLv(c.o), at = lv < 25 ? ", +" + lv : "", wn = `<b>${esc(c.o.echo || "echo")}</b>`;
+    // a swap has to keep every Sonata bonus they have (like the Swap Finder): one piece of a 5-piece set they don't wear does nothing
+    const nE = W.slice(); nE[c.i] = e, lost = setSummary(W).find(s => !setSummary(nE).some(t => t.n === s.n && t.on >= s.on));
+    if (lost) return `<span class="bg-vs keep brk"><span>Swapping it for their ${wn} breaks their <b>${esc(lost.n)}</b> (${lost.on}-piece)</span></span>`;
+    if (!sfNoDup(W, nE)) return `<span class="bg-vs keep brk"><span>They already wear a <b>${esc(e.echo)}</b></span></span>`;
     if (!c.g) return bagBlank(c.o) ? up(`Fills their empty ${e.cost}-cost slot`) : bagRaw(c.o) ? up(`Better than their ${wn} (not levelled, +${lv})`)
       : `<span class="bg-vs keep"><span>Their ${wn} has no substats entered, so it can't be compared</span></span>`;
     const d = y.s - c.g[2], gp = `${c.g[0]} ${gPct(c.g[2])}%${at}`;
     if (d > .01) return up(`Better than their ${wn} (${gp})`);
     return d < -.01 ? `<span class="bg-vs keep"><span>Their ${wn} is better${echoLv(e) < lv ? ` while this one is +${echoLv(e)}` : ""} (${gp})</span></span>` : `<span class="bg-vs"><span>About the same as their ${wn} (${gp})</span></span>`;
   };
-  const fits = F[n].filter(y => y.set).slice(0, 6).map(y => `<div class="bg-fr${y.ok ? "" : " off"}"${y.ok ? "" : ` data-tip="${esc(`${STAT_LABEL[e.main] || "Its main stat"} isn't a main stat recommended for ${y.x.I.name} on a ${e.cost}-cost echo.`)}"`}>${avatar(avName(y.x.I), y.x.I.q)}<span class="bg-fm"><b>${esc(y.x.I.name)}</b>${vsWorn(y)}</span>${gradePill(gradeOf(y.s))}<small>${gPct(y.s)}%</small></div>`).join("");
+  // who it suits, best first; one it would only fit by breaking their set goes below the rest, greyed like a wrong main stat
+  const fits = F[n].filter(y => y.set).map(y => { const v = vsWorn(y); return { y, v, brk: v.includes(" brk") }; }).sort((a, b) => a.brk - b.brk).slice(0, 6).map(({ y, v, brk }) => `<div class="bg-fr${y.ok && !brk ? "" : " off"}"${!y.ok ? ` data-tip="${esc(`${STAT_LABEL[e.main] || "Its main stat"} isn't a main stat recommended for ${y.x.I.name} on a ${e.cost}-cost echo.`)}"` : brk ? ` data-tip="${esc(`${e.set ? e.set + " pieces only help " + y.x.I.name + " as a set: swapping this one in would lose a set bonus they have now." : "Swapping it in would lose a set bonus they have now."}`)}"` : ""}>${avatar(avName(y.x.I), y.x.I.q)}<span class="bg-fm"><b>${esc(y.x.I.name)}</b>${v}</span>${gradePill(gradeOf(y.s))}<small>${gPct(y.s)}%</small></div>`).join("");
   const D = bagDups(n);
   box.innerHTML = head + `<div class="bd-slots">${slots}</div>
     ${D.length ? `<p class="note warn bg-dup" style="margin:0 0 12px">${esc(dupText(D, x))}</p>` : ""}
@@ -8705,6 +8952,69 @@ const rankSw = (id, v, attr) => segSw(id, [["use", "Usefulness"], ["rare", "Rari
 const scGroup = (p, v, off, px = "") => { const was = SC_OFF[px + p + "Scope"]; return ["Rarity", scope(p, v, off, px), SC_TIP, off ? "off" : was ? "in" : ""]; };
 const fbar = groups => { const g = groups.filter(x => x && x[1]); return g.length ? `<div class="fbar">${g.map(([l, seg, tip, cls]) =>
   `<div class="fb-g${cls ? " " + cls : ""}"><span class="fb-l">${l}${tip ? qi(tip) : ""}</span>${seg}</div>`).join("")}</div>` : ""; };
+// how well a build is put together, beside its substats: game8's Sonata set options (best, good, alternative) for them,
+// the main echo that goes with the set, and a recommended main stat on each echo. f: 0-1 (half sets, a quarter each for
+// the main echo and main stats); mult: what the echo score is multiplied by (1 when it's all right, 0.6 at worst), so a
+// well-set-up build keeps its score and one with the wrong set or a broken set bonus ranks lower. null without a guide.
+// pieces worn toward a set's bonus at pc pieces: that set's own, plus any set whose pc-piece bonus is the same one (Molten
+// Rift's 2-piece is Flaming Clawprint's: Fusion DMG +10%), so a guide's 2pc set can be filled by its twin. dedupe: the same
+// echo twice counts once. .own(n): that set's own pieces only (to say when a twin stands in)
+const fxKey = t => String(t || "").toLowerCase().replace(/[^a-z0-9%+]/g, "");
+function setHave(echoes, dedupe) {
+  const cnt = {};
+  (dedupe ? setPieces(echoes) : (echoes || []).filter(q => q && q.set).map(q => ({ n: q.set }))).forEach(x => { cnt[x.n] = (cnt[x.n] || 0) + 1; });
+  const fxOf = n => { const k = nameKey(n), F = (DATA && DATA.setFx) || {}; return F[n] || F[Object.keys(F).find(x => nameKey(x) === k)] || null; };
+  const own = n => Object.entries(cnt).reduce((a, [m, c]) => a + (nameKey(m) === nameKey(n) ? c : 0), 0);
+  const have = (n, pc) => { const F = fxOf(n), want = F && F[pc] ? fxKey(F[pc]) : "";
+    return Object.entries(cnt).reduce((a, [m, c]) => { if (nameKey(m) === nameKey(n)) return a + c; const G = want && fxOf(m); return G && G[pc] && fxKey(G[pc]) === want ? a + c : a; }, 0); };
+  have.own = own;
+  return have;
+}
+function buildSetup(I, b) {
+  const name = I.name, GS = ((g8Char(name) || {}).sets || []).filter(o => (o.p || []).length).slice(0, 6);
+  if (!GS.length || !b || !Array.isArray(b.echoes)) return null;
+  const have = setHave(b.echoes, true);   // the same echo twice counts once; a twin set with the same bonus counts
+  const pcTxt = o => o.p.map(([n, pc]) => `${pc}pc ${n}`).join(" + ");
+  const has = o => o.p.every(([n, pc]) => have(n, pc) >= pc);
+  // its place among the options: sets rated the same are equally good
+  const place = o => new Set(GS.filter(x => (x.r || 0) > (o.r || 0)).map(x => x.r)).size;
+  const RANK = [1, .9, .8], why = [];
+  // an echo on the card without its set filled in: the set can't be judged (unknown isn't wrong), so it counts as fine
+  const noSet = b.echoes.filter(q => q && (q.echo || (q.subs || []).some(x => x.k)) && !q.set).length;
+  let sets, aim = GS.filter(has).sort((a, c) => place(a) - place(c))[0];
+  if (noSet && !aim) { sets = 1; aim = GS[0]; }
+  else if (aim) {
+    sets = RANK[Math.min(2, place(aim))];
+    if (sets < 1) why.push(`${pcTxt(aim)} is their ${place(aim) === 1 ? "2nd" : "3rd"} choice of sets (best: ${pcTxt(GS[0])})`);
+  } else {
+    // no option complete: credit for the pieces of the closest one, at most 60% (a set bonus missing is a big loss)
+    let bestP = 0, bestO = GS[0];
+    GS.forEach(o => { const need = o.p.reduce((a, [, pc]) => a + pc, 0), got = o.p.reduce((a, [n, pc]) => a + Math.min(pc, have(n, pc)), 0);
+      const v = need ? got / need * RANK[Math.min(2, place(o))] : 0; if (v > bestP) { bestP = v; bestO = o; } });
+    sets = .6 * bestP; aim = bestO;
+    const got = aim.p.map(([n, pc]) => [n, pc, have(n, pc)]).filter(([, pc, c]) => c < pc);
+    why.push(bestP > 0 ? `Not a full recommended set: ${got.map(([n, pc, c]) => `${c} of ${pc} ${n}`).join(", ")}` : `Not wearing a recommended set (best: ${pcTxt(GS[0])})`);
+  }
+  // the main echo: in the first slot (its Echo Skill is the one used), half credit anywhere else
+  let me = 1;
+  if (aim && aim.e) {
+    const k = nameKey(aim.e), first = b.echoes[0] && nameKey(b.echoes[0].echo || "") === k, any = b.echoes.some(q => q && nameKey(q.echo || "") === k);
+    me = first ? 1 : any ? .5 : 0;
+    if (me < 1) why.push(any ? `${aim.e} (their main echo) isn't in the first slot` : `Main echo isn't ${aim.e}`);
+  }
+  // main stats: each echo with one the guide recommends for its cost
+  let mains = 1;
+  try {
+    const kit = Object.assign({}, EC.kits[nameKey(name)] || defaultKit(name), { el: I.el }), P = bParts(name, b, kit, I.wr), er = num(kit.er, 0);
+    const E = b.echoes.filter(q => q && q.main && q.cost), off = [];
+    E.forEach(q => { const r = okMains(name, I.el, +q.cost, P, er, q); if (r.length && !r.includes(q.main)) off.push(q); });
+    if (E.length) mains = 1 - off.length / E.length;
+    if (off.length) why.push(`${off.length} echo${off.length === 1 ? " has a main stat" : "es have main stats"} the guide doesn't recommend`);
+  } catch (e) { }
+  const f = .5 * sets + .25 * me + .25 * mains;
+  return { f, mult: .6 + .4 * f, sets, me, mains, why };
+}
+const BB_WARN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 2.5 20h19L12 3.5Z"/><path d="M12 10v4.5M12 17.5h.01"/></svg>';
 function buildScores(fr) {   // fr: friends' builds too (who = their profile; I = who wears it, as their PC sent it)
   const out = [];
   Object.keys(BUILDS).map(key => ({ key, b: BUILDS[key] })).concat(fr ? olFriendBuilds() : []).forEach(({ key, b, I: I0, who }) => {
@@ -8713,7 +9023,8 @@ function buildScores(fr) {   // fr: friends' builds too (who = their profile; I 
     try { I = I0 || buildInfoFor(key, b); want = echoWants(I, b); } catch (e) { return; }
     try { GR = echoGrades(I, b); } catch (e) { }
     const per = b.echoes.map((q, i) => ({ q, g: GR[i], r: echoRarity(q, want), rf: echoForOdds(q, want, I.name) }));
-    const use = per.reduce((a, x) => a + (x.g ? x.g[2] : 0), 0) / 5;
+    let su = null; try { su = buildSetup(I, b); } catch (e) { }
+    const sub = per.reduce((a, x) => a + (x.g ? x.g[2] : 0), 0) / 5, use = sub * (su ? su.mult : 1);
     const L = per.reduce((a, x) => a + (x.r && x.r.n > 1 ? Math.log10(x.r.n) : 0), 0) / 5;
     const Lf = per.reduce((a, x) => a + (x.rf && x.rf.n > 1 ? Math.log10(x.rf.n) : 0), 0) / 5;
     const g = ECHO_GRADES.find(t => use >= t[0] - 1e-9);
@@ -8721,7 +9032,7 @@ function buildScores(fr) {   // fr: friends' builds too (who = their profile; I 
     const ty = b.stats || {}, typed = k => ty[k] !== "" && ty[k] != null && isFinite(parseFloat(ty[k]));
     let C = {}; try { C = calcStats(I.name, b, I.wr, I.el); } catch (e) { }
     const st = {}; ["hp", "atk", "def", "er", "cr", "cd"].forEach(k => { st[k] = typed(k) ? { v: parseFloat(ty[k]), t: true } : C[k] !== "" && C[k] != null ? { v: parseFloat(C[k]), t: false } : null; });
-    out.push({ key, who, b, I, want, per, use, st, grade: [g[1], g[2], use], n: Math.pow(10, L), nf: Math.pow(10, Lf), done: per.filter(x => x.g).length,
+    out.push({ key, who, b, I, want, per, use, sub, su, st, grade: [g[1], g[2], use], n: Math.pow(10, L), nf: Math.pow(10, Lf), done: per.filter(x => x.g).length,
       cv: b.echoes.reduce((a, q) => a + echoCV(q), 0) });
   });
   return out;
@@ -8740,7 +9051,8 @@ function renderBest(id = "ecBest") {   // ecBest: your builds (Echoes page); lbB
   const elIc = I => /^Rover \(/.test(I.name) && typeIcon(I.el) ? `<img class="bb-el" src="${esc(typeIcon(I.el))}" alt="" data-tip="${esc(I.el)}">` : "";
   const rTip = x => `About 1 in ${fmtOdds(NN(x))} for a typical echo of this build${FT ? ", counting only the substats " + esc(x.I.name) + " wants" : ""}: the geometric mean of its five echoes' odds (an echo without ${FT ? "wanted " : ""}substats counts as 1 in 1). Each echo's own odds are on the Best Echoes tab.`;
   const chip = x => rarChip({ n: NN(x) }, rTip(x)) || `<span class="ev-rar r0" style="--g:var(--fg-50)" data-tip="${esc(rTip(x))}"><span class="w">Common</span></span>`;
-  const pill = x => gradePill(x.grade, `${DOT}the average of their five echo grades${x.done < 5 ? " (" + (5 - x.done) + " without substats count 0%)" : ""}`);
+  const pill = x => gradePill(x.grade, `${DOT}the average of their five echo grades${x.done < 5 ? " (" + (5 - x.done) + " without substats count 0%)" : ""}${x.su && x.su.mult < .999 ? ", " + gPct(x.sub) + "%, less " + Math.round((1 - x.su.mult) * 100) + "% for how the build is set up" : ""}`);
+  const suMark = x => x.su && x.su.mult < .999 ? `<i class="bb-su" data-tip="${esc("Setup: " + Math.round((1 - x.su.mult) * 100) + "% off the score\n\n" + x.su.why.map(w => "\u2022 " + w).join("\n") + "\n\nWithout this: " + gPct(x.sub) + "%")}">${BB_WARN}</i>` : "";
   const ST6 = [["hp", "HP"], ["atk", "ATK"], ["def", "DEF"], ["er", "Energy Regen", 1], ["cr", "Crit Rate", 1], ["cd", "Crit DMG", 1]];
   const stats = x => {
     const l = ST6.filter(([k]) => x.st[k]); if (!l.length) return "";
@@ -8766,7 +9078,7 @@ function renderBest(id = "ecBest") {   // ecBest: your builds (Echoes page); lbB
   };
   // the top 3 on a podium, by the sort picked (the same cards as Best Echoes), with their stats and five echoes
   const U = best.by !== "rare", MED = ["var(--five)", "var(--four)", "var(--three)"];
-  const big = x => U ? `<span class="rk-odds" style="color:${x.grade[1]}">${gPct(x.use)}<small style="margin:0 0 0 1px">%</small></span>`
+  const big = x => U ? `<span class="rk-odds" style="color:${x.grade[1]}">${gPct(x.use)}<small style="margin:0 0 0 1px">%</small>${suMark(x)}</span>`
     : `<span class="rk-odds"><small>1 in</small> ${fmtOdds(NN(x))}<small style="margin:0 0 0 3px">per echo</small></span>`;
   const pod = l.length >= 3 ? l.slice(0, 3) : [], mx = lbMixed(l);
   const podium = pod.length ? `<div class="rk-pod">${pod.map((x, j) => `<div class="rk-card bb-pc p${j + 1}${lbMine(x, mx)}" ${lbAct(x, `data-bb="${esc(x.key)}"`)} style="--m:${MED[j]}">
@@ -8780,11 +9092,11 @@ function renderBest(id = "ecBest") {   // ecBest: your builds (Echoes page); lbB
       <span class="rk-who">${avatar(avName(x.I), x.I.q)}<span class="bb-whot"><span class="bb-wn"><span>${esc(x.I.name)}</span>${elIc(x.I)}</span>${lbTag(x, mx)}</span></span>
       <span class="bb-ecs">${x.per.map(p => ring(p, x)).join("")}</span>
       <span class="bb-tier">${U ? pill(x) : chip(x)}</span>
-      ${U ? `<span class="bb-sc" style="color:${x.grade[1]}">${gPct(x.use)}<small>%</small></span>` : `<span class="bb-sc"><small>1 in</small> ${fmtOdds(NN(x))}</span>`}
+      ${U ? `<span class="bb-sc" style="color:${x.grade[1]}">${suMark(x)}${gPct(x.use)}<small>%</small></span>` : `<span class="bb-sc"><small>1 in</small> ${fmtOdds(NN(x))}</span>`}
       <span class="bb-cv" data-tip="Crit Value of the five echoes">${x.cv.toFixed(1)}</span></div>`).join("");
   const head = rows ? `<div class="bb-hd" aria-hidden="true"><span>#</span><span>Resonator</span><span class="bb-h-ecs">Echoes</span><span class="bb-h-tier">${U ? "Grade" : "Rarity"}</span>
       <span class="bb-h-sc" data-tip="${U ? "What they're ranked by: how useful their five echoes are for them, on average" : "What they're ranked by: how rare a typical echo of the build is"}">${U ? "Score" : "Odds per echo"}</span><span class="bb-h-cv" data-tip="Crit Value of the five echoes">CV</span></div>` : "";
-  const help = "Each resonator's five echoes.\n\nUsefulness is judged for that resonator: the average of their five echo grades (Divine 80%+, Godly 65%+, Great 55%+, Good 42%+, Usable 30%+, below that Fodder). An empty slot or one without substats counts as 0%, so a full build ranks above a half-done one.\n\nRarity is how lucky the echoes are: the odds of a typical echo of the build (the geometric mean of the five), with the same tiers and gems as single echoes. Overall counts how good all their substat rolls are, the same whoever wears them. For them counts only the substats that resonator wants: getting those exact ones, rolled this well.\n\nClick a resonator to open their build.";
+  const help = "Each resonator's five echoes.\n\nUsefulness is judged for that resonator: the average of their five echo grades (Divine 80%+, Godly 65%+, Great 55%+, Good 42%+, Usable 30%+, below that Fodder). An empty slot or one without substats counts as 0%, so a full build ranks above a half-done one.\n\nHow the build is set up counts too: a Sonata set their guide recommends (its 2nd or 3rd choice counts a little less, a missing or broken set bonus a lot), its main echo in the first slot and recommended main stats. Up to 40% comes off for those, shown by the warning sign beside the score.\n\nRarity is how lucky the echoes are: the odds of a typical echo of the build (the geometric mean of the five), with the same tiers and gems as single echoes. Overall counts how good all their substat rolls are, the same whoever wears them. For them counts only the substats that resonator wants: getting those exact ones, rolled this well.\n\nClick a resonator to open their build.";
   box.innerHTML = `<div class="panel-head fb-head"><h2 class="hq">Best builds${qi(help)}</h2></div>${fbar(bar)}
     ${podium}${rows ? `<div class="bb-list">${head}${rows}</div>` : ""}`;
   segGo(box);
@@ -8971,7 +9283,9 @@ $("view-echoes").addEventListener("click", e => {
     if (eq.disabled) return;
     const c = ecChar(), key = ecKey(), bb = BUILDS[key], i = c.A.from;
     if (!bb || i == null || !bb.echoes[i]) return;
-    const was = { slot: JSON.stringify(bb.echoes[i]), stats: JSON.stringify(bb.stats || {}), A: JSON.stringify(c.A), B: JSON.stringify(c.B), S: JSON.stringify(c.S) };
+    const was = { slot: JSON.stringify(bb.echoes[i]), stats: JSON.stringify(bb.stats || {}), A: JSON.stringify(c.A), B: JSON.stringify(c.B), S: JSON.stringify(c.S), bag: JSON.stringify(BAG) };
+    // from the Bag (and not changed since): it leaves the Bag, and the echo it replaces takes its place there
+    const bn = c.B.bag != null && BAG[c.B.bag] && echoSig(BAG[c.B.bag]) && echoSig(BAG[c.B.bag]) === echoSig(c.B) ? c.B.bag : null;
     const pick = o => fixVals({ cost: o.cost, lv: o.lv, main: o.main, mainV: o.mainV, secV: o.secV, set: o.set || "", echo: o.echo || "", subs: JSON.parse(JSON.stringify(o.subs)) });
     const kit = ecKit(), C0 = buildCalcFor(key, bb);
     bb.echoes[i] = pick(c.B);
@@ -8987,15 +9301,29 @@ $("view-echoes").addEventListener("click", e => {
     const cnt = setCounts(setPieces(bb.echoes));
     c.S.sets = Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([n, k]) => ({ n, c: String(k) }));
     c.A = Object.assign(pick(bb.echoes[i]), { from: i });
-    c.B = pick(JSON.parse(was.A));
+    c.B = pick(JSON.parse(was.slot));
+    if (bn != null) { BAG[bn] = JSON.parse(was.slot); bagSave(); c.B.bag = bn; }
     ecSave(); renderEchoes();
     popIn([$("ecA"), $("ecB")]);
-    undoBar(`Equipped on ${EC.cur}'s build`, () => {
+    undoBar(`Equipped on ${EC.cur}'s build${bn != null ? ", the old one is in your Bag" : ""}`, () => {
       const b2 = BUILDS[key], c2 = EC.chars[key]; if (!b2 || !c2) return;
       b2.echoes[i] = JSON.parse(was.slot); b2.stats = JSON.parse(was.stats); buildSave();
       c2.A = JSON.parse(was.A); c2.B = JSON.parse(was.B); c2.S = JSON.parse(was.S); ecSave();
+      if (bn != null) { BAG.splice(0, BAG.length, ...JSON.parse(was.bag)); bagSave(); }
       if (ecKey() === key && state.view === "echoes") renderEchoes();
     });
+    return;
+  }
+  const ba = e.target.closest("[data-ecbagall]");
+  if (ba) { ecBagAll.on = ba.dataset.ecbagall === "all"; renderEchoCard("B"); segGo($("ecB")); popIn($("ecB").querySelectorAll(".ec-frbag .bd-slotw")); return; }
+  const fbg = e.target.closest("[data-frombag]");
+  if (fbg) {   // a Bag echo into New Echo
+    const n = +fbg.dataset.frombag, q = BAG[n]; if (!q) return;
+    const c = ecChar();
+    c.B = JSON.parse(JSON.stringify({ cost: q.cost, lv: q.lv, main: q.main, mainV: q.mainV, secV: q.secV, set: q.set || "", echo: q.echo || "", subs: q.subs }));
+    c.B.bag = n;
+    ecSave(); renderEchoCard("B"); renderEchoOut();
+    replayClass($("ecB").querySelector(`.bd-slot[data-frombag="${n}"]`), "ping");
     return;
   }
   const fr = e.target.closest("[data-from]");
@@ -9005,7 +9333,7 @@ $("view-echoes").addEventListener("click", e => {
     const c = ecChar();
     c.A = JSON.parse(JSON.stringify({ cost: q.cost, lv: q.lv, main: q.main, mainV: q.mainV, secV: q.secV, set: q.set || "", echo: q.echo || "", subs: q.subs }));
     c.A.from = i;
-    ecSave(); renderEchoCard("A"); renderEchoOut();
+    ecSave(); renderEchoCard("A"); renderEchoCard("B"); segGo($("ecB")); renderEchoOut();   // B: its Bag row follows the cost
     replayClass($("ecA").querySelector(`.bd-slot[data-from="${i}"]`), "ping");
     popIn([...$("ecA").children].slice(3));
     return;
@@ -9530,6 +9858,188 @@ $("view-teams").addEventListener("click", e => {
   else if (e.target.closest("[data-tmteams]")) { tm.allTeams = !tm.allTeams; renderTeams(); }
 });
 
+// ================================================================== Endstate Matrix: this phase's bosses, buffs and boosted
+// resonators (from game8's Matrix pages), and the teams you can field for it. A team fights until it falls or runs out of
+// time, then the next one carries on against the same boss (its HP carries over). Everyone has 1 Vigor (one team) except
+// the 2-Vigor supports and this phase's emergency resonator. No damage simulation: teams are ranked by how good game8
+// rates their members, how built yours are, the buff they're listed under, boosts and the boss they'll likely meet; the
+// points you log after a run take over from that guess.
+const MX = () => DATA && DATA.mx && arr(DATA.mx.bosses).length && arr(DATA.mx.buffs).length ? DATA.mx : null;
+const mxAll = (() => { try { return JSON.parse(store.get("wuwa.mx") || "{}") || {}; } catch (e) { return {}; } })();
+const mxSave = () => store.set("wuwa.mx", JSON.stringify(mxAll));
+const mxS = () => { const v = (MX() || {}).ver || "?"; const s = mxAll[v] = mxAll[v] || {}; s.sc = s.sc || {}; s.used = arr(s.used); if (s.at == null) s.at = -1; return s; };
+const mxBuffL = n => String(n || "").replace(/^Enhancement:\s*/i, "").replace(/\s*Enhancement$/i, "") || n;
+const MX_KEYS = [["tune break", "tune"], ["negative status", "negative"], ["unison", "unison"], ["echo skill", "echo"]];
+// the game's icons for those weak points (from the wiki, with the item pictures)
+const MX_IC = { tune: "mx-tune", negative: "mx-neg", unison: "mx-unison", echo: "mx-echo" };
+const mxIc = w => { const k = MX_IC[w], src = k && DATA && DATA.items && DATA.items[k]; return src ? `<img class="mx-mi${w === "negative" ? " col" : ""}" src="${esc(src)}" alt="">` : ""; };
+const mxMech = b => arr(b.mech).join(" ").toLowerCase();
+function mxBoost(M, n) {
+  const b = arr(M.boost).find(x => nameKey(x.c) === nameKey(n)); if (!b) return null;
+  const p = /total DMG/i.test(b.fx) ? /(\d+)%/.exec(b.fx) : null;
+  return { b, dmg: p ? +p[1] / 100 : 0, vig: /\+\s*1 Vigor/i.test(b.fx) };
+}
+// how well team T suits boss b: its main DPS's element against the boss's resistance, its buff against the boss's weak point
+function mxFit(M, T, b) {
+  let f = 1; const good = [], bad = [];
+  const el = elOf(T.mem[0]);
+  if (b.el && el && el === b.el) { f *= .75; bad.push(`resists ${el}`); }
+  const mech = mxMech(b), bf = M.buffs[T.bi] || { n: "", fx: [] }, bn = bf.n.toLowerCase(), bx = arr(bf.fx).join(" ").toLowerCase(), note = String(T.note || "").toLowerCase();
+  MX_KEYS.forEach(([k, w]) => {
+    if (!mech.includes(w)) return;
+    if (bn.includes(k)) { f *= 1.3; good.push(`weak to ${mxBuffL(bf.n)}`); }
+    else if (bx.includes(w)) { const sure = note.includes(w); f *= sure ? 1.3 : 1.12; good.push(sure ? `weak to ${k.replace(/^./, c => c.toUpperCase())}` : `may be weak to this team's ${k.replace(/^./, c => c.toUpperCase())}`); }
+  });
+  return { f, good, bad };
+}
+function mxPlan(M) {
+  const own = ownedRes(), use = new Map();
+  try { buildScores(false).forEach(x => use.set(x.key, x.use)); } catch (e) { }
+  const P = n => (TIER_V[g8Tier(n)] || .4) * (use.has(nameKey(n)) ? .7 + .6 * Math.min(1, use.get(nameKey(n)) / .7) : .8);
+  const vig2 = new Set(arr(M.vigor2).map(nameKey).concat(arr(M.boost).filter(x => /\+\s*1 Vigor/i.test(x.fx)).map(x => nameKey(x.c))));
+  const left = new Map(); own.forEach((x, k) => left.set(k, vig2.has(k) ? 2 : 1));
+  // game8's teams for each buff, then every other team from the character guides (under the general buff)
+  const rows = [];
+  M.buffs.forEach((bf, bi) => arr(bf.teams).forEach((t, i) => rows.push({ m: t.m, sub: arr(t.sub), sup: arr(t.sup), bi, note: t.note || "", f: 1 - .01 * i })));
+  const gen = Math.max(0, M.buffs.findIndex(b => /general/i.test(b.n))), listed = new Set(rows.map(r => nameKey(r.m)));
+  allTeams().forEach(t => {
+    const mem = t.m.map(m => ({ c: m.c, r: m.r || "" })), main = teamCarries({ mem })[0]; if (!main || listed.has(nameKey(main))) return;
+    const rest = mem.filter(m => nameKey(m.c) !== nameKey(main)), isSup = r => /support|healer/i.test(r);
+    const alt = arr(t.alt);
+    const sub = rest.filter(m => !isSup(m.r)).map(m => m.c).concat(alt.filter(a => !isSup(a[1] || "")).map(a => a[0]));
+    const sup = rest.filter(m => isSup(m.r)).map(m => m.c).concat(alt.filter(a => isSup(a[1] || "")).map(a => a[0]));
+    if (!sub.length) sub.push(...sup.splice(1)); if (!sup.length) sup.push(...sub.splice(1));
+    rows.push({ m: main, sub, sup, bi: gen, note: "", f: .92, g8: t.id, n: t.n });
+  });
+  const free = (n, not) => { const k = nameKey(n); return own.has(k) && (left.get(k) || 0) > 0 && !not.includes(k); };
+  const first = (L, not) => L.find(n => free(n, not));
+  const out = [];
+  for (;;) {
+    let best = null;
+    rows.forEach(r => {
+      if (r.done || !free(r.m, [])) return;
+      const mk = nameKey(r.m), sub = first(r.sub, [mk]); if (!sub) return;
+      const sup = first(r.sup, [mk, nameKey(sub)]); if (!sup) return;
+      const mem = [r.m, sub, sup], boosts = mem.map(n => mxBoost(M, n)).filter(x => x && x.dmg);
+      let pow = (.6 * P(r.m) + .2 * P(sub) + .2 * P(sup)) * r.f;
+      boosts.forEach(x => { pow *= 1 + x.dmg; });
+      if (!best || pow > best.pow) best = { r, mem, pow, boosts };
+    });
+    if (!best) break;
+    rows.filter(r => nameKey(r.m) === nameKey(best.r.m)).forEach(r => { r.done = true; });
+    best.mem.forEach(n => left.set(nameKey(n), left.get(nameKey(n)) - 1));
+    const key = best.mem.map(nameKey).sort().join("+") + "@" + best.r.bi;
+    out.push({ key, mem: best.mem, bi: best.r.bi, note: best.r.note, pow: best.pow, boosts: best.boosts, g8: best.r.g8 });
+  }
+  // your logged points take over: the others are scaled by how your logged teams did against their guess
+  const S = mxS(), logged = out.filter(T => S.sc[T.key] > 0);
+  const rat = logged.map(T => S.sc[T.key] / T.pow).sort((a, b) => a - b), ratio = rat.length ? rat[Math.floor(rat.length / 2)] : 0;
+  out.forEach(T => { T.pts = S.sc[T.key] > 0 ? S.sc[T.key] : 0; T.val = T.pts || (ratio ? T.pow * ratio : T.pow); });
+  out.sort((a, b) => b.val - a.val);
+  // a rough running order: whoever suits the bosses that are likely up next goes in; a team of middling strength gets
+  // through about one and a half bosses (so later teams' bosses are only a guess)
+  const N = M.bosses.length, med = out.length ? out.map(T => T.val).sort((a, b) => a - b)[Math.floor(out.length / 2)] : 1;
+  const span = (T, pos) => { const cap = Math.max(.5, Math.min(4, 1.5 * T.val / med)), a = Math.floor(pos), z = Math.max(a, Math.ceil(pos + cap) - 1), L = [];
+    for (let i = a; i <= z && L.length < 4; i++) L.push(i); return { cap, L }; };
+  const worth = (T, pos) => { const { L } = span(T, pos); return T.val * L.reduce((a, i) => a + mxFit(M, T, M.bosses[i % N]).f, 0) / L.length; };
+  const todo = out.slice(), seq = []; let pos = 0;
+  while (todo.length) {
+    todo.sort((x, y) => worth(y, pos) - worth(x, pos));
+    const T = todo.shift(), sp = span(T, pos);
+    T.faces = sp.L; pos += sp.cap; seq.push(T);
+  }
+  return { teams: seq, logged: logged.length, own };
+}
+function mxBossName(M, i) { const N = M.bosses.length, r = Math.floor(i / N); return (r ? "R" + (r + 1) + " " : "") + M.bosses[i % N].n; }
+function renderMatrix() {
+  const box1 = $("mxPhase"), box2 = $("mxTeams"), M = MX();
+  if (!box1 || !box2) return;
+  if (!M) {
+    box1.innerHTML = `<p class="note" style="margin:0">The Endstate Matrix guide hasn't loaded yet. It's read from the guides each time the app updates its data (run-wuwa.bat).</p>`;
+    box2.innerHTML = ""; box2.hidden = true; return;
+  }
+  box2.hidden = false;
+  const mE1 = snapMotion(box1), mE2 = snapMotion(box2), S = mxS(), now = Date.now(), eg = egMatrix(now);
+  // the phase: when it ends, and whether game8 has the new one yet
+  let when = "";
+  if (eg && !eg.off && eg.at) when = eg.opens ? `Version ${esc(eg.v)}'s phase opens in ${hmLeft(eg.at - now)}` : `Ends in ${hmLeft(eg.at - now)}`;
+  const stale = eg && eg.v && M.ver && eg.v !== M.ver && (eg.off || eg.opens || eg.v > M.ver);
+  $("mxSub").innerHTML = `${M.cycle ? esc(M.cycle) + DOT : ""}${M.phase ? "Phase " + esc(M.phase) + DOT : ""}Version ${esc(M.ver)}${when ? DOT + when : ""}`;
+  const fxTip = b => [arr(b.sum).join("\n"), b.tip ? "\n" + b.tip + (b.tipP ? ": " + b.tipP : "") : ""].join("").trim();
+  const bossHtml = (b, i) => {
+    const mech = mxMech(b), weak = MX_KEYS.filter(([k, w]) => mech.includes(w)).map(([k, w]) => [k.replace(/\b\w/g, c => c.toUpperCase()), w]);
+    const other = weak.length ? [] : arr(b.mech);
+    return `<div class="mx-boss${S.at === i ? " on" : ""}" role="button" tabindex="0" data-mxat="${i}" aria-pressed="${S.at === i}">
+      <span class="mx-bn">${i + 1}</span>${b.pic ? `<img class="mx-bp" src="${esc(b.pic)}" alt="">` : `<span class="mx-bp"></span>`}
+      <b class="mx-bt">${esc(b.n)}${qi(fxTip(b))}</b>
+      <span class="mx-chips">${b.el ? `<span class="mx-c bad">${typeIcon(b.el) ? `<img src="${esc(typeIcon(b.el))}" alt="">` : ""}Resists ${esc(b.el)}</span>` : ""}
+        ${weak.map(([w, k]) => `<span class="mx-c good">${mxIc(k)}Weak to ${esc(w)}</span>`).join("")}${other.map(w => `<span class="mx-c">${esc(w)}</span>`).join("")}</span></div>`;
+  };
+  const buffHtml = bf => `<div class="mx-buff"><b>${bf.pic ? `<img src="${esc(bf.pic)}" alt="">` : ""}${esc(mxBuffL(bf.n))}</b><ul>${arr(bf.fx).map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
+  const P = mxPlan(M);
+  const boostHtml = x => { const B = mxBoost(M, x.c), has = P.own.has(nameKey(x.c)), lab = B && B.dmg ? "+" + Math.round(B.dmg * 100) + "%" : B && B.vig ? "+1 Vigor" : "";
+    return `<span class="mx-bo${has ? "" : " miss"}" data-tip="${esc(x.c + (x.n ? " \u00b7 " + x.n : "") + "\n" + x.fx + (has ? "" : "\n\nYou don't have them."))}"><span class="tm-pic">${resPic(x.c) ? `<img src="${esc(resPic(x.c))}" alt="">` : ""}</span>${lab ? `<i>${lab}</i>` : ""}${x.new ? `<em>New</em>` : ""}</span>`; };
+  box1.innerHTML = `${stale ? `<p class="mx-stale">Version ${esc(eg.v)}'s bosses aren't in the guide yet. Showing Version ${esc(M.ver)}'s.</p>` : ""}
+    <div class="panel-head"><h2 class="hq">Bosses${qi("They come in this order. After the last one, round 2 starts: the same bosses again, much stronger.\n\nThe boss's HP carries over when your team falls and the next one goes in.\n\nPick the boss you're on during a run to see your best teams left for it.")}</h2></div>
+    <div class="mx-bosses">${M.bosses.map(bossHtml).join("")}</div>
+    <div class="mx-two">
+      <div><h3 class="hq">Buffs${qi("Each team picks one of these Power Circuit buffs before it goes in.")}</h3><div class="mx-buffs">${M.buffs.map(buffHtml).join("")}</div></div>
+      ${arr(M.boost).length ? `<div><h3 class="hq">Boosted resonators${qi("Older resonators get extra damage in the Matrix, and this phase's emergency resonator gets 2 Vigor (they can go in two teams). Greyed out: you don't have them.")}</h3><div class="mx-boosts">${arr(M.boost).map(boostHtml).join("")}</div></div>` : ""}
+    </div>`;
+  // ---- your lineup
+  const T = P.teams, used = new Set(S.used), maxV = Math.max(...T.map(t => t.val), 1);
+  const memHtml = n => { const k = nameKey(n), pic = resPic(n), b = mxBoost(M, n);
+    return `<a class="mx-m" href="#build/${esc(k)}"><span class="tm-pic">${pic ? `<img src="${esc(pic)}" alt="">` : ""}</span><span>${esc(n)}</span>${b && b.dmg ? `<i class="mx-up" data-tip="${esc(b.b.n + ": " + b.b.fx)}">+${Math.round(b.dmg * 100)}%</i>` : ""}</a>`; };
+  const vsHtml = t => {
+    const good = [], bad = [];
+    M.bosses.forEach(b => { const F = mxFit(M, t, b); if (F.f > 1.01) good.push([b, F.good]); if (F.bad.length) bad.push([b, F.bad]); });
+    return (good.length ? `<span class="mx-c good" data-tip="${esc(good.map(([b, w]) => b.n + ": " + w.join(", ")).join("\n"))}">Good vs ${esc(good.map(([b]) => b.n).join(", "))}</span>` : "")
+      + (bad.length ? `<span class="mx-c bad" data-tip="${esc(bad.map(([b, w]) => b.n + " " + w.join(", ")).join("\n"))}">Avoid ${esc(bad.map(([b]) => b.n).join(", "))}</span>` : "");
+  };
+  const teamHtml = (t, i) => { const u = used.has(t.key);
+    return `<div class="mx-t${u ? " used" : ""}"><div class="mx-tin">
+      <span class="mx-no">${i + 1}</span>
+      <div class="mx-ms">${t.mem.map(memHtml).join("")}</div>
+      <div class="mx-inf">
+        <div class="mx-row"><span class="mx-buffc">${esc(mxBuffL(M.buffs[t.bi].n))}</span>${t.note ? `<span class="tm-chip">${esc(t.note)}</span>` : ""}
+          <span class="mx-str" data-tip="${esc(t.pts ? "Your logged score" : P.logged ? "A guess, scaled from the teams you've logged" : "How strong this team should be, from game8's ratings, your builds and boosts")}">${t.pts ? `<b>${fmt(Math.round(t.pts))}</b> points` : P.logged ? `~<b>${fmt(Math.round(t.val / 100) * 100)}</b> points` : `Strength <span class="track"><i style="width:${Math.round(t.val / maxV * 100)}%"></i></span>`}</span></div>
+        <div class="mx-row">${vsHtml(t)}</div>
+        <div class="mx-row mx-face">Likely faces ${t.faces.map(f => `<b>${esc(mxBossName(M, f))}</b>`).join(" \u2192 ")}</div>
+      </div>
+      <div class="mx-act">
+        <label class="mx-pts"><span>Points</span><input class="inp" type="text" inputmode="numeric" placeholder="\u2013" value="${S.sc[t.key] > 0 ? S.sc[t.key] : ""}" data-mxsc="${esc(t.key)}" aria-label="Points this team scored"></label>
+        <button type="button" class="btn-sm${u ? " on" : ""}" data-mxused="${esc(t.key)}" aria-pressed="${u}">${u ? "Used" : "Mark used"}</button>
+      </div></div></div>`; };
+  let next = "";
+  if (S.at >= 0 && M.bosses[S.at]) {
+    const b = M.bosses[S.at], left = T.filter(t => !used.has(t.key)).map(t => ({ t, F: mxFit(M, t, b) })).sort((x, y) => y.t.val * y.F.f - x.t.val * x.F.f).slice(0, 3);
+    next = `<div class="mx-next"><div class="mx-nh">${b.pic ? `<img src="${esc(b.pic)}" alt="">` : ""}<div><b>Up now: ${esc(b.n)}</b><span>Your best teams left for it</span></div></div>
+      ${left.length ? `<ol>${left.map(({ t, F }) => `<li><span class="mx-nm">${t.mem.map(n => `<span class="tm-pic">${resPic(n) ? `<img src="${esc(resPic(n))}" alt="" data-tip="${esc(n)}">` : ""}</span>`).join("")}</span>
+        <span><b>${esc(t.mem[0])}</b> with ${esc(mxBuffL(M.buffs[t.bi].n))}${F.good.length ? ` <span class="mx-c good">${esc(F.good[0])}</span>` : ""}${F.bad.length ? ` <span class="mx-c bad">${esc(F.bad[0])}</span>` : ""}</span></li>`).join("")}</ol>` : `<p class="note" style="margin:0">Every team is marked used.</p>`}</div>`;
+  }
+  box2.innerHTML = `<div class="panel-head"><h2 class="hq">Your lineup${qi("The teams you can field this phase, in a suggested order. No resonator is in two teams, except the 2-Vigor ones.\n\nEach team uses the buff game8 recommends for it, and resonators come from game8's teams for that buff (then the teams on each character's guide).\n\nThe order is a guess: whoever suits the boss that's likely up goes next. Strength comes from game8's ratings, how good your builds are and this phase's boosts.\n\nAfter a run, type each team's points: those replace the guess and make the rest more accurate.")}</h2>
+      <div class="tm-tools">${S.used.length || S.at >= 0 ? `<button type="button" class="btn-sm" data-mxnew>New run</button>` : ""}</div></div>
+    ${next}
+    ${T.length ? `<div class="mx-ts">${T.map(teamHtml).join("")}</div>` : `<p class="note" style="margin:0">None of the recommended teams can be made from your resonators yet.</p>`}`;
+  playMotion(box1, mE1); playMotion(box2, mE2);
+  const sig = M.ver + "|" + T.map(t => t.key).join(",");
+  if (box2.dataset.sig !== sig) { box2.dataset.sig = sig; popIn(document.querySelectorAll("#view-matrix .mx-boss, #view-matrix .mx-t")); }
+}
+$("view-matrix").addEventListener("click", e => {
+  const b = e.target.closest("[data-mxat]");
+  if (b && !e.target.closest(".qi")) { const S = mxS(), i = +b.dataset.mxat; S.at = S.at === i ? -1 : i; mxSave(); renderMatrix(); return; }
+  const u = e.target.closest("[data-mxused]");
+  if (u) { const S = mxS(), k = u.dataset.mxused; S.used = S.used.includes(k) ? S.used.filter(x => x !== k) : S.used.concat(k); mxSave(); renderMatrix(); return; }
+  if (e.target.closest("[data-mxnew]")) { const S = mxS(); S.used = []; S.at = -1; mxSave(); renderMatrix(); }
+});
+$("view-matrix").addEventListener("change", e => {
+  const i = e.target.closest("[data-mxsc]"); if (!i) return;
+  const S = mxS(), v = parseInt(String(i.value).replace(/[^\d]/g, ""), 10);
+  if (v > 0) S.sc[i.dataset.mxsc] = v; else delete S.sc[i.dataset.mxsc];
+  mxSave(); renderMatrix();
+});
+$("view-matrix").addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-mxat]")) { e.preventDefault(); e.target.click(); } });
+
 // ================================================================== recommendations (Build page)
 // The build is kept as parts (base stat, % bonus, flat, crit, bonuses) so a weapon or one echo's substats can be taken
 // off and put back on, and the damage compared. Damage = total x (1 + element + attack-type bonuses) x average crit.
@@ -9893,10 +10403,10 @@ function buildStatus(name, b, kit, P, I) {
   const G = g8Build(name), out = { sets: null, wpn: "", wBest: "", skills: false, skLeft: 0, nodes: 0, eN: b.echoes.length, eGood: 0, lv: false, all: false };
   const GS = ((g8Char(name) || {}).sets || []).filter(o => (o.p || []).length).slice(0, 6);
   if (GS.length) {
-    const cnt = {}; b.echoes.forEach(q => { if (q.set) cnt[nameKey(q.set)] = (cnt[nameKey(q.set)] || 0) + 1; });
-    const cur = GS.findIndex(o => o.p.every(([n, pc]) => (cnt[nameKey(n)] || 0) >= pc));
+    const have = setHave(b.echoes);
+    const cur = GS.findIndex(o => o.p.every(([n, pc]) => have(n, pc) >= pc));
     const top = cur >= 0 && !GS.some(o => (o.r || 0) > (GS[cur].r || 0)), e = cur >= 0 && GS[cur].e;
-    out.sets = top && (!e || b.echoes.some(q => q.echo && nameKey(q.echo) === nameKey(e))) ? GS[cur].p.map(([n, pc]) => `${pc}pc ${n}`).join(" + ") : "";
+    out.sets = top && (!e || b.echoes.some(q => q.echo && nameKey(q.echo) === nameKey(e))) ? GS[cur].p.map(([n, pc]) => { if (have.own(n) >= pc) return `${pc}pc ${n}`; const t = b.echoes.map(q => q.set).filter(Boolean).find(m => nameKey(m) !== nameKey(n) && setFx(m) && setFx(n) && setFx(m)[pc] && setFx(m)[pc] === setFx(n)[pc]); return `${pc}pc ${t || n}`; }).join(" + ") : "";
   }
   try {
     const Wl = adviseWeapons(name, b, kit, P, I), curW = Wl.find(x => x.cur), ranked = G ? Wl.filter(x => x.g8r >= 0) : Wl;
@@ -10042,8 +10552,8 @@ function renderAdvice() {
   const GS = ((g8Char(name) || {}).sets || []).filter(o => (o.p || []).length).slice(0, 6);
   let setHtml = "";
   if (GS.length) {
-    const cnt = {}; b.echoes.forEach(q => { if (q.set) cnt[nameKey(q.set)] = (cnt[nameKey(q.set)] || 0) + 1; });
-    const has = o => o.p.every(([n, pc]) => (cnt[nameKey(n)] || 0) >= pc);
+    const have = setHave(b.echoes);
+    const has = o => o.p.every(([n, pc]) => have(n, pc) >= pc);
     const wears = n => b.echoes.some(q => q.echo && nameKey(q.echo) === nameKey(n));
     const cur = GS.findIndex(has), best = GS[0], anySet = b.echoes.some(q => q.set);
     const txt = o => o.p.map(([n, pc]) => `${pc}pc <b>${esc(n)}</b>`).join(" + ");
@@ -10053,6 +10563,8 @@ function renderAdvice() {
       : place > 0 ? `<p class="adv-lead"><b class="t-mid">This is ${name}'s ${nth[place]} choice of Sonata sets.</b> The best is ${txt(best)}.</p>`
       : `<p class="adv-lead"><b class="t-bad">Use ${txt(best)}</b>: ${anySet ? "the sets on this card aren't one of " + name + "'s recommended ones" : "the best Sonata sets for " + name}.</p>`;
     const aim = cur >= 0 ? GS[cur] : best;
+    const twin = cur >= 0 ? GS[cur].p.filter(([n, pc]) => have.own(n) < pc) : [];
+    if (twin.length) sLead += `<p class="note" style="margin:-4px 0 12px">${twin.map(([n, pc]) => { const t = (b.echoes.map(q => q.set).filter(Boolean).find(m => nameKey(m) !== nameKey(n) && setFx(m) && setFx(n) && setFx(m)[pc] === setFx(n)[pc])) || "another set"; return `<b>${esc(t)}</b> stands in for ${esc(n)}: their ${pc}-piece bonus is the same`; }).join(". ")}.</p>`;
     if (aim.e && !wears(aim.e)) sLead += `<p class="note" style="margin:-4px 0 12px">Its main echo is <b>${esc(aim.e)}</b>: put it in the first slot, so its Echo Skill is the one you use.</p>`;
     const row = (o, j) => {
       const xe = o.e ? echoByName(o.e) : null;
@@ -11342,7 +11854,7 @@ function homeTodo(C, F) {
   egList(now).forEach((g, i) => {
     if (!g.at || g.verb === "Opens") return;
     const ms = g.at - now; if (ms <= 0 || ms > 2 * 864e5) return;
-    add(95 - i, `<span class="td-ic">${hmSvg(EG_ICO[i])}</span>`, `${esc(g.n)} ${g.verb === "Ends" ? "ends" : "resets"} in ${hmLeft(ms)}`, `${esc(g.sub)}${DOT}clear it before then for this cycle's rewards`, "#teams");
+    add(95 - i, `<span class="td-ic">${hmSvg(EG_ICO[i])}</span>`, `${esc(g.n)} ${g.verb === "Ends" ? "ends" : "resets"} in ${hmLeft(ms)}`, `${esc(g.sub)}${DOT}clear it before then for this cycle's rewards`, i === 2 ? "#matrix" : "#teams");
   });
   const dup = BAG.map((q, n) => n).filter(n => bagDups(n).length);
   if (dup.length) {
@@ -12120,6 +12632,12 @@ function achDot() {
 $("exTabs").querySelectorAll(".pill").forEach(b => b.onclick = () => exGo(b.dataset.t));
 // ---------- the top bar: Home and three groups (Convene, Resonators, Community). Each group opens a menu of its pages,
 // so new pages go into a menu and the bar never grows. Pages keep their own addresses (#tracker, #echoes/best...).
+// the game's Echo icon (the wiki's, as a data: URL so it works as a mask from file://): takes the text colour like the line icons;
+// the gem until it has been fetched
+let echoIcSet = "";
+const ECHO_I = () => { const u = DATA && DATA.echoIc; if (!u) return NI(NAV_IC.rare);
+  if (echoIcSet !== u) { echoIcSet = u; document.documentElement.style.setProperty("--ic-echo", `url("${u}")`); }
+  return '<i class="ic-echo" aria-hidden="true"></i>'; };
 const NI = p => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 const NAV_IC = {
   tracker: '<path d="M4 19.5V5M4 19.5h16"/><path d="m7.5 15 3.5-4 3 2.5 5-6"/>',
@@ -12127,6 +12645,7 @@ const NAV_IC = {
   sim: '<path d="M12 3.5c.6 3.6 2.9 5.9 6.5 6.5-3.6.6-5.9 2.9-6.5 6.5-.6-3.6-2.9-5.9-6.5-6.5 3.6-.6 5.9-2.9 6.5-6.5Z"/><path d="M19 15.5c.25 1.5 1 2.25 2.5 2.5-1.5.25-2.25 1-2.5 2.5-.25-1.5-1-2.25-2.5-2.5 1.5-.25 2.25-1 2.5-2.5Z"/>',
   wrap: '<rect x="3.5" y="8.5" width="17" height="12" rx="1.5"/><path d="M2.5 8.5h19M12 8.5v12"/><path d="M12 8.5C10 4 6 4 6.5 6.5S12 8.5 12 8.5ZM12 8.5c2-4.5 6-4.5 5.5-2S12 8.5 12 8.5Z"/>',
   collection: '<rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/>',
+  matrix: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',
   teams: '<circle cx="8" cy="9" r="4"/><circle cx="16" cy="9" r="4"/><circle cx="12" cy="15.5" r="4"/>',
   ach: '<circle cx="12" cy="9" r="5.5"/><path d="m8.5 13.5-1.5 7.5 5-2.5 5 2.5-1.5-7.5"/>',
   best: '<path d="M8 21h8M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0Z"/><path d="M7 6H4.5v1.5A3.5 3.5 0 0 0 8 11M17 6h2.5v1.5A3.5 3.5 0 0 1 16 11"/>',
@@ -12153,10 +12672,11 @@ const NAV_GROUPS = {
     ["Roster", [
       { go: "#collection", t: "Collection", d: "Your resonators and weapons", ic: "collection", on: () => state.view === "collection" || state.view === "build" },
       { go: "#teams", t: "Teams", d: "Who to build next, and your teams", ic: "teams", on: () => state.view === "teams" },
+      { go: "#matrix", t: "Endstate Matrix", d: "Teams for this phase's bosses", ic: "matrix", on: () => state.view === "matrix" },
       { go: "#extras/ach", t: "Achievements", d: "Milestones you've unlocked", ic: "ach", on: exOn("ach"), dot: () => navDot.ach }]],
     ["Builds", [
       { go: "#echoes/best", t: () => ecLbl("best"), d: "Every build graded", ic: "best", on: ecOn("best") },
-      { go: "#echoes/rare", t: () => ecLbl("rare"), d: "Your rarest echo rolls", ic: "rare", on: ecOn("rare") },
+      { go: "#echoes/rare", t: () => ecLbl("rare"), d: "Your rarest echo rolls", ic: "echo", on: ecOn("rare") },
       { go: "#echoes/swap", t: () => ecLbl("swap"), d: "Is that echo an upgrade?", ic: "swap", on: ecOn("swap") },
       { go: "#echoes/find", t: () => ecLbl("find"), d: "Better echoes you already own", ic: "find", on: ecOn("find") },
       { go: "#echoes/td", t: () => ecLbl("td"), d: "What to feed the Transducer", ic: "td", on: ecOn("td") },
@@ -12172,7 +12692,7 @@ function navGroupOf() {
   const v = state.view;
   if (v === "tracker" || v === "planner") return "convene";
   if (v === "extras") return ex.t === "sim" || ex.t === "wrap" ? "convene" : "res";
-  if (v === "collection" || v === "build" || v === "teams" || v === "echoes") return "res";
+  if (v === "collection" || v === "build" || v === "teams" || v === "matrix" || v === "echoes") return "res";
   if (v === "leaderboard") return "com";
   return "home";
 }
@@ -12193,7 +12713,7 @@ function navMenuHtml(g) {
   const item = x => {
     const n = x.n ? val(x.n) : 0, on = x.on();
     return `<button type="button" class="np-r${on ? " on" : ""}" role="menuitem" style="--i:${i++}" ${x.go ? `data-go="${x.go}"` : `data-act="${g}:${esc(val(x.t))}"`}${on ? ' aria-current="page"' : ""}>
-      <span class="np-ic">${x.ic === "bag" ? BAG_SVG : NI(NAV_IC[x.ic])}</span>
+      <span class="np-ic">${x.ic === "bag" ? BAG_SVG : x.ic === "echo" ? ECHO_I() : NI(NAV_IC[x.ic])}</span>
       <span class="np-tx"><b>${esc(val(x.t))}${x.dot && x.dot() ? '<i class="np-d"></i>' : ""}</b><small>${esc(x.d)}</small></span>
       ${n ? `<em class="np-n${x.hot ? " hot" : ""}">${n}</em>` : ""}</button>`;
   };
@@ -12285,6 +12805,7 @@ function qsIndex() {
   L.push({ t: "Import pull history", s: "From another pull tracker's export", k: "Action", ic: "act", kw: "import export json wuwatracker pulls history old", go: () => impPick() });
   page("Leaderboard", "Your builds and echoes ranked with your friends'", hash("#leaderboard"), "leaderboard friends ranking best builds echoes");
   page("Teams", "Focus next and your teams", hash("#teams"), "team comps");
+  page("Endstate Matrix", "Bosses, buffs and teams for this phase", hash("#matrix"), "matrix endgame bosses buffs lineup vigor");
   EX_TABS.forEach(([t, l]) => page(l, t === "sim" || t === "wrap" ? "Convene" : "Resonators", hash("#extras/" + t), "extras fun"));
   L.push({ t: "Convene \u00d710", s: "Convene Simulator", k: "Action", ic: "act", kw: "simulator pull gacha ten", go: () => { location.hash = "#extras/sim"; setTimeout(() => simPull(10), 120); } });
   L.push({ t: "Compare builds", s: "Two builds side by side", k: "Action", ic: "act", kw: "compare versus vs side by side setup snapshot", go: () => vsOpen(state.view === "build" ? bld.key : "") });
@@ -12377,6 +12898,14 @@ const WN_ICON = {
   fix: wnSvg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>')
 };
 const WHATS_NEW = [
+  { v: "1.5.12", items: [
+    ["Endstate Matrix", "A new page under Resonators: this phase's bosses in order with what they resist and what they're weak to, the buffs, and a lineup of your teams for it. Each team plays on until it falls, so the lineup shows which bosses it will likely face. Log your points and mark teams used as you go.", "#matrix", "new"],
+    ["Build scores", "Builds now score lower when they're set up wrong: a Sonata set that isn't one of the recommended ones or is broken by one echo, the wrong main echo, or off-guide main stats. A warning sign by the score says what was taken off. Sets whose bonus is the same count as equal.", "#echoes/best", "imp"],
+    ["Swap Checker", "Pick the new echo straight from your Bag. Equipping it swaps the two, and Undo puts both back.", "#echoes/swap", "new"],
+    ["Bag", "An echo is no longer called better when wearing it would break that resonator's Sonata set.", "#echoes/bag", "fix"],
+    ["Icons", "The game's Echo icon on the echo buttons, and icons on every Echoes tab.", "#echoes", "imp"],
+    ["Profile card", "The picture at the top is shorter, so a profile fits without scrolling.", "", "imp"]
+  ] },
   { v: "1.5.11", items: [
     ["What's new", "This window now shows everything since the version you last saw, grouped by version. Earlier versions, at the bottom, opens the full list.", "", "imp"]
   ] },
@@ -13153,7 +13682,7 @@ $("vsModal").addEventListener("change", e => {
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("vsModal").hidden && !document.querySelector(".dd.open")) vsClose(); });
 $("bdVs").addEventListener("click", () => vsOpen(bld.key));
-const VIEWS = ["home", "tracker", "planner", "collection", "echoes", "leaderboard", "teams", "extras", "build"];
+const VIEWS = ["home", "tracker", "planner", "collection", "echoes", "leaderboard", "teams", "matrix", "extras", "build"];
 function renderView() {
   if (state.view === "home") renderHome();
   else if (state.view === "planner") renderPlanner();
@@ -13161,6 +13690,7 @@ function renderView() {
   else if (state.view === "echoes") renderEchoPage();
   else if (state.view === "leaderboard") renderLb();
   else if (state.view === "teams") renderTeams();
+  else if (state.view === "matrix") renderMatrix();
   else if (state.view === "extras") renderExtras();
   else if (state.view === "build") renderBuild();
 }
@@ -14365,7 +14895,7 @@ function olLbRedraw() {
 const lbPage = { t: store.get("wuwa.lbTab") === "echoes" ? "echoes" : "builds" };
 function renderLb() {
   const T = lbPage.t;
-  if ($("lbTabs").dataset.t !== T) { $("lbTabs").dataset.t = T; $("lbTabs").innerHTML = segSw("lbSeg", [["builds", "Builds"], ["echoes", "Echoes"]], T, "data-lbt", "lg"); segGo($("lbTabs")); }
+  if ($("lbTabs").dataset.t !== T) { $("lbTabs").dataset.t = T; $("lbTabs").innerHTML = segSw("lbSeg", [["builds", `<span class="seg-ic">${NI(NAV_IC.best)}</span>Builds`], ["echoes", `<span class="seg-ic">${ECHO_I()}</span>Echoes`]], T, "data-lbt", "lg"); segGo($("lbTabs")); }
   $("lbBestBox").hidden = T !== "builds"; $("lbRareBox").hidden = T !== "echoes";
   const j = $("lbJoin"), me = olMeNow(), on = olLbOn();
   j.hidden = on;
@@ -14477,6 +15007,7 @@ $("pfModal").addEventListener("input", e => {
 function setData(d) {
   if (upd.on && d && d.app && d.app.version && d.app.version !== upd.from) { sessionStorage.removeItem("wuwa.upd"); location.reload(); return; }   // the new version is in
   DATA = d;
+  try { ecTabIc(); } catch (e) { }
   if (profOnData()) return;   // switching to the account that was just fetched
   computePools();
   if (!pools.some(p => p.type === state.pool)) state.pool = (pools.find(p => p.type === FEATURED_RES) || pools[0] || {}).type;

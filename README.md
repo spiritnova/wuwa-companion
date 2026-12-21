@@ -9,6 +9,7 @@ A free companion app for **Wuthering Waves** that runs on your own PC. It reads 
 - **Build editor**: echoes, weapon and skill tree for each character, with tips and a shareable build card picture. Compare two builds side by side, or a build now against a setup you saved before changing its echoes
 - **Echoes**: a Swap Checker that compares two echoes and equips the better one, a Swap Finder for echoes worth trading between resonators, a Bag for echoes nobody is wearing, echoes read from screenshots (paste, drop or pick them, check, then save), the Transducer's best reroll and its odds, leaderboards of your rarest echoes and best-built characters, echo grades and rarity, a tuning simulator, and an Echo Plan: the game's Echo Management (which echoes to lock or discard as they drop), with a ready-made plan and its share code
 - **Teams**: the teams you can make right now and who to focus on next
+- **Endstate Matrix**: this phase's bosses in order with what they resist and are weak to, the buffs, and which of your teams to send in, each playing on until it falls
 - **Simulators and more**: a Convene simulator with the real odds, WuWa Wrapped (your year in pulls, as a picture to share) and achievements
 - **Friends** (optional): sign in with Google, add friends by username, share the builds you pick, and see your builds and echoes ranked with theirs on the Leaderboard
 - **Everywhere**: point at a resonator, weapon or echo for its card, right-click a picture for shortcuts, and press Ctrl+K to search the whole app
