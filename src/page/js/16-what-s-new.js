@@ -157,16 +157,11 @@ function wnOpen(n = 1) {
   $("wnHead").innerHTML = `What's new${n > 1 ? "" : ` <span class="wn-v">${esc(W.v)}</span>`}`;
   $("wnBody").innerHTML = `<div id="wnAll">${wnHtml(n)}</div>
     <div class="wn-foot">${n < WHATS_NEW.length ? `<button class="btn-sm" type="button" data-wnall="${n}">Earlier versions</button>` : ""}<button class="btn-pri" type="button" data-close>Got it</button></div>`;
-  const m = $("wnModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  const m = modalOpen("wnModal");
   store.set("wuwa.seenVer", W.v);
   setTimeout(() => { const b = m.querySelector(".wn-foot .btn-pri"); if (b) b.focus({ preventScroll: true }); }, 0);
 }
-function wnClose() {
-  const m = $("wnModal"); if (m.hidden || m.classList.contains("closing")) return;
-  document.body.classList.remove("noscroll");
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
-}
+function wnClose() { modalClose("wnModal"); }
 $("wnModal").addEventListener("click", e => {
   const al = e.target.closest("[data-wnall]");
   if (al) {   // the rest of the list, from where the shown part ended
@@ -178,7 +173,6 @@ $("wnModal").addEventListener("click", e => {
   if (bg) { e.preventDefault(); wnClose(); openProfiles(); $("stBg").scrollIntoView({ block: "center" }); return; }
   if (e.target === $("wnModal") || e.target.closest("[data-close]") || e.target.closest("a.wn-it")) wnClose();
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("wnModal").hidden) wnClose(); });
 document.addEventListener("click", e => { if (e.target.closest("[data-wn]")) { e.preventDefault(); wnOpen(); } });
 // once per version, a moment after the page opens, with everything since the version you last saw (ten at most); someone opening the app for the first time sees the welcome instead
 setTimeout(() => {

@@ -803,8 +803,7 @@ function openEchoPicker(i, inBag) {
   $("epFind").value = "";
   $("epSetBox").innerHTML = csel('id="epSet"', recFirst([["", "All Sonatas"], ...SONATAS.map(([n]) => [n, n])], REC), ep.set, { search: true, icon: setIconSrc, rec: REC });
   renderEchoPicker();
-  $("epModal").classList.remove("closing");
-  $("epModal").hidden = false; document.body.classList.add("noscroll");
+  modalOpen("epModal");
   popIn($("epBody").querySelectorAll(".ep-tile"), $("epBody"));
   setTimeout(() => $("epFind").focus(), 0);
 }
@@ -827,10 +826,7 @@ function closeEchoPicker() {   // fades and shrinks out before it's hidden
     ep.fresh = false;
     if (bagBlank(BAG[ep.slot])) { BAG.splice(ep.slot, 1); bagSave(); renderBag(); }
   }
-  document.body.classList.remove("noscroll");
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing");
-  setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
+  modalClose("epModal");
 }
 function pickEcho(name) {
   if (ep.bag) { bagPick(name); return; }
@@ -859,7 +855,7 @@ $("epModal").addEventListener("click", e => {
 });
 $("epModal").addEventListener("change", e => { if (e.target.id === "epSet") { ep.set = e.target.value; renderEchoPicker(); popIn($("epBody").querySelectorAll(".ep-tile"), $("epBody")); } });
 $("epFind").addEventListener("input", e => { ep.q = e.target.value; renderEchoPicker(); });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("epModal").hidden && !document.querySelector("#epModal .dd.open")) closeEchoPicker(); });
+modalEsc("epModal", closeEchoPicker);
 // the worked-out stats, shown in grey in the Stats fields
 function buildCalc() { const I = buildInfo(); return calcStats(I.name, bld.b, I.wr, I.el); }
 function statHints() {

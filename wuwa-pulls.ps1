@@ -369,6 +369,16 @@ function Sync-Images($outDir) {
 }
 
 function Get-NameKey([string]$s) { return ($s.ToLower() -replace '[^a-z0-9]', '') }
+# game data saved from the wiki and game8 is kept for a week, but not past a new game version: anything fetched before
+# the current version came out (its first banner phase) is fetched again, so a new resonator's build, weapon, set and
+# echoes all arrive on launch day together. $script:VersionStart is set from the saved banner schedule before fetching.
+$script:VersionStart = ""
+function Test-Fresh([string]$fetched) { return $fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd") -and (-not $script:VersionStart -or $fetched -ge $script:VersionStart) }
+function Get-VersionStart($phases) {
+    $today = Get-Date -Format "yyyy-MM-dd"; $best = ""
+    if ($phases) { foreach ($p in $phases.PSObject.Properties) { foreach ($x in @($p.Value)) { if ($x -and $x.n -eq 1 -and $x.start -and [string]$x.start -le $today -and [string]$x.start -gt $best) { $best = [string]$x.start } } } }
+    return $best
+}
 
 function Write-JsFile([string]$path, [string]$content) {
     # write to a temp file then swap, so the page never reads a half-written file
@@ -677,7 +687,10 @@ function Read-BannerNotice([string]$text, [string]$published, [string]$title) {
         if (-not $d.Success) { continue }
         $k = [regex]::Match($blk, '(?i)(Featured|Anniversary|Collab|Reverb)\s+(Resonator|Weapon)\s+Convene')
         $start = ConvertTo-ServerDate $d.Groups[1].Value
-        if (-not $start) { $start = $published }   # "Version 3.1 update - ..." starts when the article went up
+        # "Version 3.1 update - ...": starts when that version's update maintenance ends (Get-OfficialData fills that in);
+        # until then, when the article went up (it often goes up the day before the update, so that alone is too early)
+        $fromUpd = -not $start
+        if ($fromUpd) { $start = $published }
         $out += [pscustomobject]@{
             kind    = $(if ($k.Success) { $k.Groups[1].Value.ToLower() } else { "featured" })
             item    = $m.Groups[1].Value.ToLower()
@@ -686,6 +699,7 @@ function Read-BannerNotice([string]$text, [string]$published, [string]$title) {
             start   = $start
             end     = ConvertTo-ServerDate $d.Groups[2].Value
             version = $version
+            upd     = $fromUpd
         }
     }
     return $out
@@ -695,7 +709,7 @@ function Read-BannerNotice([string]$text, [string]$published, [string]$title) {
 # says in brackets (tag: "Fusion/Rectifier", or the weapon type) and the day the version starts (the end of the maintenance).
 function Read-NewFiveStars([string]$text, [string]$title) {
     $version = ([regex]::Match($title, 'Version (\d+\.\d+)')).Groups[1].Value
-    $starts = ([regex]::Match($text, '(?i)Maintenance Time\s*:\s*\d{4}-\d\d-\d\d \d\d:\d\d\s*\S\s*(\d{4}-\d\d-\d\d) \d\d:\d\d')).Groups[1].Value
+    $starts = ([regex]::Match($text, '(?i)Maintenance Time\s*:\s*\d{4}-\d\d-\d\d \d\d:\d\d\s*(?:to|\S)\s*(\d{4}-\d\d-\d\d) \d\d:\d\d')).Groups[1].Value
     $out = @()
     foreach ($m in [regex]::Matches($text, '(?im)^\s*5-Star (Resonator|Weapon)\s*:\s*([^(\r\n]+)(?:\(([^)\r\n]*)\))?')) {
         $after = $text.Substring($m.Index, [Math]::Min(1500, $text.Length - $m.Index))
@@ -759,7 +773,7 @@ function Get-OfficialData([string]$outDir, $phases, [switch]$CacheOnly) {
         New-Item -ItemType Directory -Force $dir | Out-Null
         $menu = Get-OfficialText ($OfficialBase + "ArticleMenu.json") | ConvertFrom-Json
         $recent = (Get-Date).AddDays(-30).ToString("yyyy-MM-dd")
-        $banners = @(); $reviews = @{}; $newFive = @(); $upcoming = @()
+        $banners = @(); $reviews = @{}; $newFive = @(); $upcoming = @(); $maintEnd = @{}
         $dash = [string][char]0x2014
         foreach ($a in ($menu | Sort-Object startTime)) {
             $title = [string]$a.articleTitle
@@ -778,8 +792,21 @@ function Get-OfficialData([string]$outDir, $phases, [switch]$CacheOnly) {
                 $text = ConvertFrom-ArticleHtml ([string]$j.articleContent)
                 Set-Content -LiteralPath $file -Value $text -Encoding UTF8
             }
-            if ($isMaint) { $newFive += Read-NewFiveStars $text $title; continue }
+            if ($isMaint) {
+                $newFive += Read-NewFiveStars $text $title
+                # "Maintenance Time: 2026-12-22 04:00 - 2026-12-22 11:00 (UTC+8)": the version starts at the end
+                $me = [regex]::Match($text, '(?i)Maintenance Time\s*:\s*\d{4}-\d\d-\d\d \d\d:\d\d\s*(?:to|\S)\s*(\d{4}-\d\d-\d\d \d\d:\d\d)')
+                $mv = ([regex]::Match($title, 'Version (\d+\.\d+)')).Groups[1].Value
+                if ($me.Success -and $mv) { $maintEnd[$mv] = $me.Groups[1].Value + ":00" }
+                continue
+            }
             $banners += Read-BannerNotice $text ([string]$a.startTime) $title
+        }
+        # Banners that start with the version update: at the end of its maintenance. That time is UTC+8 on every server, so it
+        # goes in start8 too and the page turns it into the player's server time.
+        foreach ($bn in $banners) {
+            if ($bn.upd -and $maintEnd[$bn.version]) { $bn.start = $maintEnd[$bn.version]; $bn | Add-Member start8 $bn.start -Force }
+            $bn.PSObject.Properties.Remove('upd')
         }
         # A new 5-star runs alongside the reruns of its phase (same dates and 4-stars). Its phase: the one on the banner
         # schedule, otherwise a version with two new ones has one per phase, in the notice's order.
@@ -808,7 +835,9 @@ function Get-OfficialData([string]$outDir, $phases, [switch]$CacheOnly) {
                     $ph = @([pscustomobject]@{ start = $s0.ToString($fmt); end = $e0.ToString($fmt); four = @() })
                 }
             }
-            $banners += [pscustomobject]@{ kind = 'featured'; item = $nf.item; five = @($nf.name); four = @($ph[0].four); start = $ph[0].start; end = $ph[0].end; version = $nf.version }
+            $nb = [pscustomobject]@{ kind = 'featured'; item = $nf.item; five = @($nf.name); four = @($ph[0].four); start = $ph[0].start; end = $ph[0].end; version = $nf.version }
+            if ($ph[0].start8) { $nb | Add-Member start8 $ph[0].start8 }
+            $banners += $nb
         }
         # only new 5-stars of a version that has no banners yet, or waiting for this version's second phase (older notices
         # whose banners weren't matched don't count)
@@ -865,7 +894,7 @@ function Get-SonataIcons([string]$outDir, [switch]$CacheOnly) {
         try {
             $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json
             foreach ($p in $old.icons.PSObject.Properties) { $map[$p.Name] = $p.Value }
-            $fresh = [string]$old.fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd")
+            $fresh = Test-Fresh ([string]$old.fetched)
         } catch { }
     }
     # Some sets' icons aren't in the wiki's icon category; their infobox image (saved by Get-SonataSets) fills the gap.
@@ -927,7 +956,7 @@ function Get-SonataSets([string]$outDir, [switch]$CacheOnly) {
     $index = [IO.Path]::Combine($dir, "sonata-sets.json")
     $old = $null; $fetched = ""
     if (Test-Path -LiteralPath $index) { try { $j = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json; $old = $j.sets; $fetched = [string]$j.fetched; if (-not $j.images) { $fetched = "" } } catch { $old = $null } }
-    if ($CacheOnly -or ($old -and $fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    if ($CacheOnly -or ($old -and (Test-Fresh $fetched))) { return $old }
     try {
         New-Item -ItemType Directory -Force $dir | Out-Null
         $api = "https://wutheringwaves.fandom.com/api.php?format=json&formatversion=2&action=query"
@@ -968,7 +997,7 @@ function Get-EchoList([string]$outDir, [switch]$CacheOnly) {
     $index = [IO.Path]::Combine($dir, "echoes.json")
     $old = $null
     if (Test-Path -LiteralPath $index) { try { $old = @((Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json).echoes); $fetched = [string](Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json).fetched } catch { $old = $null } }
-    if ($CacheOnly -or ($old -and $fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    if ($CacheOnly -or ($old -and (Test-Fresh $fetched))) { return $old }
     try {
         $api = "https://wutheringwaves.fandom.com/api.php?format=json&action=query"
         # echoes have an "X/Echo" page, except some newer ones (e.g. Reminiscence: Kronaclaw) whose main page is the echo
@@ -1023,6 +1052,70 @@ function Get-EchoList([string]$outDir, [switch]$CacheOnly) {
         return $out
     } catch { Write-Host "Couldn't load the echo list ($($_.Exception.Message)) - using the saved one." -ForegroundColor DarkGray; return $old }
 }
+# The wiki is a few days behind when a version comes out: echoes and Sonata sets it doesn't have yet come from encore.moe
+# (read from the game files), so a new resonator's best set and echo are known on launch day. Only real echoes (ids
+# 6000000-6000999): Phantom skins and test entries are left out. Kept like the wiki data (Test-Fresh). Returns the
+# three lists with the missing entries added; the wiki's own entries always win.
+function Add-EncoreEchoes([string]$outDir, $setFx, $echoes, $sonata, [switch]$CacheOnly) {
+    $dir = [IO.Path]::Combine($outDir, "official"); $iconDir = [IO.Path]::Combine($outDir, "icons")
+    $index = [IO.Path]::Combine($dir, "encore-echoes.json")
+    $enc = $null; if (Test-Path -LiteralPath $index) { try { $enc = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
+    $known = @{}; foreach ($e in @($echoes)) { if ($e) { $known[[string]$e.n] = 1 } }
+    $setNames = @{}; if ($setFx) { foreach ($pr in $setFx.PSObject.Properties) { $setNames[$pr.Name] = 1 } }
+    $save = { param($u, $file) $dest = [IO.Path]::Combine($iconDir, $file)
+        if (-not (Test-Path -LiteralPath $dest)) { $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = "Mozilla/5.0"; $wc.DownloadFile($u, $dest) }
+        return "icons/$file" }
+    if (-not $CacheOnly -and -not ($enc -and (Test-Fresh ([string]$enc.fetched)))) {
+        try {
+            $base = "https://api-v2.encore.moe/api/en/echo"
+            $all = @((Get-OfficialText $base | ConvertFrom-Json).Echo)
+            if ($all.Count -lt 100) { throw "encore.moe returned only $($all.Count) echoes" }
+            New-Item -ItemType Directory -Force $dir, $iconDir | Out-Null
+            $costOf = @{ 0 = 1; 1 = 3; 2 = 4; 3 = 4 }
+            $list = New-Object System.Collections.ArrayList; $sets = [ordered]@{}; $icons = [ordered]@{}
+            foreach ($e in $all) {
+                $n = [string]$e.Name; $id = [long]$e.Id
+                if ($id -lt 6000000 -or $id -ge 6001000 -or [string]$e.Type -ne "Echo" -or $known.ContainsKey($n) -or -not $costOf.ContainsKey([int]$e.Rarity)) { continue }
+                $fg = @($e.FetterGroups | Where-Object { $_ -and $_.Name }); if (-not $fg.Count) { continue }
+                [void]$list.Add([pscustomobject]@{ n = $n; c = $costOf[[int]$e.Rarity]; s = @($fg | ForEach-Object { [string]$_.Name }); i = ""; u = ([string]$e.IconMiddle -replace '^https://api-v2\.encore\.moe/', 'https://s3-storage-api.encore.moe/') })
+                foreach ($g in $fg) {
+                    $gn = [string]$g.Name; if ($setNames.ContainsKey($gn) -or $sets.Contains($gn)) { continue }
+                    # the list leaves the numbers out ("Fusion DMG + {0}"); an echo's own page has them filled in
+                    try {
+                        $d = (Get-OfficialText "$base/$id" | ConvertFrom-Json).FetterDetails.$gn
+                        $fx = [ordered]@{}; $ks = @($d.EffectKeys); $ds = @($d.EffectDescriptions)
+                        for ($k = 0; $k -lt [Math]::Min($ks.Count, $ds.Count); $k++) { $fx[[string]$ks[$k]] = [string]$ds[$k] }
+                        if ($fx.Count) { $sets[$gn] = $fx }
+                        if ($g.Icon) { $icons[(Get-NameKey $gn)] = & $save ([string]$g.Icon) ("sonata-" + (Get-NameKey $gn) + ".webp") }
+                    } catch { }
+                }
+            }
+            $enc = [pscustomobject]@{ echoes = @($list); sets = [pscustomobject]$sets; icons = [pscustomobject]$icons; fetched = (Get-Date -Format "yyyy-MM-dd") }
+            $enc | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $index -Encoding UTF8
+            $enc = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json
+        } catch { Write-Host "Couldn't load new echoes from encore.moe ($($_.Exception.Message))." -ForegroundColor DarkGray }
+    }
+    if (-not $enc) { return @{ setFx = $setFx; echoes = $echoes; sonata = $sonata } }
+    # pictures come from encore.moe's storage server (its API server gets a new version's pictures later); one that
+    # isn't there yet is tried again once a day (also as "..._0_UI.webp", like older echoes' names), until the wiki has the echo
+    $today = Get-Date -Format "yyyy-MM-dd"
+    if (-not $CacheOnly -and [string]$enc.tried -ne $today) {
+        $got = $false; $enc | Add-Member tried $today -Force; $got = $true   # once a day
+        foreach ($x in @($enc.echoes)) {
+            if (-not $x -or $x.i -or -not $x.u -or $known.ContainsKey([string]$x.n)) { continue }
+            foreach ($u in @([string]$x.u, ([string]$x.u -replace '_UI\.webp$', '_0_UI.webp'))) {
+                try { $x.i = & $save $u ("echo-" + (Get-NameKey ([string]$x.n)) + ".webp"); $got = $true; break } catch { }
+            }
+        }
+        if ($got) { $enc | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $index -Encoding UTF8 }
+    }
+    $outE = @(@($echoes) | Where-Object { $_ }) + @(@($enc.echoes) | Where-Object { $_ -and -not $known.ContainsKey([string]$_.n) } | Select-Object n, c, s, i)
+    if (-not $setFx) { $setFx = [pscustomobject]@{} }
+    if ($enc.sets) { foreach ($pr in $enc.sets.PSObject.Properties) { if (-not $setNames.ContainsKey($pr.Name)) { $setFx | Add-Member -NotePropertyName $pr.Name -NotePropertyValue $pr.Value -Force } } }
+    if (-not $sonata) { $sonata = @{} }
+    if ($enc.icons) { foreach ($pr in $enc.icons.PSObject.Properties) { if (-not $sonata[$pr.Name]) { $sonata[$pr.Name] = [string]$pr.Value } } }
+    return @{ setFx = $setFx; echoes = @($outE | Sort-Object n); sonata = $sonata }
+}
 # Weapon type (Broadblade, Sword, Pistols, Gauntlets, Rectifier) of every weapon and resonator, from the fandom wiki's
 # categories, so a build only offers weapons the character can equip. Refreshed once a week.
 function Get-WeaponTypes([string]$outDir, [switch]$CacheOnly) {
@@ -1030,7 +1123,7 @@ function Get-WeaponTypes([string]$outDir, [switch]$CacheOnly) {
     $index = [IO.Path]::Combine($dir, "weapon-types.json")
     $old = $null
     if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
-    if ($CacheOnly -or ($old -and [string]$old.fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    if ($CacheOnly -or ($old -and (Test-Fresh ([string]$old.fetched)))) { return $old }
     try {
         $members = {
             param($cat)
@@ -1065,15 +1158,16 @@ function Get-SkillTrees([string]$outDir, [switch]$CacheOnly) {
     $index = [IO.Path]::Combine($dir, "skill-trees.json")
     $old = $null
     if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
-    if ($CacheOnly -or ($old -and $old.chains -and $old.icons -and $old.cicons -and [string]$old.fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    if ($CacheOnly -or ($old -and $old.chains -and $old.icons -and $old.cicons -and $old.els -and (Test-Fresh ([string]$old.fetched)))) { return $old }
     try {
         $enc = "https://api-v2.encore.moe/api/en/character"
-        $out = [ordered]@{}; $chains = [ordered]@{}; $icons = [ordered]@{}; $cicons = [ordered]@{}
+        $out = [ordered]@{}; $chains = [ordered]@{}; $icons = [ordered]@{}; $cicons = [ordered]@{}; $els = [ordered]@{}   # els: each one's element
         $cp = { param($u) if ([string]$u -match 'UIResources/Common/(.+?)(\.webp|\.png)?$') { $Matches[1] } else { "" } }
         foreach ($c in @((Get-OfficialText $enc | ConvertFrom-Json).roleList)) {
             $nm = ([string]$c.Name) -replace '^Rover:\s*(.+)$', 'Rover ($1)'
             $k = Get-NameKey $nm
             if (-not $k -or $out.Contains($k)) { continue }
+            if ($c.Element -and $c.Element.Name -and -not $els.Contains($k)) { $els[$k] = [string]$c.Element.Name }
             try {
                 $d = Get-OfficialText "$enc/$($c.Id)" | ConvertFrom-Json
                 $rc = @($d.ResonantChain | Sort-Object { [int]$_.GroupIndex } | ForEach-Object {
@@ -1103,7 +1197,7 @@ function Get-SkillTrees([string]$outDir, [switch]$CacheOnly) {
         }
         if ($out.Count -lt 30) { throw "only $($out.Count) resonators came back" }
         New-Item -ItemType Directory -Force $dir | Out-Null
-        [pscustomobject]@{ trees = $out; chains = $chains; icons = $icons; cicons = $cicons; fetched = (Get-Date -Format "yyyy-MM-dd") } | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath $index -Encoding UTF8
+        [pscustomobject]@{ trees = $out; chains = $chains; icons = $icons; cicons = $cicons; els = $els; fetched = (Get-Date -Format "yyyy-MM-dd") } | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath $index -Encoding UTF8
         return (Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json)
     } catch { Write-Host "Couldn't load skill trees ($($_.Exception.Message)) - using the saved ones." -ForegroundColor DarkGray; return $old }
 }
@@ -1119,17 +1213,23 @@ function Sync-ForteIcons([string]$outDir, $trees) {
     if (-not $todo.Count) { return }
     New-Item -ItemType Directory -Force $dir | Out-Null
     Set-Status "loading" "Downloading skill and chain icons, just this once..."
-    # eight at a time: one after the other, a few hundred small pictures take minutes
+    # eight at a time: one after the other, a few hundred small pictures take minutes. encore.moe has moved to WebP
+    # (newer resonators have no PNG): a WebP is saved under the same .png name, which browsers read by its contents.
     $root = "https://s3-storage-api.encore.moe/resource/Data/Game/Aki/UI/UIResources/Common/"
     [Net.ServicePointManager]::FindServicePoint([Uri]$root).ConnectionLimit = 8
-    for ($i = 0; $i -lt $todo.Count; $i += 8) {
-        $jobs = @($todo[$i..([Math]::Min($i + 7, $todo.Count - 1))] | ForEach-Object {
-            $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = "Mozilla/5.0"
-            [pscustomobject]@{ p = $_; wc = $wc; t = $wc.DownloadDataTaskAsync($root + $_ + ".png") } })
-        try { [void][Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($jobs | ForEach-Object { $_.t }), 30000) } catch { }
-        foreach ($j in $jobs) {
-            try { if ($j.t.Status -eq "RanToCompletion") { $b = $j.t.Result; if ($b.Length -gt 8 -and $b[0] -eq 0x89) { [IO.File]::WriteAllBytes((& $file $j.p), $b) } } else { $j.wc.CancelAsync() } } catch { }
-            $j.wc.Dispose()
+    foreach ($ext in ".png", ".webp") {
+        $todo = @($todo | Where-Object { -not (Test-Path -LiteralPath (& $file $_)) }); if (-not $todo.Count) { break }
+        for ($i = 0; $i -lt $todo.Count; $i += 8) {
+            $jobs = @($todo[$i..([Math]::Min($i + 7, $todo.Count - 1))] | ForEach-Object {
+                $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = "Mozilla/5.0"
+                [pscustomobject]@{ p = $_; wc = $wc; t = $wc.DownloadDataTaskAsync($root + $_ + $ext) } })
+            try { [void][Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($jobs | ForEach-Object { $_.t }), 30000) } catch { }
+            foreach ($j in $jobs) {
+                try { if ($j.t.Status -eq "RanToCompletion") { $b = $j.t.Result
+                    $ok = $b.Length -gt 12 -and ($b[0] -eq 0x89 -or ($b[0] -eq 0x52 -and $b[1] -eq 0x49 -and $b[8] -eq 0x57 -and $b[9] -eq 0x45))   # PNG or RIFF....WE(BP)
+                    if ($ok) { [IO.File]::WriteAllBytes((& $file $j.p), $b) } } else { $j.wc.CancelAsync() } } catch { }
+                $j.wc.Dispose()
+            }
         }
     }
 }
@@ -1262,7 +1362,7 @@ function Get-WeaponStats([string]$outDir, [switch]$CacheOnly) {
     $index = [IO.Path]::Combine($dir, "weapon-stats.json")
     $old = $null; $fetched = ""
     if (Test-Path -LiteralPath $index) { try { $j = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json; $old = $j.weapons; $fetched = [string]$j.fetched; if ([int]$j.enc -lt 3) { $fetched = "" } } catch { $old = $null } }
-    if ($CacheOnly -or ($old -and $fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    if ($CacheOnly -or ($old -and (Test-Fresh $fetched))) { return $old }
     try {
         New-Item -ItemType Directory -Force $dir | Out-Null
         $api = "https://wutheringwaves.fandom.com/api.php?format=json&formatversion=2&action=query&prop=revisions&rvprop=content&rvslots=main&titles="
@@ -1423,8 +1523,8 @@ function Read-G8Character([string]$text, [string[]]$names, [string[]]$weapons, [
     if ($i -ge 0) {
         $e = $text.IndexOf("All Sequence Node Effects", $i); if ($e -lt 0) { $e = [Math]::Min($text.Length, $i + 6000) }
         $seg = $text.Substring($i, $e - $i)
-        $st = "[" + [char]0x2605 + [char]0x2606 + "]{5}"
-        $rows = @([regex]::Matches($seg, "S([1-6]) ($st) - "))
+        $st = "[" + [char]0x2605 + [char]0x2606 + "]{4,5}"   # 4: a typo on some guides (Anna's S5 "two filled, two empty")
+        $rows = @([regex]::Matches($seg, "S([1-6]) ($st) ?- "))   # " ?": some guides drop the space before the dash (Shorekeeper's S4, Rover (Aero)'s S6)
         for ($r = 0; $r -lt $rows.Count; $r++) {
             $a = $rows[$r].Index + $rows[$r].Length; $b = $(if ($r + 1 -lt $rows.Count) { $rows[$r + 1].Index } else { $seg.Length })
             $body = $seg.Substring($a, $b - $a).Trim()
@@ -1927,8 +2027,8 @@ function Get-Game8([string]$outDir, $wstats, $setFx, $echoList, [switch]$CacheOn
     $index = [IO.Path]::Combine($dir, "game8.json")
     $old = $null
     if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
-    $G8V = 3   # raise when Read-G8Character reads something new, so the saved guides are fetched again
-    if ($CacheOnly -or ($old -and [int]$old.v -ge $G8V -and [string]$old.fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    $G8V = 5   # raise when Read-G8Character reads something new, so the saved guides are fetched again
+    if ($CacheOnly -or ($old -and [int]$old.v -ge $G8V -and (Test-Fresh ([string]$old.fetched)))) { return $old }
     try {
         $base = "https://game8.co/games/Wuthering-Waves/archives/"
         $get = { param($id) $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"; [Text.Encoding]::UTF8.GetString($wc.DownloadData($base + $id)) }
@@ -1964,6 +2064,22 @@ function Get-Game8([string]$outDir, $wstats, $setFx, $echoList, [switch]$CacheOn
             } catch { if ($old -and $old.chars.$n) { $chars[$n] = $old.chars.$n } }
             Start-Sleep -Milliseconds 400
         }
+        # a brand-new resonator's guide can come without its stat table: their Lv 90 HP / ATK / DEF from encore.moe (the game
+        # files), rounded down like game8's own numbers
+        $noBase = @($chars.Keys | Where-Object { -not @($chars[$_].base).Count })
+        if ($noBase.Count) {
+            try {
+                $roles = @((Get-OfficialText "https://api-v2.encore.moe/api/en/character" | ConvertFrom-Json).roleList)
+                foreach ($n in $noBase) {
+                    $r = $roles | Where-Object { (Get-NameKey ([string]$_.Name)) -eq (Get-NameKey $n) } | Select-Object -First 1; if (-not $r) { continue }
+                    try {
+                        $d = Get-OfficialText "https://api-v2.encore.moe/api/en/character/$($r.Id)" | ConvertFrom-Json
+                        $v = @(foreach ($sn in "HP", "ATK", "DEF") { $pp = @($d.Properties | Where-Object { $_.Name -eq $sn })[0]; $g = @($pp.GrowthValues | Where-Object { [int]$_.level -eq 90 }); if ($g.Count) { [int][Math]::Floor([double]$g[-1].value) } })
+                        if ($v.Count -eq 3 -and $v[0] -gt 0) { $chars[$n].base = $v }
+                    } catch { }
+                }
+            } catch { }
+        }
         $out = [pscustomobject]@{ tiers = $tiers; chars = $chars; fetched = (Get-Date -Format "yyyy-MM-dd"); v = $G8V }
         New-Item -ItemType Directory -Force $dir | Out-Null
         $out | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $index -Encoding UTF8
@@ -1990,7 +2106,7 @@ function Get-Matrix([string]$outDir, [switch]$CacheOnly) {
     $index = [IO.Path]::Combine($dir, "matrix.json")
     $old = $null
     if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
-    $MXV = 3   # raise when the reader below learns something new
+    $MXV = 5   # raise when the reader below learns something new
     if ($CacheOnly -or ($old -and [int]$old.v -ge $MXV -and [string]$old.fetched -eq (Get-Date -Format "yyyy-MM-dd"))) { return $old }
     try {
         $get = { param($id) $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"; [Text.Encoding]::UTF8.GetString($wc.DownloadData("https://game8.co/games/Wuthering-Waves/archives/" + $id)) }
@@ -2075,8 +2191,20 @@ function Get-Matrix([string]$outDir, [switch]$CacheOnly) {
         if ($vi -ge 0) { $vtb = $reset.Substring($vi); $vig = @(Get-MxNames ($vtb.Substring(0, $vtb.IndexOf("</table>")))) }
         # ---- boss pictures, saved once each
         $pd = [IO.Path]::Combine($dir, "matrix"); New-Item -ItemType Directory -Force $pd | Out-Null
+        # the wiki's "<name> Icon" first: sharper, with no frame (game8's can be an echo icon with its Cost on it); game8's
+        # if the wiki has none. format=original gets the PNG, not a WebP copy.
+        $wikiAs = @{ "matrix-mimic" = "Chest Mimic" }   # the wiki's Matrix Mimic icon is its Phantom (gold) skin
         foreach ($b in $bosses) {
-            $f = ($b.n.ToLower() -replace '[^a-z0-9]+', '-').Trim('-') + ".png"; $dest = [IO.Path]::Combine($pd, $f)
+            $k = ($b.n.ToLower() -replace '[^a-z0-9]+', '-').Trim('-'); $f = $k + "-wiki.png"; $dest = [IO.Path]::Combine($pd, $f)
+            if (-not (Test-Path -LiteralPath $dest)) {
+                try {
+                    $wn = $(if ($wikiAs[$k]) { $wikiAs[$k] } else { $b.n })
+                    $j = Get-OfficialText ("https://wutheringwaves.fandom.com/api.php?action=query&prop=imageinfo&iiprop=url&format=json&titles=" + [uri]::EscapeDataString("File:$wn Icon.png")) | ConvertFrom-Json
+                    $u = @($j.query.pages.PSObject.Properties | ForEach-Object { $_.Value.imageinfo } | Where-Object { $_ } | ForEach-Object { $_.url })[0]
+                    if ($u) { Invoke-WebRequest -UseBasicParsing -Headers @{ "User-Agent" = "Mozilla/5.0" } -Uri ($u + $(if ($u.Contains("?")) { "&" } else { "?" }) + "format=original") -OutFile $dest }
+                } catch { if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Force } }
+            }
+            if (-not (Test-Path -LiteralPath $dest)) { $f = $k + ".png"; $dest = [IO.Path]::Combine($pd, $f) }
             if ($b.img -and -not (Test-Path -LiteralPath $dest)) { try { Invoke-WebRequest -UseBasicParsing -Headers @{ "User-Agent" = "Mozilla/5.0" } -Uri $b.img -OutFile $dest } catch { } }
             $b.pic = $(if (Test-Path -LiteralPath $dest) { "official/matrix/" + $f } else { "" })
         }
@@ -2121,6 +2249,7 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
     $wtypes = Get-WeaponTypes $outDir -CacheOnly
     $echoes = Get-EchoList $outDir -CacheOnly
     $setFx = Get-SonataSets $outDir -CacheOnly
+    $ex = Add-EncoreEchoes $outDir $setFx $echoes $sonata -CacheOnly; $setFx = $ex.setFx; $echoes = $ex.echoes; $sonata = $ex.sonata
     $wstats = Get-WeaponStats $outDir -CacheOnly
     $game8 = Get-Game8 $outDir $wstats $setFx $echoes -CacheOnly
     $matrix = Get-Matrix $outDir -CacheOnly
@@ -2133,10 +2262,12 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
     $arts = Get-ResonatorArt $outDir -CacheOnly
     if (-not $Quick) {
         try { $imgs = Sync-Images $outDir } catch { Write-Host "Images skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
+        $script:VersionStart = Get-VersionStart (Get-GamePhases $outDir -CacheOnly)
         $setFx = Get-SonataSets $outDir
         $sonata = Get-SonataIcons $outDir
         $wtypes = Get-WeaponTypes $outDir
         $echoes = Get-EchoList $outDir
+        $ex = Add-EncoreEchoes $outDir $setFx $echoes $sonata; $setFx = $ex.setFx; $echoes = $ex.echoes; $sonata = $ex.sonata
         $wstats = Get-WeaponStats $outDir
         $trees = Get-SkillTrees $outDir
         try { Sync-ForteIcons $outDir $trees } catch { }
@@ -2196,7 +2327,7 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
     $stamp = [string](Get-Date).Ticks
     $data = [pscustomobject]@{ player = [string]$player; fresh = [bool]$Fresh; generated = (Get-Date -Format "yyyy-MM-dd HH:mm"); t = $stamp
                                accounts = $accounts; icons = $imgs.icons; art = $imgs.art; roster = $imgs.names; banners = $banners; official = $official
-                               sonata = $sonata; wtypes = $wtypes; echoes = $echoes; thumbs = $thumbs; setFx = $setFx; wstats = $wstats; g8 = $game8; trees = $(if ($trees) { $trees.trees } else { $null }); chains = $(if ($trees -and $trees.chains) { $trees.chains } else { $null }); forte = $(if ($trees -and $trees.icons) { $trees.icons } else { $null }); chainIcons = $(if ($trees -and $trees.cicons) { $trees.cicons } else { $null })
+                               sonata = $sonata; wtypes = $wtypes; echoes = $echoes; thumbs = $thumbs; setFx = $setFx; wstats = $wstats; g8 = $game8; trees = $(if ($trees) { $trees.trees } else { $null }); chains = $(if ($trees -and $trees.chains) { $trees.chains } else { $null }); forte = $(if ($trees -and $trees.icons) { $trees.icons } else { $null }); chainIcons = $(if ($trees -and $trees.cicons) { $trees.cicons } else { $null }); els = $(if ($trees -and $trees.els) { $trees.els } else { $null })
                                codes = $(if ($codes) { @($codes.codes) } else { @() })
                                app = [pscustomobject]@{ version = $AppVersion; repo = $UpdateRepo }; update = $upd; leaks = $leaks; phases = $phases; arts = $(if ($arts) { @($arts) } else { @() }); items = $items; echoIc = $(try { $ef = [IO.Path]::Combine($outDir, "official", "items", "mx-echo.webp"); if (Test-Path -LiteralPath $ef) { "data:image/webp;base64," + [Convert]::ToBase64String([IO.File]::ReadAllBytes($ef)) } else { "" } } catch { "" }); cards = $cards; mx = $matrix }
     $json = ($data | ConvertTo-Json -Depth 8 -Compress).Replace('</', '<\/')
@@ -3840,6 +3971,8 @@ $ReportTemplate = @'
   .lnk.warn{color:var(--bad-t)}
 
   /* ---------- pages (Tracker / Planner / Collection / Echoes) */
+  /* the Planner's title can be long ("Featured 5* + R1 signature weapon"): it wraps rather than being cut off */
+  #plTitle{display:block;white-space:normal;overflow:visible} #plTitle .qi{display:inline-flex;vertical-align:2px}
   .view{display:none}
   .view.on{display:block}
   /* ---------- motion: pages, cards, pop-ups, numbers and bars ease in; nothing replays while typing */
@@ -3999,7 +4132,7 @@ $ReportTemplate = @'
   .ux-po img,.up-po img{display:block;width:100%;height:100%;object-fit:cover;transition:transform .5s var(--ease)} .ux-po img.sq,.up-po img.sq{object-position:50% 20%}
   button.ux-po,button.up-po,button.pc-fav{cursor:zoom-in} button:is(.ux-po,.up-po):hover img{transform:scale(1.04)} button:is(.ux-po,.up-po,.pc-fav):focus-visible{outline:2px solid var(--primary);outline-offset:2px}
   /* everything drawn over art is dark in every theme */
-  .hb,.pn-hero,.bh,.gv,.hc-band{--bg:#17171d;--fg:#f1f1f6;--fg-75:rgba(241,241,246,.84);--fg-50:rgba(241,241,246,.68);--fg-10:rgba(241,241,246,.16);--card:#17171d;--input:#23232c;--accent:rgba(241,241,246,.16);--good-t:#6fe0a4;--mid-t:#f5d070;--bad-t:#ff8a84;--five:#f5c95c;color:var(--fg)}
+  .hb,.pn-hero,.bh,.gv,.hc-band,.mx-boss,.mx-det{--bg:#17171d;--fg:#f1f1f6;--fg-75:rgba(241,241,246,.84);--fg-50:rgba(241,241,246,.68);--fg-10:rgba(241,241,246,.16);--card:#17171d;--input:#23232c;--accent:rgba(241,241,246,.16);--good-t:#6fe0a4;--mid-t:#f5d070;--bad-t:#ff8a84;--five:#f5c95c;color:var(--fg)}
   .as{position:absolute;inset:0;z-index:-1;display:flex;background:#17171d}
   .as i{position:relative;flex:1 1 0;min-width:0;overflow:hidden}
   .as i + i{box-shadow:-1px 0 0 rgba(255,255,255,.14)}
@@ -4139,15 +4272,54 @@ $ReportTemplate = @'
   .bd-echoes{margin-top:24px}
   /* ---------- Endstate Matrix page */
   .mx-stale{margin:0 0 16px;padding:10px 14px;border-radius:10px;font-size:13px;color:var(--mid-t);background:color-mix(in oklab,var(--mid) 14%,transparent)}
-  .mx-bosses{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
-  .mx-boss{position:relative;display:flex;flex-direction:column;align-items:center;gap:8px;padding:16px 12px 14px;border-radius:12px;background:var(--input);border:1px solid var(--accent);
-    text-align:center;cursor:pointer;transition:border-color .2s var(--ease),transform .2s var(--ease),box-shadow .2s var(--ease)}
-  .mx-boss:hover{border-color:color-mix(in oklab,var(--primary) 55%,var(--accent));transform:translateY(-2px)}
-  .mx-boss.on{border-color:var(--primary);box-shadow:0 0 0 1px var(--primary),0 8px 24px color-mix(in oklab,var(--primary) 18%,transparent)}
-  .mx-bn{position:absolute;top:10px;left:12px;font-size:12px;font-weight:800;color:var(--fg-50);font-variant-numeric:tabular-nums}
-  .mx-boss.on .mx-bn{color:var(--primary)}
-  .mx-bp{width:84px;height:84px;border-radius:12px;object-fit:cover;background:var(--card)}
-  .mx-bt{display:inline-flex;align-items:center;font-size:14px;font-weight:700;line-height:18px}
+  .mx-stage{display:grid;grid-template-columns:minmax(280px,360px) minmax(0,1fr);gap:18px;align-items:start}
+  .mx-bosses{display:flex;flex-direction:column;gap:10px}
+  /* a boss: a horizontal card on its art, dark in every theme */
+  .mx-boss,.mx-det{position:relative;isolation:isolate;overflow:hidden;background:#17171d;border:1px solid rgba(241,241,246,.1);border-radius:14px}
+  .mx-boss{display:flex;align-items:center;gap:14px;padding:12px 14px 12px 12px;cursor:pointer;transition:border-color .2s var(--ease),transform .2s var(--ease),box-shadow .2s var(--ease),opacity .25s var(--ease),filter .25s var(--ease)}
+  .mx-bbg{position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
+  .mx-bbg img{width:100%;height:100%;object-fit:cover;transition:transform .5s var(--ease),opacity .3s var(--ease)}
+  .mx-bbg img.bl{filter:blur(18px) saturate(1.4);transform:scale(1.5);opacity:.55}
+  .mx-bbg img.big{object-position:center 18%;opacity:.4}
+  .mx-bbg::after{content:"";position:absolute;inset:0;background:radial-gradient(70% 120% at 0% 50%,color-mix(in oklab,var(--ec) 34%,transparent),transparent 70%),
+    linear-gradient(to right,rgba(23,23,29,.15),rgba(23,23,29,.8) 60%,rgba(23,23,29,.92))}
+  .mx-det .mx-bbg::after{background:radial-gradient(60% 70% at 0% 0%,color-mix(in oklab,var(--ec) 34%,transparent),transparent 70%),
+    linear-gradient(to bottom,rgba(23,23,29,.3),rgba(23,23,29,.86) 260px,#17171d 420px)}
+  /* a resonator boss (Denia): her splash art on the right of the details, fading in from the left */
+  .mx-det .mx-bbg img.big{position:absolute;top:0;right:0;width:58%;object-position:center 12%;opacity:.6;-webkit-mask-image:linear-gradient(to right,transparent,#000 45%);mask-image:linear-gradient(to right,transparent,#000 45%)}
+  .mx-boss:hover{border-color:color-mix(in oklab,var(--ec) 55%,transparent);transform:translateX(3px)}
+  .mx-boss:hover .mx-bbg img.bl{transform:scale(1.62)}
+  /* the ones not picked step back, until you point at them */
+  .mx-boss:not(.on){filter:saturate(.4) brightness(.6)} .mx-boss:not(.on):is(:hover,:focus-visible){filter:none}
+  .mx-boss.on{border-color:var(--primary);box-shadow:0 0 0 1px var(--primary),0 8px 24px color-mix(in oklab,var(--primary) 20%,transparent)}
+  .mx-bn{min-width:22px;height:22px;padding:0 6px;flex:none;display:grid;place-items:center;border-radius:99px;font-size:11.5px;font-weight:800;
+    color:var(--fg-75);background:rgba(0,0,0,.35);font-variant-numeric:tabular-nums}
+  .mx-boss.on .mx-bn{color:var(--on-primary);background:var(--primary)}
+  .mx-bp{width:56px;height:56px;flex:none;border-radius:50%;object-fit:cover;background:#23232c;border:2px solid color-mix(in oklab,var(--ec) 75%,transparent);
+    box-shadow:0 4px 16px color-mix(in oklab,var(--ec) 35%,transparent)}
+  .mx-bi{display:flex;flex-direction:column;gap:6px;min-width:0}
+  .mx-bt{font-size:14.5px;font-weight:800;line-height:18px;text-shadow:0 1px 8px rgba(0,0,0,.6)}
+  .mx-boss .mx-chips{justify-content:flex-start} .mx-boss .mx-c{height:20px;padding:0 7px;font-size:11px}
+  .mx-boss .mx-c,.mx-det .mx-c{background:rgba(0,0,0,.38)}
+  .mx-boss .mx-c.good,.mx-det .mx-c.good{background:color-mix(in oklab,var(--good) 22%,rgba(0,0,0,.4))}
+  .mx-boss .mx-c.bad,.mx-det .mx-c.bad{background:color-mix(in oklab,var(--bad) 20%,rgba(0,0,0,.4))}
+  :root.light :is(.mx-boss,.mx-det) .mx-c img.mx-mi:not(.col){filter:brightness(0) invert(1);opacity:.9}
+  /* taking turns: a bar fills along the shown card until the next one (it stops while the pointer is over them) */
+  .mx-boss.auto::after{content:"";position:absolute;left:0;bottom:0;height:3px;width:100%;transform-origin:left;background:var(--primary);animation:mxAuto 6s linear forwards}
+  .mx-stage:hover .mx-boss.auto::after{animation-play-state:paused}
+  @keyframes mxAuto{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+  .mx-det.swap{animation:mxSwap .45s var(--ease)}
+  @keyframes mxSwap{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  /* the shown boss */
+  .mx-det{padding:22px 24px;min-height:100%;scroll-margin-top:130px}
+  .mx-dh{display:flex;align-items:center;gap:18px}
+  .mx-dh .mx-bp{width:92px;height:92px;box-shadow:0 0 0 4px rgba(23,23,29,.55),0 6px 24px color-mix(in oklab,var(--ec) 40%,transparent)}
+  .mx-dh h3{margin:2px 0 8px;font-size:22px;font-weight:800;line-height:26px;text-shadow:0 1px 10px rgba(0,0,0,.6)}
+  .mx-dn{font-size:12px;font-weight:700;color:var(--fg-50)}
+  .mx-det .mx-chips{justify-content:flex-start}
+  .mx-fx{margin:18px 0 0;padding-left:18px;font-size:13px;line-height:19px;color:var(--fg-75)} .mx-fx li+li{margin-top:4px}
+  .mx-tip{display:flex;align-items:center;gap:8px;margin:12px 0 0;font-size:13px;font-weight:600}
+  .mx-tip > b{padding:1px 8px;border-radius:99px;font-size:11px;font-weight:800;color:var(--on-primary);background:var(--primary)}
   .mx-chips{display:flex;flex-wrap:wrap;justify-content:center;gap:5px}
   .mx-c{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:99px;font-size:11.5px;font-weight:700;white-space:nowrap;color:var(--fg-75);background:var(--fg-10)}
   .mx-c img{width:14px;height:14px;object-fit:contain}
@@ -4157,11 +4329,12 @@ $ReportTemplate = @'
   .mx-c.bad{color:var(--bad-t);background:color-mix(in oklab,var(--bad) 14%,transparent)}
   .mx-two{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:28px;margin-top:28px}
   .mx-two h3{margin:0 0 12px}
-  .mx-buffs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-  .mx-buff{padding:12px 14px;border-radius:12px;background:var(--input);border:1px solid var(--accent)}
-  .mx-buff b{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:700}
-  .mx-buff b img{width:26px;height:26px;border-radius:6px;object-fit:contain;flex:none}
-  .mx-buff ul{margin:6px 0 0;padding-left:16px;font-size:12.5px;line-height:18px;color:var(--fg-75)}
+  .mx-buffs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 32px}
+  .mx-buff{padding:14px 0;border-top:1px solid var(--accent)}
+  .mx-buff:nth-child(-n+2){border-top:0;padding-top:2px}
+  .mx-buff b{display:flex;align-items:flex-start;gap:12px;font-size:14px;font-weight:700;line-height:20px}
+  .mx-buff b img{width:34px;height:34px;border-radius:8px;object-fit:contain;flex:none}
+  .mx-buff ul{margin:-12px 0 0 46px;padding-left:16px;font-size:12.5px;line-height:18px;color:var(--fg-75)}
   .mx-buff li+li{margin-top:3px}
   .mx-boosts{display:flex;flex-wrap:wrap;gap:14px 12px}
   .mx-bo{position:relative;display:inline-flex;flex-direction:column;align-items:center}
@@ -4171,45 +4344,75 @@ $ReportTemplate = @'
     color:var(--on-primary);background:var(--primary)}
   .mx-bo em{position:absolute;top:-4px;right:-8px;padding:0 5px;border-radius:99px;font-size:9.5px;font-style:normal;font-weight:800;line-height:15px;color:var(--good-t);background:var(--card);border:1px solid var(--good)}
   .mx-bo.miss i{opacity:.6}
-  .mx-ts{display:flex;flex-direction:column;gap:10px}
-  .mx-t{container-type:inline-size;padding:14px 18px;border-radius:12px;background:var(--input);border:1px solid var(--accent);transition:opacity .25s var(--ease),border-color .2s var(--ease)}
-  .mx-tin{display:grid;grid-template-columns:30px auto minmax(0,1fr) auto;grid-template-areas:"no ms inf act";align-items:center;gap:12px 22px}
-  .mx-no{grid-area:no} .mx-ms{grid-area:ms} .mx-inf{grid-area:inf} .mx-act{grid-area:act}
-  @container (max-width:860px){.mx-tin{grid-template-columns:30px auto minmax(0,1fr);grid-template-areas:"no ms act" "inf inf inf"}
-    .mx-inf{padding-top:12px;border-top:1px solid var(--accent)} .mx-act{justify-self:end}}
-  @container (max-width:520px){.mx-tin{grid-template-columns:minmax(0,1fr);grid-template-areas:"ms" "inf" "act"} .mx-no{display:none} .mx-ms{justify-content:space-between}
-    .mx-act{justify-self:stretch;flex-direction:row;align-items:center;justify-content:space-between} .mx-str{margin-left:0}}
-  .mx-t.used{opacity:.5}
+  /* this run: the teams sent in, the Log a team form */
+  .mx-run{margin-bottom:26px;padding-bottom:20px;border-bottom:1px solid var(--accent)}
+  .mx-rh{display:flex;align-items:center;flex-wrap:wrap;gap:10px 18px}
+  .mx-rh h3{margin:0}
+  .mx-tot{font-size:13px;color:var(--fg-50)} .mx-tot b{color:var(--fg);font-size:14px}
+  .mx-reach{display:flex;align-items:center;gap:8px;margin-left:auto;font-size:12.5px;font-weight:600;color:var(--fg-50)} .mx-reach > span{display:inline-flex;align-items:center}
+  .mx-reach .dd{min-width:200px}
+  .mx-rbt{display:flex;gap:8px}
+  .mx-lg{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:14px;padding:12px;border-radius:12px;border:1px dashed color-mix(in oklab,var(--primary) 45%,var(--accent))}
+  .mx-lg .dd{flex:1 1 180px;min-width:0}
+  .mx-rl{display:flex;flex-direction:column;margin-top:10px}
+  .mx-rr{display:flex;align-items:center;gap:16px;padding:10px 4px;border-top:1px solid var(--accent)} .mx-rr:first-child{border-top:0}
+  .mx-rms{display:flex;gap:14px;flex:1;min-width:0;flex-wrap:wrap}
+  .mx-rp{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600} .mx-rp .tm-pic{width:34px;height:34px}
+  .mx-rx{display:grid;place-items:center;width:30px;height:30px;border-radius:8px;border:0;background:none;color:var(--fg-50);cursor:pointer;transition:background .2s var(--ease),color .2s var(--ease)}
+  .mx-rx:hover{background:color-mix(in oklab,var(--bad) 14%,transparent);color:var(--bad-t)}
+  .mx-lh{margin-top:0}
+  @media (max-width:760px){.mx-reach{margin-left:0;width:100%;justify-content:space-between} .mx-rp span:last-child{display:none} .mx-reach > span{white-space:nowrap} .mx-reach .dd{min-width:0;flex:1} .mx-rr{gap:10px} .mx-rms{gap:6px;flex-wrap:nowrap} .mx-rr .mx-pi{width:96px}}
+  /* your lineup: one row per team, lines between teams and none inside one */
+  .mx-ts{display:flex;flex-direction:column}
+  .mx-t{container-type:inline-size;padding:14px 4px;border-top:1px solid var(--accent);transition:opacity .25s var(--ease)}
+  .mx-t:first-child{border-top:0;padding-top:2px}
+  .mx-t.used{opacity:.45}
+  .mx-tin{display:grid;grid-template-columns:28px auto minmax(150px,250px) 156px minmax(0,1fr) auto;grid-template-areas:"no ms bf fc . act";align-items:center;gap:10px 26px}
+  .mx-no{grid-area:no} .mx-ms{grid-area:ms} .mx-bf{grid-area:bf} .mx-fcs{grid-area:fc} .mx-act{grid-area:act}
+  @container (max-width:1000px){.mx-tin{grid-template-columns:28px auto minmax(0,1fr) auto;grid-template-areas:"no ms bf act" "no ms fc act";row-gap:12px} .mx-fcs{align-self:start}}
+  @container (max-width:600px){.mx-tin{grid-template-columns:minmax(0,1fr);grid-template-areas:"ms" "bf" "fc" "act"} .mx-tin .mx-no{display:none} .mx-ms{justify-content:space-between}
+    .mx-act{justify-content:space-between}}
   .mx-no{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;font-size:13px;font-weight:800;color:var(--fg-75);background:var(--fg-10);font-variant-numeric:tabular-nums}
-  .mx-ms{display:flex;gap:4px}
+  .mx-ms{display:flex;gap:2px}
   .mx-m{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;width:76px;padding:6px 2px;border-radius:10px;font-size:12px;font-weight:600;line-height:15px;text-align:center;
     color:inherit;text-decoration:none;transition:background .2s var(--ease)}
   .mx-m:hover{background:var(--fg-10)}
   .mx-m .tm-pic{width:46px;height:46px}
   .mx-m .mx-up{bottom:auto;top:40px}
-  .mx-inf{display:flex;flex-direction:column;gap:8px;min-width:0}
-  .mx-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-  .mx-buffc{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:99px;font-size:12px;font-weight:700;color:var(--primary);background:color-mix(in oklab,var(--primary) 14%,transparent)}
-  .mx-str{margin-left:auto;display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--fg-50);white-space:nowrap} .mx-str b{color:var(--fg);font-size:13px}
-  .mx-str .track{width:110px}
+  .mx-bf{display:flex;flex-direction:column;gap:9px;min-width:0}
+  .mx-bfh{display:flex;align-items:center;gap:9px;min-width:0}
+  .mx-bfh img{width:26px;height:26px;border-radius:6px;object-fit:contain;flex:none}
+  .mx-bfh b{font-size:14.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mx-tag{flex:none;padding:1px 7px;border-radius:6px;font-size:11px;font-weight:700;color:var(--fg-50);border:1px solid var(--accent)}
+  .mx-str{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--fg-50);white-space:nowrap} .mx-str b{color:var(--fg);font-size:13px}
+  .mx-str .track{width:100%;max-width:190px}
   .mx-str .track i{display:block;height:100%;border-radius:12px;background:var(--primary)}
   :root[data-theme="aurora"] .mx-str .track i{background:var(--grad)}
-  .mx-face{font-size:12px;color:var(--fg-50)} .mx-face b{color:var(--fg-75);font-weight:600}
-  .mx-act{display:flex;flex-direction:column;align-items:stretch;gap:8px}
-  .mx-pts{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--fg-50)}
-  .mx-pts .inp{width:96px;height:32px;padding:0 10px;font-size:13px;text-align:right;background:var(--card);border:1px solid var(--accent);border-radius:8px}
-  .mx-pts .inp:focus{border-color:var(--primary)}
+  .mx-fcs{display:flex;flex-direction:column;gap:5px}
+  .mx-fl{font-size:11px;font-weight:700;color:var(--fg-50)}
+  .mx-fr{display:flex;align-items:center;gap:4px;color:var(--fg-50)}
+  .mx-fc{position:relative;width:36px;height:36px;flex:none;border-radius:50%;background:var(--input);border:2px solid var(--accent)}
+  .mx-fc img{width:100%;height:100%;border-radius:50%;object-fit:cover}
+  .mx-fc.good{border-color:var(--good)} .mx-fc.bad{border-color:var(--bad)}
+  .mx-fc i{position:absolute;right:-6px;bottom:-4px;padding:0 4px;border-radius:99px;font-size:9.5px;font-style:normal;font-weight:800;line-height:14px;color:var(--fg);background:var(--card);border:1px solid var(--accent)}
+  .mx-ar{flex:none;opacity:.6}
+  .mx-act{display:flex;align-items:center;gap:8px}
+  .mx-pi{width:92px;height:32px;padding:0 10px;font-size:13px;text-align:right;background:transparent;border:1px solid color-mix(in oklab,var(--fg) 20%,transparent);border-radius:8px}
+  .mx-pi:focus{border-color:var(--primary)}
+  .mx-act .btn-sm{min-width:94px}
   .mx-act .btn-sm.on{color:var(--good-t);border-color:var(--good)}
-  .mx-next{margin:0 0 14px;padding:14px 16px;border-radius:12px;border:1px solid var(--primary);background:color-mix(in oklab,var(--primary) 7%,var(--input))}
-  .mx-nh{display:flex;align-items:center;gap:12px;margin-bottom:10px}
-  .mx-nh img{width:44px;height:44px;border-radius:10px;object-fit:cover}
-  .mx-nh b{display:block;font-size:14px} .mx-nh span{font-size:12px;color:var(--fg-50)}
-  .mx-next ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
-  .mx-next li{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px}
+  .mx-next{margin-top:20px;padding-top:16px;border-top:1px solid var(--accent)}
+  .mx-next h4{margin:0 0 12px;font-size:13px;font-weight:800;color:var(--fg-75)}
+  .mx-next ol{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px 0}
+  .mx-next li{display:flex;flex-direction:column;gap:8px;padding:2px 16px;font-size:13px;min-width:0;border-left:1px solid var(--accent)}
+  .mx-next li:first-child{padding-left:0;border-left:0}
+  .mx-nr{display:flex;align-items:center;gap:10px} .mx-nr .btn-sm{margin-left:auto}
+  .mx-nt{display:flex;flex-direction:column;gap:2px;min-width:0} .mx-nt b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .mx-nt span{font-size:12px;color:var(--fg-50)}
+  .mx-next li .mx-chips{justify-content:flex-start}
+  @media (max-width:1100px){.mx-next li{padding:12px 0 0;border-left:0;border-top:1px solid var(--accent)} .mx-next li:first-child{padding-top:0;border-top:0} .mx-next ol{grid-template-columns:minmax(0,1fr)}}
   .mx-nm{display:flex} .mx-nm .tm-pic{width:32px;height:32px;margin-right:-6px;border-width:2px}
-  @media (min-width:1900px){.mx-ts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}}
-  @media (max-width:1180px){.mx-bosses{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))} .mx-two{grid-template-columns:minmax(0,1fr)}}
-  @media (max-width:760px){.mx-buffs{grid-template-columns:minmax(0,1fr)} .mx-bosses{grid-template-columns:repeat(2,minmax(0,1fr))} .mx-str{margin-left:0}}
+  @media (max-width:1180px){.mx-two{grid-template-columns:minmax(0,1fr)}}
+  @media (max-width:760px){.mx-buffs{grid-template-columns:minmax(0,1fr)} .mx-det .mx-c,.mx-boss .mx-c{white-space:normal;height:auto;min-height:20px;padding:3px 8px;line-height:15px} .mx-buff:nth-child(2){border-top:1px solid var(--accent);padding-top:14px} .mx-stage{grid-template-columns:minmax(0,1fr)} .mx-det{padding:18px 16px} .mx-dh .mx-bp{width:72px;height:72px} .mx-str{margin-left:0}}
   /* ---------- Teams page */
   .fc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr));gap:12px}
   .fc{position:relative;display:grid;grid-template-columns:56px minmax(0,1fr);gap:14px;padding:14px 16px 14px 14px;border-radius:12px;background:var(--input);border:1px solid var(--accent);
@@ -5661,6 +5864,8 @@ $ReportTemplate = @'
         <label class="field"><span class="hq"><b>Current 5&#10022; pity</b><i class="qi" tabindex="0" role="img" aria-label="Help" id="plPityQ" data-tip="">?</i></span><input class="inp" id="plPity" type="number" min="0" max="79" step="1"><small id="plPityH"></small></label>
         <div class="field" id="plGuarF"><span>Next 5&#10022;</span><div id="plGuarBox"></div></div>
         <div class="field"><span>Goal</span><div id="plGoalBox"></div></div>
+        <div class="field" id="plWGoalF"><span class="hq"><b>Signature weapon</b><i class="qi" tabindex="0" role="img" aria-label="Help" data-tip="Also want their weapon? Pick how many copies, and the chance becomes the chance of getting both.&#10;&#10;It assumes you pull the resonator first and spend what's left on the weapon banner. Radiant Tides only count for the resonator and Forging Tides only for the weapon; Astrites and Coral go to either.">?</i></span><div id="plWGoalBox"></div></div>
+        <label class="field" id="plPityWF"><span class="hq"><b>Weapon 5&#10022; pity</b><i class="qi" tabindex="0" role="img" aria-label="Help" id="plPityWQ" data-tip="">?</i></span><input class="inp" id="plPityW" type="number" min="0" max="79" step="1"><small id="plPityWH"></small></label>
         <div class="field"><span class="hq"><i class="it" data-ico="ag"></i><b>Afterglow Coral</b><i class="qi" tabindex="0" role="img" aria-label="Help" id="plAgQ" data-tip="">?</i></span>
           <button type="button" class="sw" role="switch" id="plAgUse" aria-checked="true"><i></i><span>Spend on Tides<small id="plAgH"></small></span></button></div>
       </div>
@@ -5859,6 +6064,15 @@ function officialAt(item, kinds, t) {
   const o = DATA && DATA.official, tt = String(t).slice(0, 16);
   return arr(o && o.banners).filter(b => b.item === item && kinds.includes(b.kind) && String(b.start).slice(0, 16) <= tt && tt <= String(b.end).slice(0, 16));
 }
+// banners that start with a version update have their start in UTC+8 (start8: the update is the same moment on every server):
+// turn it into the player's server time. Runs when the data comes in and when the server is changed.
+function officialTimes() {
+  arr(DATA && DATA.official && DATA.official.banners).forEach(b => {
+    if (!b.start8) return;
+    const t = new Date(Date.parse(String(b.start8).replace(" ", "T") + "Z") + (srvHours - 8) * 36e5);
+    if (!isNaN(t)) b.start = t.toISOString().slice(0, 19).replace("T", " ");
+  });
+}
 function liveBanners(type) { const m = OFFICIAL_POOL[type]; return m ? officialAt(m[0], m[1], srvNow()) : []; }
 // ---------- endgame resets (server time). Tower of Adversity's Hazard Zone and Whimpering Wastes each reset every 28 days,
 // on a Monday at 04:00, two weeks apart. The Endstate Matrix runs with the game version: it opens a week after the version
@@ -5873,7 +6087,7 @@ function egMatrix(now) {
   const vers = {};
   arr(DATA && DATA.official && DATA.official.banners).filter(b => b.version && b.kind === "featured" && b.start && b.end).forEach(b => {
     const v = vers[b.version] = vers[b.version] || { s: Infinity, e: 0 };
-    v.s = Math.min(v.s, egMs8(b.start)); v.e = Math.max(v.e, egMs8(b.end));
+    v.s = Math.min(v.s, egMs8(b.start8 || b.start)); v.e = Math.max(v.e, egMs8(b.end));
   });
   // the second phase's banners aren't announced until it's close: the version ends with the last phase on the schedule
   Object.keys(vers).forEach(v => arr(((DATA && DATA.phases) || {})[v]).forEach(p => { if (p && p.end) vers[v].e = Math.max(vers[v].e, egMs8(p.end + " 11:59:00")); }));
@@ -5911,6 +6125,44 @@ const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&a
 const fmt = n => Number(n).toLocaleString("en-US");
 const tier = (p, q) => q === 4 ? (p <= 6 ? "good" : p <= 8 ? "mid" : "bad") : (p <= 45 ? "good" : p <= 65 ? "mid" : "bad");
 const $ = id => document.getElementById(id);
+// ---------- pop-up windows (.modal): one shared open and close for all of them
+// modalOpen shows one and stops the page behind it from scrolling. modalClose fades it out, gives the keyboard back to
+// whatever opened it, and lets the page scroll again once no other pop-up is still open. Escape closes only the pop-up on
+// top (an open dropdown goes first); modalEsc(id, fn) says what Escape does for one that needs more than closing.
+const MODAL = { open: [], esc: {} };
+function modalOpen(id) {
+  const m = $(id);
+  m.classList.remove("closing");
+  if (m.hidden || !MODAL.open.some(x => x.id === id)) {
+    MODAL.open = MODAL.open.filter(x => x.id !== id);
+    MODAL.open.push({ id, back: m.hidden ? document.activeElement : null });
+  }
+  m.hidden = false;
+  document.body.classList.add("noscroll");
+  return m;
+}
+function modalClose(id) {
+  const m = $(id);
+  if (m.hidden || m.classList.contains("closing")) return false;
+  const i = MODAL.open.findIndex(x => x.id === id), was = i >= 0 ? MODAL.open.splice(i, 1)[0] : null;
+  if (!document.querySelector(`.modal:not([hidden]):not(.closing):not(#${id})`)) document.body.classList.remove("noscroll");
+  // the keyboard goes back where it was, unless the code closing it already moved it somewhere else
+  const a = document.activeElement, back = was && was.back;
+  if (back && back !== document.body && back.isConnected && back.offsetParent && (!a || a === document.body || m.contains(a))) back.focus({ preventScroll: true });
+  if (typeof REDUCED !== "undefined" && REDUCED) { m.hidden = true; return true; }
+  m.classList.add("closing");
+  // opened again while it was fading out: it stays
+  setTimeout(() => { if (m.classList.contains("closing")) { m.hidden = true; m.classList.remove("closing"); } }, 180);
+  return true;
+}
+const modalTop = () => { const L = MODAL.open.filter(x => !$(x.id).hidden && !$(x.id).classList.contains("closing")); return L.length ? L[L.length - 1].id : ""; };
+const modalEsc = (id, fn) => { MODAL.esc[id] = fn; };
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || e.defaultPrevented) return;
+  const id = modalTop(); if (!id || document.querySelector(".dd.open")) return;
+  e.preventDefault();
+  (MODAL.esc[id] || (() => modalClose(id)))();
+});
 const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
 // ---------- profiles: several people on one PC. A profile is a name plus the UID of a game account: it shows that
 // account's pulls, and keeps its own settings, Collection edits, builds and plans. The profile in use keeps its things
@@ -6279,7 +6531,8 @@ playMotion($("chips"), mChips);
   $("srv").addEventListener("change", e => { saved = e.target.value; store.set("wuwa.server", saved); tick(); if (pools.length) { renderBanners(); renderView(); } });
   const pad = n => String(n).padStart(2, "0");
   function tick() {
-    srvHours = Math.trunc(parseFloat(saved));
+    const hNow = Math.trunc(parseFloat(saved));
+    if (hNow !== srvHours) { srvHours = hNow; officialTimes(); }
     const off = srvHours * 36e5;
     const now = Date.now(), srv = new Date(now + off);          // "server wall clock" in UTC fields
     const day = Date.UTC(srv.getUTCFullYear(), srv.getUTCMonth(), srv.getUTCDate(), 4) - off;
@@ -6810,11 +7063,13 @@ const LUCK_POOLS = [1, 2, 3, 4];
 const wantedFives = p => p.type === FEATURED_RES ? p.fives.filter(f => f.status !== "lost").length : p.fives.length;
 const poolLuck = p => p && LUCK_POOLS.includes(p.type) ? luckPct(p.total, wantedFives(p), p.type !== FEATURED_RES) : null;
 const luckWord = v => v >= .9 ? "Blessed" : v >= .7 ? "Lucky" : v >= .4 ? "Average" : v >= .15 ? "Unlucky" : "Cursed";
-const plan = Object.assign({ b: 1, ast: "", lun: "", tides: "", tidesW: "", daily: "", days: "", goal: 1, oscB: {}, subEnd: 0, renew: true, agUse: true }, JSON.parse(store.get("wuwa.plan") || "{}"));
-plan.pity = 0; plan.guar = false; plan.mine = true;   // pity follows your history until you edit it
+// wGoal: on the resonator banner, how many copies of their signature weapon you also want (0 = none)
+const plan = Object.assign({ b: 1, ast: "", lun: "", tides: "", tidesW: "", daily: "", days: "", goal: 1, wGoal: 0, oscB: {}, subEnd: 0, renew: true, agUse: true }, JSON.parse(store.get("wuwa.plan") || "{}"));
+plan.pity = 0; plan.pityW = 0; plan.guar = false; plan.mine = true;   // pity follows your history until you edit it
 function planFromHistory() {
-  const p = pools.find(x => x.type === plan.b);
+  const p = pools.find(x => x.type === plan.b), w = pools.find(x => x.type === 2);
   plan.pity = p ? p.p5 : 0; plan.guar = !!(p && p.guaranteed && plan.b === FEATURED_RES); plan.mine = true;
+  plan.pityW = w ? w.p5 : 0;   // the weapon banner's own pity, for a resonator + signature weapon plan
 }
 const goalLabel = (w, g) => w ? "R" + g : g === 1 ? "Featured 5" + STAR : "S" + (g - 1);
 const tideKey = () => plan.b === 2 ? "tidesW" : "tides";   // Forging Tides (weapon) and Radiant Tides are separate
@@ -6961,6 +7216,7 @@ function planCalc() {
   const live = liveBanners(plan.b), endB = live.length ? live.map(b => b.end).sort()[0] : "";
   const daysLeft = daysBefore(endB);
   const pity = Math.max(0, Math.min(HARD5 - 1, Math.floor(num(plan.pity)))), guar = !W && plan.guar, goal = Math.max(1, Math.min(W ? 5 : 7, plan.goal | 0));
+  const wGoal = W ? 0 : Math.max(0, Math.min(5, plan.wGoal | 0)), pityW = Math.max(0, Math.min(HARD5 - 1, Math.floor(num(plan.pityW))));
   // Lunite Subscription: 90 Astrites a day for 30 days, plus 300 Lunite per purchase (traded 1:1 for Astrites)
   const D = Math.max(0, Math.floor(num(plan.days)));
   if (plan.subEnd && plan.renew) while (plan.subEnd <= Date.now()) plan.subEnd += 30 * 864e5;   // renewed when it ran out
@@ -6969,14 +7225,17 @@ function planCalc() {
   const subAst = plan.subEnd ? 90 * (plan.renew ? D : Math.min(D, subLeft)) + 300 * renewals : 0;
   const codeAst = rcUnclaimed();   // codes not redeemed yet
   const ast = Math.max(0, num(plan.ast)) + Math.max(0, num(plan.lun)) + Math.max(0, num(plan.daily)) * D + subAst + codeAst;
-  const fromAst = Math.floor(ast / 160), base = Math.max(0, Math.floor(num(plan[tideKey()]))) + fromAst;
+  // with a signature weapon too, both kinds of Tides are in the plan (each only for its own banner)
+  const tidesR = Math.max(0, Math.floor(num(plan.tides))), tidesW = wGoal ? Math.max(0, Math.floor(num(plan.tidesW))) : 0;
+  const fromAst = Math.floor(ast / 160), base = (W ? Math.max(0, Math.floor(num(plan.tidesW))) : tidesR + tidesW) + fromAst;
   // Oscillated Coral: 70 per Tide, 7 per version (the limit resets with each version update);
   // every pull earns some back (15 per 3-star weapon), so count what the pulls themselves pay for too
   const pullsAll = pools.reduce((a, p) => a + p.total, 0), threes = allRows.filter(r => r.q === 3).length;
   const oscPer = 15 * (pullsAll > 100 ? threes / pullsAll : .86);
   const at = pullMoment(D), endMs = endB ? srvToMs(endB) : 0;   // a version update between now and then restocks the store
   const resets = endMs && at > endMs ? 1 + Math.floor((at - endMs) / (42 * 864e5)) : 0;
-  const oscCap = Math.max(0, 7 - (plan.oscB[plan.b] || 0)) + 7 * resets;
+  const capOf = b => Math.max(0, 7 - (plan.oscB[b] || 0)) + 7 * resets;
+  const oscCap = capOf(plan.b) + (wGoal ? capOf(2) : 0);   // 7 Radiant and 7 Forging Tides a version
   const oscHave = invOsc() || 0;
   // Afterglow Coral: 8 per Tide in its store, no limit. Pulls earn it back too (4-star and 5-star drops, lost 50/50s),
   // at the rate your own history shows. Off when you're saving it for a Waveband.
@@ -6990,12 +7249,28 @@ function planCalc() {
     fromOsc = ko; fromAg = ka;
   }
   const have = base + fromOsc + fromAg;
-  const worst = (HARD5 - pity) + (W || guar ? 0 : HARD5) + (goal - 1) * (W ? HARD5 : 2 * HARD5);
-  const P = planCurve(pity, guar, W, goal, worst);
-  const chance = have >= worst ? 1 : P[have];
-  let avg = 0; for (let n = 0; n < worst; n++) avg += 1 - P[n];
+  const worstR = (HARD5 - pity) + (W || guar ? 0 : HARD5) + (goal - 1) * (W ? HARD5 : 2 * HARD5);
+  const PR = planCurve(pity, guar, W, goal, worstR);
+  let avgR = 0; for (let n = 0; n < worstR; n++) avgR += 1 - PR[n];
+  let worst = worstR, P = PR, avg = avgR, chance = have >= worstR ? 1 : PR[have], rHave = have, chR = chance, chW = 0, worstW = 0;
+  if (wGoal) {
+    // resonator first: Radiant Tides, then the shared pulls (Astrites, Coral); what's left of those goes to the weapon with
+    // the Forging Tides. Both = the chance over every way the resonator part can go.
+    worstW = (HARD5 - pityW) + (wGoal - 1) * HARD5;
+    const PW = planCurve(pityW, false, true, wGoal, worstW), pw = n => n >= worstW ? 1 : n <= 0 ? 0 : PW[n];
+    let aW = 0; for (let n = 0; n < worstW; n++) aW += 1 - PW[n];
+    const shared = Math.max(0, have - tidesR - tidesW); rHave = tidesR + shared;
+    const fR = n => PR[Math.min(n, worstR)] - PR[Math.min(n - 1, worstR)];
+    chance = 0; for (let n = 1; n <= Math.min(worstR, rHave); n++) chance += fR(n) * pw(tidesW + shared - Math.max(0, n - tidesR));
+    chR = rHave >= worstR ? 1 : PR[rHave]; chW = pw(tidesW + shared);
+    // milestones and the average count pulls of either kind: the chance both are done within N pulls in all
+    worst = worstR + worstW; avg = avgR + aW;
+    P = new Float64Array(worst + 1);
+    for (let N = 1; N <= worst; N++) { let c = 0; for (let n = 1; n <= Math.min(N, worstR); n++) c += fR(n) * pw(N - n); P[N] = Math.min(1, c); }
+    if (have >= worst) chance = 1;
+  }
   const need = Math.max(0, worst - have);
-  return { W, live, endB, daysLeft, pity, guar, goal, D, subLeft, subAst, codeAst, ast, fromAst, fromOsc, fromAg, agUse, agHave, have, worst, P, chance, avg, need };
+  return { W, live, endB, daysLeft, pity, guar, goal, wGoal, pityW, D, subLeft, subAst, codeAst, ast, fromAst, fromOsc, fromAg, agUse, agHave, have, rHave, tidesR, tidesW, worst, worstR, worstW, P, chance, chR, chW, avg, need };
 }
 function renderPlanner() {
   renderCodes(); renderCompare();
@@ -7016,12 +7291,18 @@ function renderPlanner() {
   $("plGuarBox").innerHTML = csel('id="plGuar"', [["0", "50/50"], ["1", "Guaranteed featured"]], plan.guar ? "1" : "0");
   $("plGoalBox").innerHTML = csel('id="plGoal"', Array.from({ length: W ? 5 : 7 }, (_, i) => i + 1)
     .map(g => [g, goalLabel(W, g) + (g > 1 ? " (" + g + " copies)" : "")]), plan.goal);
+  $("plWGoalF").hidden = W;
+  if (!W) $("plWGoalBox").innerHTML = csel('id="plWGoal"', [[0, "None"], ...Array.from({ length: 5 }, (_, i) => [i + 1, "R" + (i + 1) + (i ? " (" + (i + 1) + " copies)" : "")])], plan.wGoal | 0);
+  $("plPityWF").hidden = W || !(plan.wGoal > 0);
+  setv("plPityW", plan.pityW);
+  $("plPityWQ").dataset.tip = !pools.length ? "No pull history loaded: enter the weapon banner's pity by hand." : "Filled in from your weapon banner history. The weapon banner has no 50/50: its 5" + STAR + " is always the featured weapon.";
+  $("plPityWH").innerHTML = "";
   $("plPityQ").dataset.tip = !pools.length ? "No pull history loaded: enter your pity by hand." : "Filled in from your pull history. Change it to try other numbers.";
   $("plPityH").innerHTML = !pools.length || plan.mine ? ""
     : `<button class="lnk" id="plMine">Use my pull history</button>`;
   if ($("plMine")) $("plMine").onclick = e => { e.preventDefault(); planFromHistory(); renderPlanner(); };
 
-  const { pity, guar, goal, D, subLeft, subAst, codeAst, ast, fromAst, fromOsc, fromAg, agUse, agHave, have, worst, P, chance, avg, need } = planCalc();
+  const { pity, guar, goal, wGoal, D, subLeft, subAst, codeAst, ast, fromAst, fromOsc, fromAg, agUse, agHave, have, rHave, tidesR, tidesW, worst, worstR, worstW, P, chance, chR, chW, avg, need } = planCalc();
   $("plAgUse").setAttribute("aria-checked", String(agUse));
   renderPlHave(W, subLeft, subAst);
   itemIcons($("view-planner").querySelector(".form"));   // the pictures on the form's labels (Astrites, Afterglow Coral)
@@ -7031,17 +7312,18 @@ function renderPlanner() {
   const at = x => { const i = P.findIndex(v => v >= x); return i < 0 ? worst : i; };
   const pct = planPct;
   const cls = chance >= .9 ? "t-good" : chance >= .5 ? "t-mid" : "t-bad";
-  const what = goalLabel(W, goal) + (W ? " featured weapon" : goal > 1 ? " featured resonator" : "");
+  const what = goalLabel(W, goal) + (W ? " featured weapon" : goal > 1 ? " featured resonator" : "") + (wGoal ? " + R" + wGoal + " signature weapon" : "");
   const planHelp = endNote + (W
     ? "The featured weapon banner always gives the featured weapon, so 80 pulls is the worst case per copy. "
     : "The 5" + STAR + " is guaranteed by pull 80. On the featured resonator banner that 5" + STAR + " is a 50/50: if it's a standard character, the next 5" + STAR + " is guaranteed to be the featured one, so 160 pulls is the worst case. ")
+    + (wGoal ? "The weapon banner has no 50/50, so each copy of the weapon is at most 80 pulls. Both together: pull the resonator first, then the weapon with what's left. Pulls below count both kinds of Tides. " : "")
     + "Official odds: 0.8% a pull, 1.8% on average counting the guarantee. The average means the odds climb before pull 80 (soft pity), but the game doesn't publish the climb, so the Planner uses one that matches that 1.8%: from about pull 68.";
   $("plTitle").innerHTML = esc("Chance for " + what) + qi(planHelp);
 
   let html = `<div class="tiles">
     <div class="tile hero"><span class="l">Your chance</span><span class="v ${cls}">${pct(chance)}</span><span class="s">with ${fmt(have)} pulls</span></div>
     <div class="tile"><span class="l">Pulls you'll have</span><span class="v">${fmt(have)}</span>
-      <span class="s">${fmt(Math.floor(num(plan[tideKey()])))} Tides + ${fmt(fromAst)} from ${fmt(ast)} Astrites${num(plan.lun) > 0 ? " &amp; Lunite" : ""}${codeAst ? " (" + fmt(codeAst) + " from codes)" : ""}${fromOsc + fromAg ? " + " + (fromOsc + fromAg) + " bought with Coral" : ""}</span></div>
+      <span class="s">${wGoal ? fmt(tidesR) + " Radiant + " + fmt(tidesW) + " Forging Tides" : fmt(Math.floor(num(plan[tideKey()]))) + " Tides"} + ${fmt(fromAst)} from ${fmt(ast)} Astrites${num(plan.lun) > 0 ? " &amp; Lunite" : ""}${codeAst ? " (" + fmt(codeAst) + " from codes)" : ""}${fromOsc + fromAg ? " + " + (fromOsc + fromAg) + " bought with Coral" : ""}</span></div>
     <div class="tile"><span class="l">100% guaranteed after</span><span class="v">${fmt(worst)} pulls</span>
       <span class="s ${need ? "" : "t-good"}">${need ? fmt(need) + " more &middot; " + fmt(need * 160 - (ast % 160)) + " Astrites" : "You're covered"}</span></div>
     <div class="tile"><span class="l">On average it takes</span><span class="v">~${fmt(Math.round(avg))} pulls</span>
@@ -7052,11 +7334,18 @@ function renderPlanner() {
     html += meter(l, fmt(n) + " pulls", n ? have / n * 100 : 100,
       ok ? "You have enough" : `${fmt(n - have)} more pulls (${fmt((n - have) * 160)} Astrites)`, !ok);
   });
+  if (wGoal) {
+    // each part on its own: the resonator with every pull it can use, the weapon if it got them all
+    html += `<h3 style="margin-top:24px" class="hq">Each on its own${qi("The resonator with all the pulls it can use (Radiant Tides, Astrites, Coral), and the weapon if it got all the pulls it can use (Forging Tides, Astrites, Coral). Getting both needs more than either one, so your chance above is lower than both of these.")}</h3>`;
+    html += meter(goalLabel(false, goal) + (goal > 1 ? " resonator" : " resonator"), pct(chR), chR * 100, fmt(rHave) + " pulls" + DOT + "at most " + fmt(worstR));
+    html += meter("R" + wGoal + " weapon", pct(chW), chW * 100, fmt(have - tidesR) + " pulls" + DOT + "at most " + fmt(worstW));
+  }
   if (goal > 1) {
-    html += `<h3 style="margin-top:24px">Chance per copy with ${fmt(have)} pulls</h3>`;
+    const hv = wGoal ? rHave : have;
+    html += `<h3 style="margin-top:24px">Chance per copy with ${fmt(hv)} pulls</h3>`;
     for (let g = 1; g <= goal; g++) {
       const wg = (HARD5 - pity) + (W || guar ? 0 : HARD5) + (g - 1) * (W ? HARD5 : 2 * HARD5);
-      const c = have >= wg ? 1 : planCurve(pity, guar, W, g, have)[have];
+      const c = hv >= wg ? 1 : planCurve(pity, guar, W, g, hv)[hv];
       html += meter(goalLabel(W, g), pct(c), c * 100, "");
     }
   }
@@ -7064,7 +7353,7 @@ function renderPlanner() {
   $("plOut").innerHTML = html;
   playMotion($("plOut"), mP);
 
-  store.set("wuwa.plan", JSON.stringify({ b: plan.b, ast: plan.ast, lun: plan.lun, tides: plan.tides, tidesW: plan.tidesW, daily: plan.daily, days: plan.days, goal: plan.goal, oscB: plan.oscB, subEnd: plan.subEnd, renew: plan.renew, agUse: plan.agUse }));
+  store.set("wuwa.plan", JSON.stringify({ b: plan.b, ast: plan.ast, lun: plan.lun, tides: plan.tides, tidesW: plan.tidesW, daily: plan.daily, days: plan.days, goal: plan.goal, wGoal: plan.wGoal, oscB: plan.oscB, subEnd: plan.subEnd, renew: plan.renew, agUse: plan.agUse }));
 }
 $("plBanner").querySelectorAll(".pill").forEach(b => b.onclick = () => { plan.b = +b.dataset.b; planFromHistory(); renderPlanner(); });
 // typing stays instant: the Planner works it out once you pause
@@ -7073,6 +7362,7 @@ const planSoon = () => { clearTimeout(_plT); _plT = setTimeout(renderPlanner, 18
 [["plDaily", "daily"], ["plDays", "days"]].forEach(([id, k]) =>
   $(id).addEventListener("input", e => { plan[k] = e.target.value; planSoon(); }));
 $("plPity").addEventListener("input", e => { plan.pity = e.target.value; plan.mine = false; planSoon(); });
+$("plPityW").addEventListener("input", e => { plan.pityW = e.target.value; plan.mine = false; planSoon(); });
 $("plAgUse").onclick = () => { plan.agUse = plan.agUse === false; renderPlanner(); };
 // days left -> the end date (at a daily reset), so the count goes down by itself
 function setSubDays(v) {
@@ -7087,6 +7377,7 @@ function setSubDays(v) {
 $("view-planner").addEventListener("change", e => {
   if (e.target.id === "plGuar") { plan.guar = e.target.value === "1"; plan.mine = false; renderPlanner(); }
   else if (e.target.id === "plGoal") { plan.goal = +e.target.value; renderPlanner(); }
+  else if (e.target.id === "plWGoal") { plan.wGoal = +e.target.value; renderPlanner(); }
 });
 
 // ================================================================== collection
@@ -7157,7 +7448,7 @@ function renderPlHave(W, subLeft, subAst) {
   const subTip = plan.subEnd ? (plan.renew && subLeft ? "Renews " : subLeft ? "Ends " : "Ended ") + new Date(plan.subEnd).toLocaleDateString("en-US", { month: "short", day: "numeric" }) + (subAst ? DOT + "+" + fmt(subAst) + " Astrites while you save" : "") : "";
   $("plHave").innerHTML = `<div class="pl-hv-head"><h3 class="hq">What you have${qi("From your Inventory (a tab in Collection). Edit it there or here: the Planner always uses what's in it.")}</h3>
       <button class="btn-sm" type="button" data-inv>Edit inventory</button></div>
-    <div class="pl-hv-row"><span class="pl-hv now" data-tip="${esc(pullsNowTip(W ? 2 : 1))}"><i class="it" data-ico="${W ? "ft" : "rt"}"></i><b>${fmt(pullsNow(W ? 2 : 1).n)}</b><span>pulls now</span></span>${chip("ast", fmt(Math.max(0, num(plan.ast))), "Astrites")}${chip("lun", fmt(Math.max(0, num(plan.lun))), "Lunite")}${chip(W ? "ft" : "rt", fmt(Math.max(0, num(plan[tideKey()]))), W ? "Forging Tides" : "Radiant Tides")}${chip("ag", ag == null ? "-" : fmt(ag), "Afterglow")}${chip("osc", osc == null ? "-" : fmt(osc), "Oscillated")}${plan.subEnd ? `<span class="pl-hv" data-tip="${esc(subTip)}">${((DATA && DATA.items) || {}).sub ? `<i class="it" data-ico="sub"></i>` : hmSvg(HM_P.moon, 15)}<b>${subLeft}</b><span>day${subLeft === 1 ? "" : "s"} of Subscription</span></span>` : ""}</div>
+    <div class="pl-hv-row"><span class="pl-hv now" data-tip="${esc(pullsNowTip(W ? 2 : 1))}"><i class="it" data-ico="${W ? "ft" : "rt"}"></i><b>${fmt(pullsNow(W ? 2 : 1).n)}</b><span>pulls now</span></span>${chip("ast", fmt(Math.max(0, num(plan.ast))), "Astrites")}${chip("lun", fmt(Math.max(0, num(plan.lun))), "Lunite")}${chip(W ? "ft" : "rt", fmt(Math.max(0, num(plan[tideKey()]))), W ? "Forging Tides" : "Radiant Tides")}${!W && plan.wGoal > 0 ? chip("ft", fmt(Math.max(0, num(plan.tidesW))), "Forging Tides") : ""}${chip("ag", ag == null ? "-" : fmt(ag), "Afterglow")}${chip("osc", osc == null ? "-" : fmt(osc), "Oscillated")}${plan.subEnd ? `<span class="pl-hv" data-tip="${esc(subTip)}">${((DATA && DATA.items) || {}).sub ? `<i class="it" data-ico="sub"></i>` : hmSvg(HM_P.moon, 15)}<b>${subLeft}</b><span>day${subLeft === 1 ? "" : "s"} of Subscription</span></span>` : ""}</div>
     ${n ? `<p class="pl-hv-at t-mid">${n} pull${n === 1 ? "" : "s"} since you last updated your Astrites and Tides</p>` : inv.at ? `<p class="pl-hv-at">Updated ${invAgo(inv.at)}</p>` : `<p class="pl-hv-at">Nothing in your Inventory yet</p>`}`;
   itemIcons($("plHave"));
 }
@@ -7205,18 +7496,11 @@ function openInventory() {
   $("invHead").innerHTML = "Inventory" + qi("What you own right now, as the game shows it. It's also a tab in Collection.");
   $("invBody").innerHTML = invFormHtml(true);
   itemIcons($("invBody")); invStatus();
-  const m = $("invModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  const m = modalOpen("invModal");
   popIn(m.querySelectorAll(".inv-tile"));
   const f = m.querySelector("[data-inv-k]"); if (f) setTimeout(() => f.focus(), 60);
 }
-function closeInventory() {
-  const m = $("invModal");
-  if (m.hidden || m.classList.contains("closing")) return;
-  document.body.classList.remove("noscroll");
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing");
-  setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
-}
+function closeInventory() { modalClose("invModal"); }
 // everything that shows the Inventory (not the form you're typing in)
 function invChanged() {
   renderPlanner();
@@ -7244,7 +7528,6 @@ function bindInv(el) {
 }
 bindInv($("invBody")); bindInv($("coInv"));
 $("invModal").addEventListener("click", e => { if (e.target === $("invModal") || e.target.closest("[data-close]")) closeInventory(); });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("invModal").hidden) closeInventory(); });
 document.addEventListener("click", e => { if (e.target.closest("[data-inv]")) openInventory(); });
 function collItems() {
   const m = {};
@@ -7456,17 +7739,11 @@ function chDraw(first) {
 }
 function chOpen(k) {
   ch.k = k; chDraw(true);
-  const m = $("chModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  const m = modalOpen("chModal");
   const f = m.querySelector(".ch-s.on") || m.querySelector(".ch-s"); if (f) setTimeout(() => f.focus(), 60);
 }
-function chClose() {
-  const m = $("chModal");
-  if (m.hidden || m.classList.contains("closing")) return;
-  document.body.classList.remove("noscroll"); ch.k = null;
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing");
-  setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
-}
+function chClose() { if (modalClose("chModal")) ch.k = null; }
+modalEsc("chModal", chClose);
 // a step anywhere (the window or the build page's strip): set it, then redraw what's showing
 document.addEventListener("click", e => {
   const s = e.target.closest("[data-chs], [data-chr], [data-chsp]"); if (!s) return;
@@ -7477,7 +7754,6 @@ document.addEventListener("click", e => {
   if (state.view === "build") { renderBuild(); replayClass(document.querySelector(`#bdChain [data-chs="${k}|${v}"]`), "pop"); }
 });
 $("chModal").addEventListener("click", e => { if (e.target === $("chModal") || e.target.closest("[data-close]")) chClose(); });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("chModal").hidden) chClose(); });
 // arrow keys move along a row of steps, like a radio group
 document.addEventListener("keydown", e => {
   const s = e.target.closest && e.target.closest(".ch-s"); if (!s || !/^Arrow(Left|Right)$/.test(e.key)) return;
@@ -7646,6 +7922,13 @@ const KITS = {
   "Zani": ["Spectro", 10775, 437, 1136],
   "Zhezhi": ["Glacio", 12250, 375, 1197],
 };
+// someone newer than the list above: their element from the game files (encore.moe) and Lv 90 stats from their guide
+// (or the game files), so every page treats them like the rest (setData calls this)
+function kitsFill() {
+  const els = (DATA && DATA.els) || {}, g8 = (DATA && DATA.g8 && DATA.g8.chars) || {};
+  Object.keys(g8).forEach(n => { if (KITS[n]) return; const el = els[nameKey(n)], b = (g8[n].base || []).map(Number);
+    if (el && b.length === 3 && b[0] > 0) KITS[n] = [el, ...b]; });
+}
 function defaultKit(name) {
   const k = KITS[name], c = g8Char(name), gb = g8Build(name), ge = g8Er(name);   // e.g. Suisui: HP, healer, 260% Energy Regen
   const base = c && (c.base || []).length === 3 ? c.base.map(Number) : k ? k.slice(1, 4) : null;
@@ -9891,7 +10174,17 @@ $("view-teams").addEventListener("click", e => {
 const MX = () => DATA && DATA.mx && arr(DATA.mx.bosses).length && arr(DATA.mx.buffs).length ? DATA.mx : null;
 const mxAll = (() => { try { return JSON.parse(store.get("wuwa.mx") || "{}") || {}; } catch (e) { return {}; } })();
 const mxSave = () => store.set("wuwa.mx", JSON.stringify(mxAll));
-const mxS = () => { const v = (MX() || {}).ver || "?"; const s = mxAll[v] = mxAll[v] || {}; s.sc = s.sc || {}; s.used = arr(s.used); if (s.at == null) s.at = -1; return s; };
+// per Matrix version: run = the teams sent in this run ({ k: their character keys, pts }), sc = points per trio of characters
+// (kept across runs), reach = the furthest boss you got to (a position: 0 is the first boss, N the first one of round 2)
+const mxS = () => { const v = (MX() || {}).ver || "?"; const s = mxAll[v] = mxAll[v] || {}; s.sc = s.sc || {}; if (s.at == null) s.at = -1;
+  // older saves: teams marked used by their key ("a+b+c@buff"), points by that key
+  if (s.used) { if (!s.run) s.run = arr(s.used).map(k => ({ k: String(k).split("@")[0].split("+"), pts: +s.sc[k] || 0 })); delete s.used; }
+  Object.keys(s.sc).forEach(k => { if (k.includes("@")) { const n = k.split("@")[0]; s.sc[n] = Math.max(s.sc[n] || 0, s.sc[k]); delete s.sc[k]; } });
+  s.run = arr(s.run); return s; };
+const mxKey = keys => keys.slice().sort().join("+");
+// Vigor belongs to the character, not the element: every Rover is the same one (you just switch its element)
+const mxU = k => /^rover/.test(k) ? "rover" : k;
+let mxLog = null;   // the "Log a team" form while it's open: { m: [three character keys], pts }
 const mxBuffL = n => String(n || "").replace(/^Enhancement:\s*/i, "").replace(/\s*Enhancement$/i, "") || n;
 const MX_KEYS = [["tune break", "tune"], ["negative status", "negative"], ["unison", "unison"], ["echo skill", "echo"]];
 // the game's icons for those weak points (from the wiki, with the item pictures)
@@ -9921,7 +10214,12 @@ function mxPlan(M) {
   try { buildScores(false).forEach(x => use.set(x.key, x.use)); } catch (e) { }
   const P = n => (TIER_V[g8Tier(n)] || .4) * (use.has(nameKey(n)) ? .7 + .6 * Math.min(1, use.get(nameKey(n)) / .7) : .8);
   const vig2 = new Set(arr(M.vigor2).map(nameKey).concat(arr(M.boost).filter(x => /\+\s*1 Vigor/i.test(x.fx)).map(x => nameKey(x.c))));
-  const left = new Map(); own.forEach((x, k) => left.set(k, vig2.has(k) ? 2 : 1));
+  const left = new Map(); own.forEach((x, k) => left.set(mxU(k), vig2.has(k) ? 2 : 1));
+  const S = mxS();
+  S.run.forEach(r => arr(r.k).forEach(k => { const u = mxU(k); if (left.has(u)) left.set(u, left.get(u) - 1); }));   // used up this run
+  const avail = new Map(left);   // what's left before the lineup below shares it out (the Log a team picker)
+  const nm = k => (own.get(k) || {}).name || k;
+  const powOf = (mem, f) => { let p = (.6 * P(mem[0]) + .2 * P(mem[1]) + .2 * P(mem[2])) * f; mem.forEach(n => { const b = mxBoost(M, n); if (b && b.dmg) p *= 1 + b.dmg; }); return p; };
   // game8's teams for each buff, then every other team from the character guides (under the general buff)
   const rows = [];
   M.buffs.forEach((bf, bi) => arr(bf.teams).forEach((t, i) => rows.push({ m: t.m, sub: arr(t.sub), sup: arr(t.sup), bi, note: t.note || "", f: 1 - .01 * i })));
@@ -9935,7 +10233,7 @@ function mxPlan(M) {
     if (!sub.length) sub.push(...sup.splice(1)); if (!sup.length) sup.push(...sub.splice(1));
     rows.push({ m: main, sub, sup, bi: gen, note: "", f: .92, g8: t.id, n: t.n });
   });
-  const free = (n, not) => { const k = nameKey(n); return own.has(k) && (left.get(k) || 0) > 0 && !not.includes(k); };
+  const free = (n, not) => { const k = nameKey(n), u = mxU(k); return own.has(k) && (left.get(u) || 0) > 0 && !not.some(x => mxU(x) === u); };
   const first = (L, not) => L.find(n => free(n, not));
   const out = [];
   for (;;) {
@@ -9944,37 +10242,53 @@ function mxPlan(M) {
       if (r.done || !free(r.m, [])) return;
       const mk = nameKey(r.m), sub = first(r.sub, [mk]); if (!sub) return;
       const sup = first(r.sup, [mk, nameKey(sub)]); if (!sup) return;
-      const mem = [r.m, sub, sup], boosts = mem.map(n => mxBoost(M, n)).filter(x => x && x.dmg);
-      let pow = (.6 * P(r.m) + .2 * P(sub) + .2 * P(sup)) * r.f;
-      boosts.forEach(x => { pow *= 1 + x.dmg; });
+      const mem = [r.m, sub, sup], boosts = mem.map(n => mxBoost(M, n)).filter(x => x && x.dmg), pow = powOf(mem, r.f);
       if (!best || pow > best.pow) best = { r, mem, pow, boosts };
     });
     if (!best) break;
     rows.filter(r => nameKey(r.m) === nameKey(best.r.m)).forEach(r => { r.done = true; });
-    best.mem.forEach(n => left.set(nameKey(n), left.get(nameKey(n)) - 1));
-    const key = best.mem.map(nameKey).sort().join("+") + "@" + best.r.bi;
+    best.mem.forEach(n => { const u = mxU(nameKey(n)); left.set(u, left.get(u) - 1); });
+    const key = mxKey(best.mem.map(nameKey));
     out.push({ key, mem: best.mem, bi: best.r.bi, note: best.r.note, pow: best.pow, boosts: best.boosts, g8: best.r.g8 });
   }
-  // your logged points take over: the others are scaled by how your logged teams did against their guess
-  const S = mxS(), logged = out.filter(T => S.sc[T.key] > 0);
-  const rat = logged.map(T => S.sc[T.key] / T.pow).sort((a, b) => a - b), ratio = rat.length ? rat[Math.floor(rat.length / 2)] : 0;
+  // your logged points take over: the others are scaled by how every team you've logged (yours or a suggested one) did
+  // against its guess
+  const logged = Object.keys(S.sc).filter(k => S.sc[k] > 0);
+  const rat = logged.map(k => S.sc[k] / powOf(k.split("+").map(nm), 1)).filter(x => x > 0 && isFinite(x)).sort((a, b) => a - b), ratio = rat.length ? rat[Math.floor(rat.length / 2)] : 0;
   out.forEach(T => { T.pts = S.sc[T.key] > 0 ? S.sc[T.key] : 0; T.val = T.pts || (ratio ? T.pow * ratio : T.pow); });
   out.sort((a, b) => b.val - a.val);
-  // a rough running order: whoever suits the bosses that are likely up next goes in; a team of middling strength gets
-  // through about one and a half bosses (so later teams' bosses are only a guess)
+  // a rough running order: whoever suits the bosses that are likely up next goes in. A team of middling strength gets
+  // through about one and a half bosses, unless you've said how far you get: then the whole lineup is spread to end there
+  // (players get very different distances out of the same teams). Mid-run, the next team starts at the boss you're on.
   const N = M.bosses.length, med = out.length ? out.map(T => T.val).sort((a, b) => a - b)[Math.floor(out.length / 2)] : 1;
-  const span = (T, pos) => { const cap = Math.max(.5, Math.min(4, 1.5 * T.val / med)), a = Math.floor(pos), z = Math.max(a, Math.ceil(pos + cap) - 1), L = [];
+  const per = S.reach >= 0 && out.length + S.run.length ? Math.max(.25, Math.min(3, (S.reach + .5) / (out.length + S.run.length))) : 1.5;
+  const span = (T, pos) => { const cap = Math.max(per / 3, Math.min(per * 2.7, per * T.val / med)), a = Math.floor(pos), z = Math.max(a, Math.ceil(pos + cap) - 1), L = [];
     for (let i = a; i <= z && L.length < 4; i++) L.push(i); return { cap, L }; };
   const worth = (T, pos) => { const { L } = span(T, pos); return T.val * L.reduce((a, i) => a + mxFit(M, T, M.bosses[i % N]).f, 0) / L.length; };
-  const todo = out.slice(), seq = []; let pos = 0;
+  let pos = S.run.length * per;
+  if (S.at >= 0) pos = Math.max(S.at, S.at + N * Math.round((pos - S.at) / N));
+  const todo = out.slice(), seq = [];
   while (todo.length) {
     todo.sort((x, y) => worth(y, pos) - worth(x, pos));
     const T = todo.shift(), sp = span(T, pos);
     T.faces = sp.L; pos += sp.cap; seq.push(T);
   }
-  return { teams: seq, logged: logged.length, own };
+  return { teams: seq, logged: logged.length, own, avail, nm, per };
 }
 function mxBossName(M, i) { const N = M.bosses.length, r = Math.floor(i / N); return (r ? "R" + (r + 1) + " " : "") + M.bosses[i % N].n; }
+// with no boss picked, the details go through the bosses one by one; picking one stops it there (clicking it again lets
+// it go on). It waits while the pointer is over the bosses or a points box has the keyboard, and doesn't run at all
+// with reduced motion.
+const MX_AUTO_MS = 6000;
+let mxAuto = 0, mxAutoT = Date.now(), mxShown = -1;
+function mxAutoPaused(v) { const a = document.activeElement; return !!(mxLog || v.querySelector(".mx-stage:hover, .dd.open") || (a && v.contains(a) && a.matches("input"))); }
+if (!REDUCED) setInterval(() => {
+  const v = $("view-matrix"), M = MX();
+  if (!M || !v || !v.classList.contains("on") || mxS().at >= 0) return;
+  if (document.hidden || mxAutoPaused(v)) { mxAutoT += 200; return; }   // the time paused doesn't count
+  if (Date.now() - mxAutoT < MX_AUTO_MS) return;
+  mxAuto = (mxAuto + 1) % M.bosses.length; renderMatrix();
+}, 200);
 function renderMatrix() {
   const box1 = $("mxPhase"), box2 = $("mxTeams"), M = MX();
   if (!box1 || !box2) return;
@@ -9989,79 +10303,130 @@ function renderMatrix() {
   if (eg && !eg.off && eg.at) when = eg.opens ? `Version ${esc(eg.v)}'s phase opens in ${hmLeft(eg.at - now)}` : `Ends in ${hmLeft(eg.at - now)}`;
   const stale = eg && eg.v && M.ver && eg.v !== M.ver && (eg.off || eg.opens || eg.v > M.ver);
   $("mxSub").innerHTML = `${M.cycle ? esc(M.cycle) + DOT : ""}${M.phase ? "Phase " + esc(M.phase) + DOT : ""}Version ${esc(M.ver)}${when ? DOT + when : ""}`;
-  const fxTip = b => [arr(b.sum).join("\n"), b.tip ? "\n" + b.tip + (b.tipP ? ": " + b.tipP : "") : ""].join("").trim();
-  const bossHtml = (b, i) => {
-    const mech = mxMech(b), weak = MX_KEYS.filter(([k, w]) => mech.includes(w)).map(([k, w]) => [k.replace(/\b\w/g, c => c.toUpperCase()), w]);
-    const other = weak.length ? [] : arr(b.mech);
-    return `<div class="mx-boss${S.at === i ? " on" : ""}" role="button" tabindex="0" data-mxat="${i}" aria-pressed="${S.at === i}">
-      <span class="mx-bn">${i + 1}</span>${b.pic ? `<img class="mx-bp" src="${esc(b.pic)}" alt="">` : `<span class="mx-bp"></span>`}
-      <b class="mx-bt">${esc(b.n)}${qi(fxTip(b))}</b>
-      <span class="mx-chips">${b.el ? `<span class="mx-c bad">${typeIcon(b.el) ? `<img src="${esc(typeIcon(b.el))}" alt="">` : ""}Resists ${esc(b.el)}</span>` : ""}
-        ${weak.map(([w, k]) => `<span class="mx-c good">${mxIc(k)}Weak to ${esc(w)}</span>`).join("")}${other.map(w => `<span class="mx-c">${esc(w)}</span>`).join("")}</span></div>`;
-  };
+  // one boss is always shown on the right: the one you picked, or the first
+  const auto = !(S.at >= 0 && M.bosses[S.at]), at = auto ? mxAuto % M.bosses.length : S.at, swap = mxShown >= 0 && at !== mxShown;
+  mxShown = at; if (auto) mxAutoT = Date.now();
+  const autoC = auto && !REDUCED ? " auto" : "";
+  const weakOf = b => { const mech = mxMech(b), weak = MX_KEYS.filter(([k, w]) => mech.includes(w)).map(([k, w]) => [k.replace(/\b\w/g, c => c.toUpperCase()), w]); return { weak, other: weak.length ? [] : arr(b.mech) }; };
+  const chipsHtml = b => { const { weak, other } = weakOf(b);
+    return `${b.el ? `<span class="mx-c bad">${typeIcon(b.el) ? `<img src="${esc(typeIcon(b.el))}" alt="">` : ""}Resists ${esc(b.el)}</span>` : ""}`
+      + weak.map(([w, k]) => `<span class="mx-c good">${mxIc(k)}Weak to ${esc(w)}</span>`).join("") + other.map(w => `<span class="mx-c">${esc(w)}</span>`).join(""); };
+  // the backdrop: their splash art or poster when they're a resonator (Denia), otherwise their picture blurred, with a glow in
+  // the colour of the element they resist
+  const bgHtml = b => { const ar = artsOf(b.n), big = ar.sp || ar.po, bg = big || b.pic; return bg ? `<span class="mx-bbg"><img class="${big ? "big" : "bl"}" src="${esc(bg)}" alt=""></span>` : ""; };
+  const ecOf = b => EL_COLOR[b.el] || "#9a9ab4";
+  const bossHtml = (b, i) => `<div class="mx-boss${at === i ? " on" + autoC : ""}" role="button" tabindex="0" data-mxat="${i}" aria-pressed="${!auto && at === i}" style="--ec:${ecOf(b)}">
+      ${bgHtml(b)}<span class="mx-bn">${i + 1}</span>${b.pic ? `<img class="mx-bp" src="${esc(b.pic)}" alt="">` : `<span class="mx-bp"></span>`}
+      <span class="mx-bi"><b class="mx-bt">${esc(b.n)}</b><span class="mx-chips">${chipsHtml(b)}</span></span></div>`;
   const buffHtml = bf => `<div class="mx-buff"><b>${bf.pic ? `<img src="${esc(bf.pic)}" alt="">` : ""}${esc(mxBuffL(bf.n))}</b><ul>${arr(bf.fx).map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
   const P = mxPlan(M);
   const boostHtml = x => { const B = mxBoost(M, x.c), has = P.own.has(nameKey(x.c)), lab = B && B.dmg ? "+" + Math.round(B.dmg * 100) + "%" : B && B.vig ? "+1 Vigor" : "";
     return `<span class="mx-bo${has ? "" : " miss"}" data-tip="${esc(x.c + (x.n ? " \u00b7 " + x.n : "") + "\n" + x.fx + (has ? "" : "\n\nYou don't have them."))}"><span class="tm-pic">${resPic(x.c) ? `<img src="${esc(resPic(x.c))}" alt="">` : ""}</span>${lab ? `<i>${lab}</i>` : ""}${x.new ? `<em>New</em>` : ""}</span>`; };
+  // ---- your lineup
+  const T = P.teams, maxV = Math.max(...T.map(t => t.val), 1);
+  // the shown boss: what it does, and your best teams left for it (each can be marked used from here, so a run never
+  // needs the page scrolled)
+  const B = M.bosses[at], left = T.map(t => ({ t, F: mxFit(M, t, B) })).sort((x, y) => y.t.val * y.F.f - x.t.val * x.F.f).slice(0, 3);
+  const det = `<div class="mx-det${swap && !REDUCED ? " swap" : ""}" id="mxDet" style="--ec:${ecOf(B)}">${bgHtml(B)}
+    <div class="mx-dh">${B.pic ? `<img class="mx-bp" src="${esc(B.pic)}" alt="">` : ""}<div>
+      <span class="mx-dn">Boss ${at + 1} of ${M.bosses.length}</span><h3>${esc(B.n)}</h3><span class="mx-chips">${chipsHtml(B)}</span></div></div>
+    ${arr(B.sum).length ? `<ul class="mx-fx">${arr(B.sum).map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+    ${B.tip ? `<p class="mx-tip"><b>Tip</b>${esc(B.tip)}${B.tipP ? qi(B.tipP) : ""}</p>` : ""}
+    <div class="mx-next"><h4>Your best teams left for it</h4>
+      ${left.length ? `<ol>${left.map(({ t, F }) => `<li><span class="mx-nr"><span class="mx-nm">${t.mem.map(n => `<span class="tm-pic">${resPic(n) ? `<img src="${esc(resPic(n))}" alt="" data-tip="${esc(n)}">` : ""}</span>`).join("")}</span>
+          <button type="button" class="btn-sm" data-mxused="${esc(t.key)}">Mark used</button></span>
+        <span class="mx-nt"><b>${esc(t.mem.join(", "))}</b><span>with ${esc(mxBuffL(M.buffs[t.bi].n))}</span></span>
+        ${F.good.length || F.bad.length ? `<span class="mx-chips">${F.good.length ? `<span class="mx-c good">${esc(F.good[0])}</span>` : ""}${F.bad.length ? `<span class="mx-c bad">${esc(F.bad[0])}</span>` : ""}</span>` : ""}</li>`).join("")}</ol>` : `<p class="note" style="margin:0">Every team is marked used.</p>`}</div>
+  </div>`;
   box1.innerHTML = `${stale ? `<p class="mx-stale">Version ${esc(eg.v)}'s bosses aren't in the guide yet. Showing Version ${esc(M.ver)}'s.</p>` : ""}
-    <div class="panel-head"><h2 class="hq">Bosses${qi("They come in this order. After the last one, round 2 starts: the same bosses again, much stronger.\n\nThe boss's HP carries over when your team falls and the next one goes in.\n\nPick the boss you're on during a run to see your best teams left for it.")}</h2></div>
-    <div class="mx-bosses">${M.bosses.map(bossHtml).join("")}</div>
+    <div class="panel-head"><h2 class="hq">Bosses${qi("They come in this order. After the last one, round 2 starts: the same bosses again, much stronger.\n\nThe boss's HP carries over when your team falls and the next one goes in.\n\nPick a boss to see what it does and your best teams left for it. With none picked, they take turns; pick the one you're on to keep it there, and click it again to let them go on.")}</h2></div>
+    <div class="mx-stage"><div class="mx-bosses">${M.bosses.map(bossHtml).join("")}</div>${det}</div>
     <div class="mx-two">
       <div><h3 class="hq">Buffs${qi("Each team picks one of these Power Circuit buffs before it goes in.")}</h3><div class="mx-buffs">${M.buffs.map(buffHtml).join("")}</div></div>
       ${arr(M.boost).length ? `<div><h3 class="hq">Boosted resonators${qi("Older resonators get extra damage in the Matrix, and this phase's emergency resonator gets 2 Vigor (they can go in two teams). Greyed out: you don't have them.")}</h3><div class="mx-boosts">${arr(M.boost).map(boostHtml).join("")}</div></div>` : ""}
     </div>`;
-  // ---- your lineup
-  const T = P.teams, used = new Set(S.used), maxV = Math.max(...T.map(t => t.val), 1);
   const memHtml = n => { const k = nameKey(n), pic = resPic(n), b = mxBoost(M, n);
     return `<a class="mx-m" href="#build/${esc(k)}"><span class="tm-pic">${pic ? `<img src="${esc(pic)}" alt="">` : ""}</span><span>${esc(n)}</span>${b && b.dmg ? `<i class="mx-up" data-tip="${esc(b.b.n + ": " + b.b.fx)}">+${Math.round(b.dmg * 100)}%</i>` : ""}</a>`; };
-  const vsHtml = t => {
-    const good = [], bad = [];
-    M.bosses.forEach(b => { const F = mxFit(M, t, b); if (F.f > 1.01) good.push([b, F.good]); if (F.bad.length) bad.push([b, F.bad]); });
-    return (good.length ? `<span class="mx-c good" data-tip="${esc(good.map(([b, w]) => b.n + ": " + w.join(", ")).join("\n"))}">Good vs ${esc(good.map(([b]) => b.n).join(", "))}</span>` : "")
-      + (bad.length ? `<span class="mx-c bad" data-tip="${esc(bad.map(([b, w]) => b.n + " " + w.join(", ")).join("\n"))}">Avoid ${esc(bad.map(([b]) => b.n).join(", "))}</span>` : "");
-  };
-  const teamHtml = (t, i) => { const u = used.has(t.key);
-    return `<div class="mx-t${u ? " used" : ""}"><div class="mx-tin">
+  // the bosses a team will likely fight, as their pictures in order: a green ring where it's good against them, red where it
+  // should stay away (the reason is in the hover text)
+  const faceHtml = (t, x) => { const N = M.bosses.length, b = M.bosses[x % N], r = Math.floor(x / N) + 1, F = mxFit(M, t, b), why = [...F.good, ...F.bad].join(", ");
+    return `<span class="mx-fc${F.bad.length ? " bad" : F.f > 1.01 ? " good" : ""}" data-tip="${esc(mxBossName(M, x) + (why ? "\n" + why.replace(/^./, c => c.toUpperCase()) : ""))}">${b.pic ? `<img src="${esc(b.pic)}" alt="${esc(b.n)}">` : ""}${r > 1 ? `<i>R${r}</i>` : ""}</span>`; };
+  const strTip = t => t.pts ? "Your logged score" : P.logged ? "A guess, scaled from the teams you've logged" : "How strong this team should be, from game8's ratings, your builds and boosts";
+  const teamHtml = (t, i) => { const bf = M.buffs[t.bi] || {};
+    return `<div class="mx-t"><div class="mx-tin">
       <span class="mx-no">${i + 1}</span>
       <div class="mx-ms">${t.mem.map(memHtml).join("")}</div>
-      <div class="mx-inf">
-        <div class="mx-row"><span class="mx-buffc">${esc(mxBuffL(M.buffs[t.bi].n))}</span>${t.note ? `<span class="tm-chip">${esc(t.note)}</span>` : ""}
-          <span class="mx-str" data-tip="${esc(t.pts ? "Your logged score" : P.logged ? "A guess, scaled from the teams you've logged" : "How strong this team should be, from game8's ratings, your builds and boosts")}">${t.pts ? `<b>${fmt(Math.round(t.pts))}</b> points` : P.logged ? `~<b>${fmt(Math.round(t.val / 100) * 100)}</b> points` : `Strength <span class="track"><i style="width:${Math.round(t.val / maxV * 100)}%"></i></span>`}</span></div>
-        <div class="mx-row">${vsHtml(t)}</div>
-        <div class="mx-row mx-face">Likely faces ${t.faces.map(f => `<b>${esc(mxBossName(M, f))}</b>`).join(" \u2192 ")}</div>
+      <div class="mx-bf">
+        <span class="mx-bfh">${bf.pic ? `<img src="${esc(bf.pic)}" alt="">` : ""}<b>${esc(mxBuffL(bf.n || ""))}</b>${t.note ? `<span class="mx-tag">${esc(t.note)}</span>` : ""}</span>
+        <span class="mx-str" data-tip="${esc(strTip(t))}">${t.pts ? `<b>${fmt(Math.round(t.pts))}</b> points` : P.logged ? `~<b>${fmt(Math.round(t.val / 100) * 100)}</b> points`
+          : `<span class="track"><i style="width:${Math.round(t.val / maxV * 100)}%"></i></span>`}</span>
       </div>
+      <div class="mx-fcs"><span class="mx-fl">Fights</span><span class="mx-fr">${t.faces.map(x => faceHtml(t, x)).join('<svg class="mx-ar" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>')}</span></div>
       <div class="mx-act">
-        <label class="mx-pts"><span>Points</span><input class="inp" type="text" inputmode="numeric" placeholder="\u2013" value="${S.sc[t.key] > 0 ? S.sc[t.key] : ""}" data-mxsc="${esc(t.key)}" aria-label="Points this team scored"></label>
-        <button type="button" class="btn-sm${u ? " on" : ""}" data-mxused="${esc(t.key)}" aria-pressed="${u}">${u ? "Used" : "Mark used"}</button>
+        <button type="button" class="btn-sm" data-mxused="${esc(t.key)}">Mark used</button>
       </div></div></div>`; };
-  let next = "";
-  if (S.at >= 0 && M.bosses[S.at]) {
-    const b = M.bosses[S.at], left = T.filter(t => !used.has(t.key)).map(t => ({ t, F: mxFit(M, t, b) })).sort((x, y) => y.t.val * y.F.f - x.t.val * x.F.f).slice(0, 3);
-    next = `<div class="mx-next"><div class="mx-nh">${b.pic ? `<img src="${esc(b.pic)}" alt="">` : ""}<div><b>Up now: ${esc(b.n)}</b><span>Your best teams left for it</span></div></div>
-      ${left.length ? `<ol>${left.map(({ t, F }) => `<li><span class="mx-nm">${t.mem.map(n => `<span class="tm-pic">${resPic(n) ? `<img src="${esc(resPic(n))}" alt="" data-tip="${esc(n)}">` : ""}</span>`).join("")}</span>
-        <span><b>${esc(t.mem[0])}</b> with ${esc(mxBuffL(M.buffs[t.bi].n))}${F.good.length ? ` <span class="mx-c good">${esc(F.good[0])}</span>` : ""}${F.bad.length ? ` <span class="mx-c bad">${esc(F.bad[0])}</span>` : ""}</span></li>`).join("")}</ol>` : `<p class="note" style="margin:0">Every team is marked used.</p>`}</div>`;
-  }
-  box2.innerHTML = `<div class="panel-head"><h2 class="hq">Your lineup${qi("The teams you can field this phase, in a suggested order. No resonator is in two teams, except the 2-Vigor ones.\n\nEach team uses the buff game8 recommends for it, and resonators come from game8's teams for that buff (then the teams on each character's guide).\n\nThe order is a guess: whoever suits the boss that's likely up goes next. Strength comes from game8's ratings, how good your builds are and this phase's boosts.\n\nAfter a run, type each team's points: those replace the guess and make the rest more accurate.")}</h2>
-      <div class="tm-tools">${S.used.length || S.at >= 0 ? `<button type="button" class="btn-sm" data-mxnew>New run</button>` : ""}</div></div>
-    ${next}
-    ${T.length ? `<div class="mx-ts">${T.map(teamHtml).join("")}</div>` : `<p class="note" style="margin:0">None of the recommended teams can be made from your resonators yet.</p>`}`;
+  // ---- this run
+  const ownL = [...P.own.keys()].map(k => [k, P.nm(k)]).sort((a, b) => a[1].localeCompare(b[1]));
+  const picHtml = k => { const n = P.nm(k), pic = resPic(n); return `<span class="mx-rp"><span class="tm-pic">${pic ? `<img src="${esc(pic)}" alt="">` : ""}</span><span>${esc(n)}</span></span>`; };
+  const runTot = S.run.reduce((a, r) => a + (+r.pts || 0), 0);
+  const runRow = (r, i) => `<div class="mx-rr"><span class="mx-no">${i + 1}</span><span class="mx-rms">${arr(r.k).map(picHtml).join("")}</span>
+      <input class="inp mx-pi" type="text" inputmode="numeric" placeholder="Points" value="${r.pts > 0 ? r.pts : ""}" data-mxrp="${i}" aria-label="Points this team scored">
+      <button type="button" class="mx-rx" data-mxrm="${i}" aria-label="Remove this team from the run" data-tip="Remove"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>`;
+  const logHtml = () => {
+    // only characters with Vigor left, and each one once
+    const L = ownL.filter(([k]) => (P.avail.get(mxU(k)) || 0) > 0);
+    const slot = j => csel(`data-mxpk="${j}" aria-label="Character ${j + 1}"`, [["", "Pick a character"], ...L.filter(([k]) => k === mxLog.m[j] || !mxLog.m.some(x => x && mxU(x) === mxU(k)))], mxLog.m[j], { search: true, icon: k => k ? resPic(P.nm(k)) : "" });
+    const ok = mxLog.m.every(Boolean);
+    return `<div class="mx-lg">${[0, 1, 2].map(slot).join("")}
+      <input class="inp mx-pi" type="text" inputmode="numeric" placeholder="Points" value="${esc(mxLog.pts || "")}" data-mxlogp aria-label="Points this team scored">
+      <button type="button" class="btn-pri" data-mxlogok${ok ? "" : " disabled"}>Add</button><button type="button" class="btn-sm" data-mxlogx>Cancel</button></div>`;
+  };
+  const N3 = M.bosses.length * 3, reachL = [["", "Not set"], ...Array.from({ length: N3 }, (_, i) => [String(i), mxBossName(M, i)])];
+  const runHtml = `<div class="mx-run">
+    <div class="mx-rh"><h3 class="hq">This run${qi("The teams you've sent in this run, whether they're from the lineup below or your own. Their characters are used up, so the lineup and the boss panel only suggest what you have left.\n\nType each team's points when it's done: they're kept for that trio of characters, and they make every guess more accurate.\n\nNew run clears this list. Points stay.")}</h3>
+      ${runTot ? `<span class="mx-tot">Total <b>${fmt(runTot)}</b></span>` : ""}
+      <span class="mx-reach"><span>Furthest you get${qi("The furthest boss you usually reach in a run. Everyone gets a different distance out of the same teams, so the lineup's Fights are spread to end there.")}</span>${csel('data-mxreach aria-label="Furthest boss you get to"', reachL, S.reach >= 0 ? String(S.reach) : "", { search: true })}</span>
+      <span class="mx-rbt">${mxLog ? "" : `<button type="button" class="btn-sm" data-mxlog>Log a team</button>`}${S.run.length || S.at >= 0 ? `<button type="button" class="btn-sm" data-mxnew>New run</button>` : ""}</span></div>
+    ${mxLog ? logHtml() : ""}
+    ${S.run.length ? `<div class="mx-rl">${S.run.map(runRow).join("")}</div>` : ""}
+  </div>`;
+  box2.innerHTML = `${runHtml}<div class="panel-head mx-lh"><h2 class="hq">Your lineup${qi("The teams you can still field this run, in a suggested order. No resonator is in two teams, except the 2-Vigor ones.\n\nEach team uses the buff game8 recommends for it, and resonators come from game8's teams for that buff (then the teams on each character's guide).\n\nThe order is a guess: whoever suits the boss that's likely up goes next. Strength comes from game8's ratings, how good your builds are and this phase's boosts, and your logged points once you have some.\n\nMark used puts a team in This run.\n\nFights: the bosses each team will likely face, in order. A green ring means it's good against that boss, red means it should stay away from it. R2 is the second round.")}</h2></div>
+    ${T.length ? `<div class="mx-ts">${T.map(teamHtml).join("")}</div>` : `<p class="note" style="margin:0">${S.run.length ? "No full team left from the characters you have." : "None of the recommended teams can be made from your resonators yet."}</p>`}`;
   playMotion(box1, mE1); playMotion(box2, mE2);
   const sig = M.ver + "|" + T.map(t => t.key).join(",");
   if (box2.dataset.sig !== sig) { box2.dataset.sig = sig; popIn(document.querySelectorAll("#view-matrix .mx-boss, #view-matrix .mx-t")); }
 }
 $("view-matrix").addEventListener("click", e => {
   const b = e.target.closest("[data-mxat]");
-  if (b && !e.target.closest(".qi")) { const S = mxS(), i = +b.dataset.mxat; S.at = S.at === i ? -1 : i; mxSave(); renderMatrix(); return; }
+  if (b && !e.target.closest(".qi")) { const S = mxS(), i = +b.dataset.mxat; if (S.at === i) { S.at = -1; mxAuto = i; } else S.at = i;
+    mxSave(); renderMatrix();
+    if (matchMedia("(max-width:760px)").matches && $("mxDet")) $("mxDet").scrollIntoView({ block: "start", behavior: REDUCED ? "auto" : "smooth" });
+    return; }
   const u = e.target.closest("[data-mxused]");
-  if (u) { const S = mxS(), k = u.dataset.mxused; S.used = S.used.includes(k) ? S.used.filter(x => x !== k) : S.used.concat(k); mxSave(); renderMatrix(); return; }
-  if (e.target.closest("[data-mxnew]")) { const S = mxS(); S.used = []; S.at = -1; mxSave(); renderMatrix(); }
+  if (u) { const S = mxS(), k = u.dataset.mxused; S.run.push({ k: k.split("+"), pts: 0 }); mxSave(); renderMatrix(); return; }
+  const rm = e.target.closest("[data-mxrm]");
+  if (rm) { const S = mxS(); S.run.splice(+rm.dataset.mxrm, 1); mxSave(); renderMatrix(); return; }
+  if (e.target.closest("[data-mxlog]")) { mxLog = { m: ["", "", ""], pts: "" }; renderMatrix(); const b = document.querySelector("#mxTeams [data-mxpk] .dd-btn"); if (b) b.focus(); return; }
+  if (e.target.closest("[data-mxlogx]")) { mxLog = null; renderMatrix(); return; }
+  if (e.target.closest("[data-mxlogok]") && mxLog && mxLog.m.every(Boolean)) {
+    const S = mxS(), v = parseInt(String(mxLog.pts).replace(/[^\d]/g, ""), 10) || 0;
+    S.run.push({ k: mxLog.m.slice(), pts: v }); if (v > 0) S.sc[mxKey(mxLog.m)] = v;
+    mxLog = null; mxSave(); renderMatrix(); return;
+  }
+  if (e.target.closest("[data-mxnew]")) { const S = mxS(); S.run = []; S.at = -1; mxLog = null; mxSave(); renderMatrix(); }
 });
 $("view-matrix").addEventListener("change", e => {
-  const i = e.target.closest("[data-mxsc]"); if (!i) return;
-  const S = mxS(), v = parseInt(String(i.value).replace(/[^\d]/g, ""), 10);
-  if (v > 0) S.sc[i.dataset.mxsc] = v; else delete S.sc[i.dataset.mxsc];
+  const S = mxS(), t = e.target;
+  const pk = t.closest("[data-mxpk]"); if (pk && mxLog) { mxLog.m[+pk.dataset.mxpk] = pk.dataset.v || ""; renderMatrix(); return; }
+  if (t.closest("[data-mxlogp]")) return;
+  const re = t.closest("[data-mxreach]"); if (re) { const v = re.dataset.v; if (v === "") delete S.reach; else S.reach = +v; mxSave(); renderMatrix(); return; }
+  const rp = t.closest("[data-mxrp]"); if (!rp) return;
+  const r = S.run[+rp.dataset.mxrp]; if (!r) return;
+  const v = parseInt(String(rp.value).replace(/[^\d]/g, ""), 10) || 0, k = mxKey(arr(r.k));
+  r.pts = v; if (v > 0) S.sc[k] = v; else if (!S.run.some(x => x !== r && mxKey(arr(x.k)) === k && x.pts > 0)) delete S.sc[k];
   mxSave(); renderMatrix();
 });
+$("view-matrix").addEventListener("input", e => { if (e.target.matches("[data-mxlogp]") && mxLog) mxLog.pts = e.target.value; });
 $("view-matrix").addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-mxat]")) { e.preventDefault(); e.target.click(); } });
 
 // ================================================================== recommendations (Build page)
@@ -10869,8 +11234,7 @@ function openEchoPicker(i, inBag) {
   $("epFind").value = "";
   $("epSetBox").innerHTML = csel('id="epSet"', recFirst([["", "All Sonatas"], ...SONATAS.map(([n]) => [n, n])], REC), ep.set, { search: true, icon: setIconSrc, rec: REC });
   renderEchoPicker();
-  $("epModal").classList.remove("closing");
-  $("epModal").hidden = false; document.body.classList.add("noscroll");
+  modalOpen("epModal");
   popIn($("epBody").querySelectorAll(".ep-tile"), $("epBody"));
   setTimeout(() => $("epFind").focus(), 0);
 }
@@ -10893,10 +11257,7 @@ function closeEchoPicker() {   // fades and shrinks out before it's hidden
     ep.fresh = false;
     if (bagBlank(BAG[ep.slot])) { BAG.splice(ep.slot, 1); bagSave(); renderBag(); }
   }
-  document.body.classList.remove("noscroll");
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing");
-  setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
+  modalClose("epModal");
 }
 function pickEcho(name) {
   if (ep.bag) { bagPick(name); return; }
@@ -10925,7 +11286,7 @@ $("epModal").addEventListener("click", e => {
 });
 $("epModal").addEventListener("change", e => { if (e.target.id === "epSet") { ep.set = e.target.value; renderEchoPicker(); popIn($("epBody").querySelectorAll(".ep-tile"), $("epBody")); } });
 $("epFind").addEventListener("input", e => { ep.q = e.target.value; renderEchoPicker(); });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("epModal").hidden && !document.querySelector("#epModal .dd.open")) closeEchoPicker(); });
+modalEsc("epModal", closeEchoPicker);
 // the worked-out stats, shown in grey in the Stats fields
 function buildCalc() { const I = buildInfo(); return calcStats(I.name, bld.b, I.wr, I.el); }
 function statHints() {
@@ -11497,7 +11858,7 @@ function homeNow(C) {
         <span class="hn-pity"><b>${pity}<small>/${HARD5}</small></b><span>5${STAR} pity</span></span></span></a>`;
   };
   const cls = C.chance >= .9 ? "t-good" : C.chance >= .5 ? "t-mid" : "t-bad";
-  const what = goalLabel(C.W, C.goal) + (C.W ? " featured weapon" : C.goal > 1 ? " featured resonator" : "");
+  const what = goalLabel(C.W, C.goal) + (C.W ? " featured weapon" : C.goal > 1 ? " featured resonator" : "") + (C.wGoal ? " + R" + C.wGoal + " weapon" : "");
   const subPic = ((DATA && DATA.items) || {}).sub;
   // the Lunite Subscription: days left out of 30, and when it ends or renews; opens the Inventory, where it's set
   const sL = C.subLeft, sDay = plan.subEnd ? new Date(plan.subEnd).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "";
@@ -12389,7 +12750,7 @@ function srOpen(L, k) {
   const A = L.filter(r => r.q === 5 && (r.w ? ART[r.n] : artsOf(r.n).sp || bigArt(r.n).src));
   if (!A.length || !simShowOn()) return false;
   sr.L = A; sr.i = 0; sr.k = k;
-  const m = $("srModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  const m = modalOpen("srModal");
   srShow(); m.focus({ preventScroll: true });
   return true;
 }
@@ -12405,10 +12766,8 @@ function srShow() {
 function srNext(all) {
   const m = $("srModal"); if (m.hidden || m.classList.contains("closing") || Date.now() - sr.t < 350) return;   // a double click on Convene doesn't skip it
   if (!all && sr.i < sr.L.length - 1) { sr.i++; srShow(); return; }
-  document.body.classList.remove("noscroll");
   if ($("simStage")) { const y = scrollY; renderConv(false, true); window.scrollTo({ top: y, behavior: "instant" }); const b = $("exBody").querySelector(`[data-sp="${sr.k}"]`); if (b) b.focus({ preventScroll: true }); }
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
+  modalClose("srModal");
 }
 $("srModal").addEventListener("click", () => srNext());
 document.addEventListener("keydown", e => {
@@ -12416,7 +12775,7 @@ document.addEventListener("keydown", e => {
   if (["Escape", "Enter", " ", "ArrowRight"].includes(e.key)) { if (!e.repeat) srNext(e.key === "Escape"); } else if (e.key !== "Tab") return;
   e.preventDefault(); e.stopImmediatePropagation();
 }, true);
-window.addEventListener("hashchange", () => { if (!$("srModal").hidden) { $("srModal").hidden = true; document.body.classList.remove("noscroll"); } });
+window.addEventListener("hashchange", () => modalClose("srModal"));
 function simReset() {
   const p = sim.from === "mine" ? pools.find(x => x.type === sim.b) : null;
   Object.assign(sim, { pity: p ? Math.min(HARD5 - 1, p.p5) : 0, p4: p ? Math.min(9, p.p4) : 0, guar: !!(p && sim.b === FEATURED_RES && p.guaranteed), n: 0, f5: 0, fw: 0, f4: 0, res: [], hist: [], dbl: 0, tens: 0, multi5: 0 });
@@ -12896,15 +13255,10 @@ function qsRender() {
 function qsOpen() {
   const m = $("qsModal"); if (!m.hidden) return;
   qs.q = ""; qs.i = 0; qs.all = null; $("qsInp").value = "";
-  m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  modalOpen("qsModal");
   qsRender(); setTimeout(() => $("qsInp").focus(), 0);
 }
-function qsClose() {
-  const m = $("qsModal"); if (m.hidden || m.classList.contains("closing")) return;
-  document.body.classList.remove("noscroll");
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 160);
-}
+function qsClose() { modalClose("qsModal"); }
 function qsGo(i) {
   const x = qs.list[i]; if (!x) return;
   const key = x.k + ":" + x.t, R = qsRecent().filter(t => t !== key); R.unshift(key);
@@ -12930,7 +13284,6 @@ document.addEventListener("keydown", e => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName) || (document.activeElement && document.activeElement.isContentEditable);
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") { e.preventDefault(); if ($("qsModal").hidden) qsOpen(); else qsClose(); }
   else if (e.key === "/" && !typing && $("qsModal").hidden && $("cfModal").hidden) { e.preventDefault(); qsOpen(); }
-  else if (e.key === "Escape" && !$("qsModal").hidden) { e.stopImmediatePropagation(); qsClose(); }
 }, true);
 
 // ================================================================== What's new: shown once after an update, and from the footer or quick search
@@ -13092,16 +13445,11 @@ function wnOpen(n = 1) {
   $("wnHead").innerHTML = `What's new${n > 1 ? "" : ` <span class="wn-v">${esc(W.v)}</span>`}`;
   $("wnBody").innerHTML = `<div id="wnAll">${wnHtml(n)}</div>
     <div class="wn-foot">${n < WHATS_NEW.length ? `<button class="btn-sm" type="button" data-wnall="${n}">Earlier versions</button>` : ""}<button class="btn-pri" type="button" data-close>Got it</button></div>`;
-  const m = $("wnModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  const m = modalOpen("wnModal");
   store.set("wuwa.seenVer", W.v);
   setTimeout(() => { const b = m.querySelector(".wn-foot .btn-pri"); if (b) b.focus({ preventScroll: true }); }, 0);
 }
-function wnClose() {
-  const m = $("wnModal"); if (m.hidden || m.classList.contains("closing")) return;
-  document.body.classList.remove("noscroll");
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
-}
+function wnClose() { modalClose("wnModal"); }
 $("wnModal").addEventListener("click", e => {
   const al = e.target.closest("[data-wnall]");
   if (al) {   // the rest of the list, from where the shown part ended
@@ -13113,7 +13461,6 @@ $("wnModal").addEventListener("click", e => {
   if (bg) { e.preventDefault(); wnClose(); openProfiles(); $("stBg").scrollIntoView({ block: "center" }); return; }
   if (e.target === $("wnModal") || e.target.closest("[data-close]") || e.target.closest("a.wn-it")) wnClose();
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("wnModal").hidden) wnClose(); });
 document.addEventListener("click", e => { if (e.target.closest("[data-wn]")) { e.preventDefault(); wnOpen(); } });
 // once per version, a moment after the page opens, with everything since the version you last saw (ten at most); someone opening the app for the first time sees the welcome instead
 setTimeout(() => {
@@ -13257,16 +13604,14 @@ function eiOpen(files, from) {
   if (fresh && from === "build" && bld.key) { ei.dest = "build"; ei.key = bld.key; ei.slot = bld.slot || 0; }
   else if (fresh && from === "bag") ei.dest = "bag";
   if (files && files.length) eiAdd(files);
-  if (m.hidden) { m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll"); }
+  if (m.hidden) modalOpen("eiModal");
   eiRender();
 }
 function eiClose() {
-  const m = $("eiModal"); if (m.hidden || m.classList.contains("closing")) return;
-  document.body.classList.remove("noscroll");
+  if (!modalClose("eiModal")) return;
   ei.list.forEach(x => URL.revokeObjectURL(x.url)); ei.list = []; ei.i = 0; ei.big = false;
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
 }
+modalEsc("eiModal", eiClose);
 // where the next picture goes: the Bag, or the build's next slot nobody in the queue has taken yet
 function eiTarget() {
   if (ei.dest !== "build" || !ei.key) return { dest: "bag", key: "", slot: 0 };
@@ -13414,9 +13759,8 @@ $("eiBody").addEventListener("change", e => { if (e.target.id === "eiFile") { ei
 $("eiModal").addEventListener("click", e => { if (e.target === $("eiModal") || e.target.closest("[data-close]")) eiClose(); });
 document.addEventListener("keydown", e => {
   if ($("eiModal").hidden || document.querySelector(".dd.open")) return;
-  if (e.key === "Escape") eiClose();
   // Enter saves the one on screen (when no button or box has the keyboard)
-  else if (e.key === "Enter" && !(e.target.closest && e.target.closest("button, input, textarea, .dd")) && eiReady(ei.list[ei.i])) { e.preventDefault(); eiSave(); }
+  if (e.key === "Enter" && !(e.target.closest && e.target.closest("button, input, textarea, .dd")) && eiReady(ei.list[ei.i])) { e.preventDefault(); eiSave(); }
 });
 document.addEventListener("click", e => { const b = e.target.closest("[data-eiopen]"); if (b) { e.preventDefault(); eiOpen(null, b.dataset.eiopen); } });
 // Ctrl+V with a picture anywhere (not while typing in a box), or dropping picture files on the page
@@ -13646,15 +13990,10 @@ function vsOpen(key) {
   if ((S[vs.a] || []).length) { vs.b = vs.a; vs.sb = S[vs.a].length - 1; }
   else { vs.b = K.find(k => k !== vs.a) || vs.a; vs.sb = -1; }
   const m = $("vsModal");
-  if (m.hidden) { m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll"); }
+  if (m.hidden) modalOpen("vsModal");
   vsRender(true);
 }
-function vsClose() {
-  const m = $("vsModal"); if (m.hidden || m.classList.contains("closing")) return;
-  document.body.classList.remove("noscroll");
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
-}
+function vsClose() { modalClose("vsModal"); }
 function vsRender(fresh) {
   const box = $("vsBody"), mo = fresh ? null : snapMotion(box);
   const K = vsKeys(); [vs.a, vs.b].forEach(k => { if (k && BUILDS[k] && !K.includes(k)) K.push(k); });
@@ -13730,7 +14069,6 @@ $("vsModal").addEventListener("change", e => {
   if (t.dataset.vs) { if (t.dataset.vs === "a") { vs.a = t.value; vs.sa = -1; } else { vs.b = t.value; vs.sb = -1; } vsRender(); }
   else if (t.dataset.vss) { if (t.dataset.vss === "a") vs.sa = +t.value; else vs.sb = +t.value; vsRender(); }
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("vsModal").hidden && !document.querySelector(".dd.open")) vsClose(); });
 $("bdVs").addEventListener("click", () => vsOpen(bld.key));
 const VIEWS = ["home", "tracker", "planner", "collection", "echoes", "leaderboard", "teams", "matrix", "extras", "build"];
 function renderView() {
@@ -14146,18 +14484,13 @@ function confirmBox({ title, text, ok, type }) {
   confirmBox.type = type ? String(type).toLowerCase() : "";
   $("cfType").hidden = !type; $("cfTypeIn").value = ""; $("cfOk").disabled = !!type;
   if (type) $("cfTypeL").innerHTML = `Type <b>${esc(type)}</b> to confirm`;
-  m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  modalOpen("cfModal");
   setTimeout(() => (type ? $("cfTypeIn") : m.querySelector('.cf-btns [data-cf="0"]')).focus(), 0);   // Cancel has focus, so Enter can't clear by accident
   return new Promise(res => { confirmBox.done = res; });
 }
 function confirmEnd(yes) {
-  const m = $("cfModal");
-  if (m.hidden || m.classList.contains("closing")) return;
-  document.body.classList.remove("noscroll");
+  if (!modalClose("cfModal")) return;
   const res = confirmBox.done; confirmBox.done = null; if (res) res(yes);
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing");
-  setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
 }
 $("cfTypeIn").addEventListener("input", e => { $("cfOk").disabled = e.target.value.trim().toLowerCase() !== confirmBox.type; });
 $("cfTypeIn").addEventListener("keydown", e => { if (e.key === "Enter" && !$("cfOk").disabled) { e.preventDefault(); confirmEnd(true); } });
@@ -14165,7 +14498,7 @@ $("cfModal").addEventListener("click", e => {
   const b = e.target.closest("[data-cf]");
   if (b) confirmEnd(b.dataset.cf === "1"); else if (e.target === $("cfModal")) confirmEnd(false);
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("cfModal").hidden) { e.stopImmediatePropagation(); confirmEnd(false); } }, true);
+modalEsc("cfModal", () => confirmEnd(false));
 // Coming next: what's announced (the official notice) and teased for one version
 function openUpcoming(v) {
   const L = upcomingItems().filter(x => x.ver === v), big = L.filter(x => x.kind !== "tease" && x.res.length), tz = L.filter(x => x.kind === "tease");
@@ -14188,7 +14521,7 @@ function openUpcoming(v) {
   $("upBody").innerHTML = `<p class="up-when">${st ? `Version starts <b>${esc(upDay(st))}</b>${srvToMs(st + " 00:00") > Date.now() ? DOT + upIn(st) : ""}` : "Release dates not out yet"}</p>
     ${big.length ? `<div class="ux-l">${big.map(x => x.res.map((n, k) => panel(x, n, k)).join("")).join("")}</div>` : ""}
     ${tz.map(x => `<div class="up-grid">${x.res.map(n => tile(x, n)).join("")}</div>`).join("")}`;
-  const m = $("upModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  const m = modalOpen("upModal");
   popIn(m.querySelectorAll(".up-card, .ux"));
 }
 // ---- the art viewer: a poster or splash art, as large as the window allows. Left and right go through everyone
@@ -14212,16 +14545,14 @@ const nameListFix = n => { const g = Object.keys(KITS).find(x => nameKey(x) === 
 function gvOpen(n, k, from) {
   if (!gvOk(n)) return;
   gv.n = n; gv.k = k || "po"; gv.from = from || null;
-  const m = $("gvModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  modalOpen("gvModal");
   gvShow(0); $("gvX").focus({ preventScroll: true });
 }
 function gvGo(d) { const L = gvList(), i = L.findIndex(x => nameKey(x.name) === nameKey(gv.n)); gv.n = L[(i + d + L.length) % L.length].name; gvShow(d); }
 function gvClose() {
   const m = $("gvModal"); if (m.hidden || m.classList.contains("closing")) return;
-  if (!document.querySelector(".modal:not([hidden]):not(#gvModal)")) document.body.classList.remove("noscroll");
   if (gv.from && gv.from.isConnected) gv.from.focus({ preventScroll: true });
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
+  modalClose("gvModal");
 }
 document.addEventListener("click", e => { const g = e.target.closest("[data-gv]"); if (g) { e.preventDefault(); gvOpen(g.dataset.gv, g.dataset.gvk, g); } });
 $("gvModal").addEventListener("click", e => {
@@ -14240,16 +14571,8 @@ document.addEventListener("keydown", e => {
     e.preventDefault(); e.stopImmediatePropagation(); if (f.length) f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
   }
 }, true);
-function closeUpcoming() {
-  const m = $("upModal");
-  if (m.hidden || m.classList.contains("closing")) return;
-  document.body.classList.remove("noscroll");
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing");
-  setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
-}
+function closeUpcoming() { modalClose("upModal"); }
 document.addEventListener("click", e => { const u = e.target.closest("[data-up]"); if (u) openUpcoming(u.dataset.up); });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("upModal").hidden) closeUpcoming(); });
 // the echo cards act as buttons from the keyboard too
 document.addEventListener("keydown", e => { const c = (e.key === "Enter" || e.key === " ") && e.target.closest && e.target.closest("[data-eedit]"); if (c) { e.preventDefault(); c.click(); } });
 $("upModal").addEventListener("click", e => { if (e.target === $("upModal") || e.target.closest("[data-close]")) closeUpcoming(); });
@@ -14516,22 +14839,17 @@ function renderOl() {
   renderOl.view = view;
 }
 function openOl() {
-  const m = $("olModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  modalOpen("olModal");
   olSay(""); ol.view = ""; ol.form = null; ol.from = ""; ol.ftab = "";
   olFbWant("all");   // shared-build counts on the friends list
   renderOl.view = ""; renderOl();
   if (ol.s) olRefresh(true);
 }
 function closeOl() {
-  const m = $("olModal");
-  if (m.hidden || m.classList.contains("closing")) return;
+  if (!modalClose("olModal")) return;
   ol.from = ""; pfOlRedraw();
-  document.body.classList.remove("noscroll");
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing");
-  setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
 }
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("olModal").hidden && $("cfModal").hidden && !document.querySelector("#olModal .dd.open")) closeOl(); });
+modalEsc("olModal", closeOl);
 // the friend menu opens upward when the card it is in would cut it off below (the last friend in the list)
 function frMenuFit(w) {
   w.classList.remove("up");
@@ -14866,17 +15184,12 @@ function pcRedraw() { if (!$("pcModal").hidden && !pc.edit) renderPc(); }
 function openPc(id) {
   if (!id) return;
   pc.id = id; pc.edit = false; pc.f = null; pc.bgTab = "";
-  const m = $("pcModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  modalOpen("pcModal");
   renderPc(true);
   if (!(ol.me && id === ol.me.id)) olFbWant("all");   // their builds, for the top builds and echoes
   olLoadCards().then(pcRedraw);
 }
-function closePc() {
-  const m = $("pcModal"); if (m.hidden || m.classList.contains("closing")) return;
-  if ($("olModal").hidden) document.body.classList.remove("noscroll");
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
-}
+function closePc() { modalClose("pcModal"); }
 async function pcSave() {
   const f = pc.f, row = { owner: ol.me.id, namecard: f.namecard ? +f.namecard : null, title: f.title ? +f.title : null,
     favs: f.favs.filter(Boolean).slice(0, 3), bday: /^\d\d-\d\d$/.test(f.bday || "") ? f.bday : null, uid: f.uid && /^\d{6,12}$/.test(pcUidNow()) ? pcUidNow() : null };
@@ -14914,7 +15227,6 @@ $("pcModal").addEventListener("change", e => {
   if (k === "bm") { const max = v ? new Date(2024, +v, 0).getDate() : 31; pc.f.bday = v ? v + "-" + (d && +d <= max ? d : "01") : ""; renderPc(); }
   if (k === "bd") pc.f.bday = (m || "01") + "-" + v;
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("pcModal").hidden && $("gvModal").hidden && !document.querySelector("#pcModal .dd.open")) { e.stopImmediatePropagation(); closePc(); } }, true);
 // a friend's name or picture anywhere (Friends list, Leaderboard) opens their card
 document.addEventListener("click", e => {
   const t = e.target.closest("[data-pcid]"); if (!t || !ol.me) return;
@@ -14968,7 +15280,7 @@ function lbGo(e, render, box, sel) {
 function openProfiles() {
   st.tab = "profile"; st.d = null; st.err = ""; st.th0 = stTheme(); st.bg0 = bgVal(); st.avOpen = false;
   renderProfiles();
-  const m = $("pfModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  modalOpen("pfModal");
 }
 function closeProfiles() {
   const m = $("pfModal");
@@ -14976,14 +15288,10 @@ function closeProfiles() {
   if (st.th0 && stTheme() !== st.th0 && window.themePick) themePick(st.th0);   // not saved: the theme goes back
   if (st.bg0 && bgVal() !== st.bg0) { [hbg.k, hbg.w] = st.bg0.split("|"); pageBg(); }   // and the background
   st.d = null;
-  document.body.classList.remove("noscroll");
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing");
-  setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
+  modalClose("pfModal");
 }
 document.addEventListener("click", e => { if (e.target.closest("[data-pf-open]")) openProfiles(); });
-document.addEventListener("keydown", e => {
-  if (e.key !== "Escape" || $("pfModal").hidden || !$("olModal").hidden || !$("cfModal").hidden) return;
+modalEsc("pfModal", () => {
   if (st.avOpen) { stAvToggle(false); const b = document.querySelector("[data-st-av]"); if (b) b.focus(); return; }   // the avatar list closes first
   closeProfiles();
 });
@@ -15057,6 +15365,7 @@ $("pfModal").addEventListener("input", e => {
 function setData(d) {
   if (upd.on && d && d.app && d.app.version && d.app.version !== upd.from) { sessionStorage.removeItem("wuwa.upd"); location.reload(); return; }   // the new version is in
   DATA = d;
+  officialTimes(); kitsFill();
   try { ecTabIc(); const ni = document.querySelector(".nav .nav-ei"); if (ni && DATA.echoIc && !ni.querySelector(".ic-echo")) ni.innerHTML = ECHO_I(); gtabsSync(); } catch (e) { }
   if (profOnData()) return;   // switching to the account that was just fetched
   computePools();

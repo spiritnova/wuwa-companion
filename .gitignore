@@ -2,3 +2,7 @@
 wuwa-data/
 # local backups of the script
 *.bak-*.ps1
+# developer tools (npm install)
+node_modules/
+# page check results
+tools/check-out/

@@ -68,15 +68,10 @@ function qsRender() {
 function qsOpen() {
   const m = $("qsModal"); if (!m.hidden) return;
   qs.q = ""; qs.i = 0; qs.all = null; $("qsInp").value = "";
-  m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  modalOpen("qsModal");
   qsRender(); setTimeout(() => $("qsInp").focus(), 0);
 }
-function qsClose() {
-  const m = $("qsModal"); if (m.hidden || m.classList.contains("closing")) return;
-  document.body.classList.remove("noscroll");
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 160);
-}
+function qsClose() { modalClose("qsModal"); }
 function qsGo(i) {
   const x = qs.list[i]; if (!x) return;
   const key = x.k + ":" + x.t, R = qsRecent().filter(t => t !== key); R.unshift(key);
@@ -102,6 +97,5 @@ document.addEventListener("keydown", e => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName) || (document.activeElement && document.activeElement.isContentEditable);
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") { e.preventDefault(); if ($("qsModal").hidden) qsOpen(); else qsClose(); }
   else if (e.key === "/" && !typing && $("qsModal").hidden && $("cfModal").hidden) { e.preventDefault(); qsOpen(); }
-  else if (e.key === "Escape" && !$("qsModal").hidden) { e.stopImmediatePropagation(); qsClose(); }
 }, true);
 

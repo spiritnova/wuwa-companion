@@ -1,0 +1,12 @@
+{
+  "name": "wuwa-companion",
+  "private": true,
+  "description": "Developer tools only: the app itself needs no Node.js.",
+  "scripts": {
+    "build": "node tools/build.js",
+    "check": "node tools/build.js --check && node tools/check-pages.js"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}

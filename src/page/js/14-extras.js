@@ -193,7 +193,7 @@ function srOpen(L, k) {
   const A = L.filter(r => r.q === 5 && (r.w ? ART[r.n] : artsOf(r.n).sp || bigArt(r.n).src));
   if (!A.length || !simShowOn()) return false;
   sr.L = A; sr.i = 0; sr.k = k;
-  const m = $("srModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  const m = modalOpen("srModal");
   srShow(); m.focus({ preventScroll: true });
   return true;
 }
@@ -209,10 +209,8 @@ function srShow() {
 function srNext(all) {
   const m = $("srModal"); if (m.hidden || m.classList.contains("closing") || Date.now() - sr.t < 350) return;   // a double click on Convene doesn't skip it
   if (!all && sr.i < sr.L.length - 1) { sr.i++; srShow(); return; }
-  document.body.classList.remove("noscroll");
   if ($("simStage")) { const y = scrollY; renderConv(false, true); window.scrollTo({ top: y, behavior: "instant" }); const b = $("exBody").querySelector(`[data-sp="${sr.k}"]`); if (b) b.focus({ preventScroll: true }); }
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
+  modalClose("srModal");
 }
 $("srModal").addEventListener("click", () => srNext());
 document.addEventListener("keydown", e => {
@@ -220,7 +218,7 @@ document.addEventListener("keydown", e => {
   if (["Escape", "Enter", " ", "ArrowRight"].includes(e.key)) { if (!e.repeat) srNext(e.key === "Escape"); } else if (e.key !== "Tab") return;
   e.preventDefault(); e.stopImmediatePropagation();
 }, true);
-window.addEventListener("hashchange", () => { if (!$("srModal").hidden) { $("srModal").hidden = true; document.body.classList.remove("noscroll"); } });
+window.addEventListener("hashchange", () => modalClose("srModal"));
 function simReset() {
   const p = sim.from === "mine" ? pools.find(x => x.type === sim.b) : null;
   Object.assign(sim, { pity: p ? Math.min(HARD5 - 1, p.p5) : 0, p4: p ? Math.min(9, p.p4) : 0, guar: !!(p && sim.b === FEATURED_RES && p.guaranteed), n: 0, f5: 0, fw: 0, f4: 0, res: [], hist: [], dbl: 0, tens: 0, multi5: 0 });

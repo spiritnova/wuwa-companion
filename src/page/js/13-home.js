@@ -50,7 +50,7 @@ function homeNow(C) {
         <span class="hn-pity"><b>${pity}<small>/${HARD5}</small></b><span>5${STAR} pity</span></span></span></a>`;
   };
   const cls = C.chance >= .9 ? "t-good" : C.chance >= .5 ? "t-mid" : "t-bad";
-  const what = goalLabel(C.W, C.goal) + (C.W ? " featured weapon" : C.goal > 1 ? " featured resonator" : "");
+  const what = goalLabel(C.W, C.goal) + (C.W ? " featured weapon" : C.goal > 1 ? " featured resonator" : "") + (C.wGoal ? " + R" + C.wGoal + " weapon" : "");
   const subPic = ((DATA && DATA.items) || {}).sub;
   // the Lunite Subscription: days left out of 30, and when it ends or renews; opens the Inventory, where it's set
   const sL = C.subLeft, sDay = plan.subEnd ? new Date(plan.subEnd).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "";

@@ -1,3 +1,5 @@
   /* ---------- pages (Tracker / Planner / Collection / Echoes) */
+  /* the Planner's title can be long ("Featured 5* + R1 signature weapon"): it wraps rather than being cut off */
+  #plTitle{display:block;white-space:normal;overflow:visible} #plTitle .qi{display:inline-flex;vertical-align:2px}
   .view{display:none}
   .view.on{display:block}

@@ -152,7 +152,8 @@ playMotion($("chips"), mChips);
   $("srv").addEventListener("change", e => { saved = e.target.value; store.set("wuwa.server", saved); tick(); if (pools.length) { renderBanners(); renderView(); } });
   const pad = n => String(n).padStart(2, "0");
   function tick() {
-    srvHours = Math.trunc(parseFloat(saved));
+    const hNow = Math.trunc(parseFloat(saved));
+    if (hNow !== srvHours) { srvHours = hNow; officialTimes(); }
     const off = srvHours * 36e5;
     const now = Date.now(), srv = new Date(now + off);          // "server wall clock" in UTC fields
     const day = Date.UTC(srv.getUTCFullYear(), srv.getUTCMonth(), srv.getUTCDate(), 4) - off;

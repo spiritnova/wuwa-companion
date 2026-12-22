@@ -66,7 +66,7 @@ function renderPlHave(W, subLeft, subAst) {
   const subTip = plan.subEnd ? (plan.renew && subLeft ? "Renews " : subLeft ? "Ends " : "Ended ") + new Date(plan.subEnd).toLocaleDateString("en-US", { month: "short", day: "numeric" }) + (subAst ? DOT + "+" + fmt(subAst) + " Astrites while you save" : "") : "";
   $("plHave").innerHTML = `<div class="pl-hv-head"><h3 class="hq">What you have${qi("From your Inventory (a tab in Collection). Edit it there or here: the Planner always uses what's in it.")}</h3>
       <button class="btn-sm" type="button" data-inv>Edit inventory</button></div>
-    <div class="pl-hv-row"><span class="pl-hv now" data-tip="${esc(pullsNowTip(W ? 2 : 1))}"><i class="it" data-ico="${W ? "ft" : "rt"}"></i><b>${fmt(pullsNow(W ? 2 : 1).n)}</b><span>pulls now</span></span>${chip("ast", fmt(Math.max(0, num(plan.ast))), "Astrites")}${chip("lun", fmt(Math.max(0, num(plan.lun))), "Lunite")}${chip(W ? "ft" : "rt", fmt(Math.max(0, num(plan[tideKey()]))), W ? "Forging Tides" : "Radiant Tides")}${chip("ag", ag == null ? "-" : fmt(ag), "Afterglow")}${chip("osc", osc == null ? "-" : fmt(osc), "Oscillated")}${plan.subEnd ? `<span class="pl-hv" data-tip="${esc(subTip)}">${((DATA && DATA.items) || {}).sub ? `<i class="it" data-ico="sub"></i>` : hmSvg(HM_P.moon, 15)}<b>${subLeft}</b><span>day${subLeft === 1 ? "" : "s"} of Subscription</span></span>` : ""}</div>
+    <div class="pl-hv-row"><span class="pl-hv now" data-tip="${esc(pullsNowTip(W ? 2 : 1))}"><i class="it" data-ico="${W ? "ft" : "rt"}"></i><b>${fmt(pullsNow(W ? 2 : 1).n)}</b><span>pulls now</span></span>${chip("ast", fmt(Math.max(0, num(plan.ast))), "Astrites")}${chip("lun", fmt(Math.max(0, num(plan.lun))), "Lunite")}${chip(W ? "ft" : "rt", fmt(Math.max(0, num(plan[tideKey()]))), W ? "Forging Tides" : "Radiant Tides")}${!W && plan.wGoal > 0 ? chip("ft", fmt(Math.max(0, num(plan.tidesW))), "Forging Tides") : ""}${chip("ag", ag == null ? "-" : fmt(ag), "Afterglow")}${chip("osc", osc == null ? "-" : fmt(osc), "Oscillated")}${plan.subEnd ? `<span class="pl-hv" data-tip="${esc(subTip)}">${((DATA && DATA.items) || {}).sub ? `<i class="it" data-ico="sub"></i>` : hmSvg(HM_P.moon, 15)}<b>${subLeft}</b><span>day${subLeft === 1 ? "" : "s"} of Subscription</span></span>` : ""}</div>
     ${n ? `<p class="pl-hv-at t-mid">${n} pull${n === 1 ? "" : "s"} since you last updated your Astrites and Tides</p>` : inv.at ? `<p class="pl-hv-at">Updated ${invAgo(inv.at)}</p>` : `<p class="pl-hv-at">Nothing in your Inventory yet</p>`}`;
   itemIcons($("plHave"));
 }
@@ -114,18 +114,11 @@ function openInventory() {
   $("invHead").innerHTML = "Inventory" + qi("What you own right now, as the game shows it. It's also a tab in Collection.");
   $("invBody").innerHTML = invFormHtml(true);
   itemIcons($("invBody")); invStatus();
-  const m = $("invModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  const m = modalOpen("invModal");
   popIn(m.querySelectorAll(".inv-tile"));
   const f = m.querySelector("[data-inv-k]"); if (f) setTimeout(() => f.focus(), 60);
 }
-function closeInventory() {
-  const m = $("invModal");
-  if (m.hidden || m.classList.contains("closing")) return;
-  document.body.classList.remove("noscroll");
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing");
-  setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
-}
+function closeInventory() { modalClose("invModal"); }
 // everything that shows the Inventory (not the form you're typing in)
 function invChanged() {
   renderPlanner();
@@ -153,7 +146,6 @@ function bindInv(el) {
 }
 bindInv($("invBody")); bindInv($("coInv"));
 $("invModal").addEventListener("click", e => { if (e.target === $("invModal") || e.target.closest("[data-close]")) closeInventory(); });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("invModal").hidden) closeInventory(); });
 document.addEventListener("click", e => { if (e.target.closest("[data-inv]")) openInventory(); });
 function collItems() {
   const m = {};
@@ -365,17 +357,11 @@ function chDraw(first) {
 }
 function chOpen(k) {
   ch.k = k; chDraw(true);
-  const m = $("chModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  const m = modalOpen("chModal");
   const f = m.querySelector(".ch-s.on") || m.querySelector(".ch-s"); if (f) setTimeout(() => f.focus(), 60);
 }
-function chClose() {
-  const m = $("chModal");
-  if (m.hidden || m.classList.contains("closing")) return;
-  document.body.classList.remove("noscroll"); ch.k = null;
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing");
-  setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
-}
+function chClose() { if (modalClose("chModal")) ch.k = null; }
+modalEsc("chModal", chClose);
 // a step anywhere (the window or the build page's strip): set it, then redraw what's showing
 document.addEventListener("click", e => {
   const s = e.target.closest("[data-chs], [data-chr], [data-chsp]"); if (!s) return;
@@ -386,7 +372,6 @@ document.addEventListener("click", e => {
   if (state.view === "build") { renderBuild(); replayClass(document.querySelector(`#bdChain [data-chs="${k}|${v}"]`), "pop"); }
 });
 $("chModal").addEventListener("click", e => { if (e.target === $("chModal") || e.target.closest("[data-close]")) chClose(); });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("chModal").hidden) chClose(); });
 // arrow keys move along a row of steps, like a radio group
 document.addEventListener("keydown", e => {
   const s = e.target.closest && e.target.closest(".ch-s"); if (!s || !/^Arrow(Left|Right)$/.test(e.key)) return;

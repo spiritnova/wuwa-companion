@@ -170,18 +170,13 @@ function confirmBox({ title, text, ok, type }) {
   confirmBox.type = type ? String(type).toLowerCase() : "";
   $("cfType").hidden = !type; $("cfTypeIn").value = ""; $("cfOk").disabled = !!type;
   if (type) $("cfTypeL").innerHTML = `Type <b>${esc(type)}</b> to confirm`;
-  m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  modalOpen("cfModal");
   setTimeout(() => (type ? $("cfTypeIn") : m.querySelector('.cf-btns [data-cf="0"]')).focus(), 0);   // Cancel has focus, so Enter can't clear by accident
   return new Promise(res => { confirmBox.done = res; });
 }
 function confirmEnd(yes) {
-  const m = $("cfModal");
-  if (m.hidden || m.classList.contains("closing")) return;
-  document.body.classList.remove("noscroll");
+  if (!modalClose("cfModal")) return;
   const res = confirmBox.done; confirmBox.done = null; if (res) res(yes);
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing");
-  setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
 }
 $("cfTypeIn").addEventListener("input", e => { $("cfOk").disabled = e.target.value.trim().toLowerCase() !== confirmBox.type; });
 $("cfTypeIn").addEventListener("keydown", e => { if (e.key === "Enter" && !$("cfOk").disabled) { e.preventDefault(); confirmEnd(true); } });
@@ -189,7 +184,7 @@ $("cfModal").addEventListener("click", e => {
   const b = e.target.closest("[data-cf]");
   if (b) confirmEnd(b.dataset.cf === "1"); else if (e.target === $("cfModal")) confirmEnd(false);
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("cfModal").hidden) { e.stopImmediatePropagation(); confirmEnd(false); } }, true);
+modalEsc("cfModal", () => confirmEnd(false));
 // Coming next: what's announced (the official notice) and teased for one version
 function openUpcoming(v) {
   const L = upcomingItems().filter(x => x.ver === v), big = L.filter(x => x.kind !== "tease" && x.res.length), tz = L.filter(x => x.kind === "tease");
@@ -212,7 +207,7 @@ function openUpcoming(v) {
   $("upBody").innerHTML = `<p class="up-when">${st ? `Version starts <b>${esc(upDay(st))}</b>${srvToMs(st + " 00:00") > Date.now() ? DOT + upIn(st) : ""}` : "Release dates not out yet"}</p>
     ${big.length ? `<div class="ux-l">${big.map(x => x.res.map((n, k) => panel(x, n, k)).join("")).join("")}</div>` : ""}
     ${tz.map(x => `<div class="up-grid">${x.res.map(n => tile(x, n)).join("")}</div>`).join("")}`;
-  const m = $("upModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  const m = modalOpen("upModal");
   popIn(m.querySelectorAll(".up-card, .ux"));
 }
 // ---- the art viewer: a poster or splash art, as large as the window allows. Left and right go through everyone
@@ -236,16 +231,14 @@ const nameListFix = n => { const g = Object.keys(KITS).find(x => nameKey(x) === 
 function gvOpen(n, k, from) {
   if (!gvOk(n)) return;
   gv.n = n; gv.k = k || "po"; gv.from = from || null;
-  const m = $("gvModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  modalOpen("gvModal");
   gvShow(0); $("gvX").focus({ preventScroll: true });
 }
 function gvGo(d) { const L = gvList(), i = L.findIndex(x => nameKey(x.name) === nameKey(gv.n)); gv.n = L[(i + d + L.length) % L.length].name; gvShow(d); }
 function gvClose() {
   const m = $("gvModal"); if (m.hidden || m.classList.contains("closing")) return;
-  if (!document.querySelector(".modal:not([hidden]):not(#gvModal)")) document.body.classList.remove("noscroll");
   if (gv.from && gv.from.isConnected) gv.from.focus({ preventScroll: true });
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
+  modalClose("gvModal");
 }
 document.addEventListener("click", e => { const g = e.target.closest("[data-gv]"); if (g) { e.preventDefault(); gvOpen(g.dataset.gv, g.dataset.gvk, g); } });
 $("gvModal").addEventListener("click", e => {
@@ -264,16 +257,8 @@ document.addEventListener("keydown", e => {
     e.preventDefault(); e.stopImmediatePropagation(); if (f.length) f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
   }
 }, true);
-function closeUpcoming() {
-  const m = $("upModal");
-  if (m.hidden || m.classList.contains("closing")) return;
-  document.body.classList.remove("noscroll");
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing");
-  setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
-}
+function closeUpcoming() { modalClose("upModal"); }
 document.addEventListener("click", e => { const u = e.target.closest("[data-up]"); if (u) openUpcoming(u.dataset.up); });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("upModal").hidden) closeUpcoming(); });
 // the echo cards act as buttons from the keyboard too
 document.addEventListener("keydown", e => { const c = (e.key === "Enter" || e.key === " ") && e.target.closest && e.target.closest("[data-eedit]"); if (c) { e.preventDefault(); c.click(); } });
 $("upModal").addEventListener("click", e => { if (e.target === $("upModal") || e.target.closest("[data-close]")) closeUpcoming(); });
@@ -540,22 +525,17 @@ function renderOl() {
   renderOl.view = view;
 }
 function openOl() {
-  const m = $("olModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  modalOpen("olModal");
   olSay(""); ol.view = ""; ol.form = null; ol.from = ""; ol.ftab = "";
   olFbWant("all");   // shared-build counts on the friends list
   renderOl.view = ""; renderOl();
   if (ol.s) olRefresh(true);
 }
 function closeOl() {
-  const m = $("olModal");
-  if (m.hidden || m.classList.contains("closing")) return;
+  if (!modalClose("olModal")) return;
   ol.from = ""; pfOlRedraw();
-  document.body.classList.remove("noscroll");
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing");
-  setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
 }
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("olModal").hidden && $("cfModal").hidden && !document.querySelector("#olModal .dd.open")) closeOl(); });
+modalEsc("olModal", closeOl);
 // the friend menu opens upward when the card it is in would cut it off below (the last friend in the list)
 function frMenuFit(w) {
   w.classList.remove("up");
@@ -890,17 +870,12 @@ function pcRedraw() { if (!$("pcModal").hidden && !pc.edit) renderPc(); }
 function openPc(id) {
   if (!id) return;
   pc.id = id; pc.edit = false; pc.f = null; pc.bgTab = "";
-  const m = $("pcModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  modalOpen("pcModal");
   renderPc(true);
   if (!(ol.me && id === ol.me.id)) olFbWant("all");   // their builds, for the top builds and echoes
   olLoadCards().then(pcRedraw);
 }
-function closePc() {
-  const m = $("pcModal"); if (m.hidden || m.classList.contains("closing")) return;
-  if ($("olModal").hidden) document.body.classList.remove("noscroll");
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
-}
+function closePc() { modalClose("pcModal"); }
 async function pcSave() {
   const f = pc.f, row = { owner: ol.me.id, namecard: f.namecard ? +f.namecard : null, title: f.title ? +f.title : null,
     favs: f.favs.filter(Boolean).slice(0, 3), bday: /^\d\d-\d\d$/.test(f.bday || "") ? f.bday : null, uid: f.uid && /^\d{6,12}$/.test(pcUidNow()) ? pcUidNow() : null };
@@ -938,7 +913,6 @@ $("pcModal").addEventListener("change", e => {
   if (k === "bm") { const max = v ? new Date(2024, +v, 0).getDate() : 31; pc.f.bday = v ? v + "-" + (d && +d <= max ? d : "01") : ""; renderPc(); }
   if (k === "bd") pc.f.bday = (m || "01") + "-" + v;
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("pcModal").hidden && $("gvModal").hidden && !document.querySelector("#pcModal .dd.open")) { e.stopImmediatePropagation(); closePc(); } }, true);
 // a friend's name or picture anywhere (Friends list, Leaderboard) opens their card
 document.addEventListener("click", e => {
   const t = e.target.closest("[data-pcid]"); if (!t || !ol.me) return;
@@ -992,7 +966,7 @@ function lbGo(e, render, box, sel) {
 function openProfiles() {
   st.tab = "profile"; st.d = null; st.err = ""; st.th0 = stTheme(); st.bg0 = bgVal(); st.avOpen = false;
   renderProfiles();
-  const m = $("pfModal"); m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll");
+  modalOpen("pfModal");
 }
 function closeProfiles() {
   const m = $("pfModal");
@@ -1000,14 +974,10 @@ function closeProfiles() {
   if (st.th0 && stTheme() !== st.th0 && window.themePick) themePick(st.th0);   // not saved: the theme goes back
   if (st.bg0 && bgVal() !== st.bg0) { [hbg.k, hbg.w] = st.bg0.split("|"); pageBg(); }   // and the background
   st.d = null;
-  document.body.classList.remove("noscroll");
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing");
-  setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
+  modalClose("pfModal");
 }
 document.addEventListener("click", e => { if (e.target.closest("[data-pf-open]")) openProfiles(); });
-document.addEventListener("keydown", e => {
-  if (e.key !== "Escape" || $("pfModal").hidden || !$("olModal").hidden || !$("cfModal").hidden) return;
+modalEsc("pfModal", () => {
   if (st.avOpen) { stAvToggle(false); const b = document.querySelector("[data-st-av]"); if (b) b.focus(); return; }   // the avatar list closes first
   closeProfiles();
 });
@@ -1081,6 +1051,7 @@ $("pfModal").addEventListener("input", e => {
 function setData(d) {
   if (upd.on && d && d.app && d.app.version && d.app.version !== upd.from) { sessionStorage.removeItem("wuwa.upd"); location.reload(); return; }   // the new version is in
   DATA = d;
+  officialTimes(); kitsFill();
   try { ecTabIc(); const ni = document.querySelector(".nav .nav-ei"); if (ni && DATA.echoIc && !ni.querySelector(".ic-echo")) ni.innerHTML = ECHO_I(); gtabsSync(); } catch (e) { }
   if (profOnData()) return;   // switching to the account that was just fetched
   computePools();

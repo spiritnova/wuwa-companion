@@ -25,6 +25,15 @@ function officialAt(item, kinds, t) {
   const o = DATA && DATA.official, tt = String(t).slice(0, 16);
   return arr(o && o.banners).filter(b => b.item === item && kinds.includes(b.kind) && String(b.start).slice(0, 16) <= tt && tt <= String(b.end).slice(0, 16));
 }
+// banners that start with a version update have their start in UTC+8 (start8: the update is the same moment on every server):
+// turn it into the player's server time. Runs when the data comes in and when the server is changed.
+function officialTimes() {
+  arr(DATA && DATA.official && DATA.official.banners).forEach(b => {
+    if (!b.start8) return;
+    const t = new Date(Date.parse(String(b.start8).replace(" ", "T") + "Z") + (srvHours - 8) * 36e5);
+    if (!isNaN(t)) b.start = t.toISOString().slice(0, 19).replace("T", " ");
+  });
+}
 function liveBanners(type) { const m = OFFICIAL_POOL[type]; return m ? officialAt(m[0], m[1], srvNow()) : []; }
 // ---------- endgame resets (server time). Tower of Adversity's Hazard Zone and Whimpering Wastes each reset every 28 days,
 // on a Monday at 04:00, two weeks apart. The Endstate Matrix runs with the game version: it opens a week after the version
@@ -39,7 +48,7 @@ function egMatrix(now) {
   const vers = {};
   arr(DATA && DATA.official && DATA.official.banners).filter(b => b.version && b.kind === "featured" && b.start && b.end).forEach(b => {
     const v = vers[b.version] = vers[b.version] || { s: Infinity, e: 0 };
-    v.s = Math.min(v.s, egMs8(b.start)); v.e = Math.max(v.e, egMs8(b.end));
+    v.s = Math.min(v.s, egMs8(b.start8 || b.start)); v.e = Math.max(v.e, egMs8(b.end));
   });
   // the second phase's banners aren't announced until it's close: the version ends with the last phase on the schedule
   Object.keys(vers).forEach(v => arr(((DATA && DATA.phases) || {})[v]).forEach(p => { if (p && p.end) vers[v].e = Math.max(vers[v].e, egMs8(p.end + " 11:59:00")); }));
@@ -77,6 +86,44 @@ const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&a
 const fmt = n => Number(n).toLocaleString("en-US");
 const tier = (p, q) => q === 4 ? (p <= 6 ? "good" : p <= 8 ? "mid" : "bad") : (p <= 45 ? "good" : p <= 65 ? "mid" : "bad");
 const $ = id => document.getElementById(id);
+// ---------- pop-up windows (.modal): one shared open and close for all of them
+// modalOpen shows one and stops the page behind it from scrolling. modalClose fades it out, gives the keyboard back to
+// whatever opened it, and lets the page scroll again once no other pop-up is still open. Escape closes only the pop-up on
+// top (an open dropdown goes first); modalEsc(id, fn) says what Escape does for one that needs more than closing.
+const MODAL = { open: [], esc: {} };
+function modalOpen(id) {
+  const m = $(id);
+  m.classList.remove("closing");
+  if (m.hidden || !MODAL.open.some(x => x.id === id)) {
+    MODAL.open = MODAL.open.filter(x => x.id !== id);
+    MODAL.open.push({ id, back: m.hidden ? document.activeElement : null });
+  }
+  m.hidden = false;
+  document.body.classList.add("noscroll");
+  return m;
+}
+function modalClose(id) {
+  const m = $(id);
+  if (m.hidden || m.classList.contains("closing")) return false;
+  const i = MODAL.open.findIndex(x => x.id === id), was = i >= 0 ? MODAL.open.splice(i, 1)[0] : null;
+  if (!document.querySelector(`.modal:not([hidden]):not(.closing):not(#${id})`)) document.body.classList.remove("noscroll");
+  // the keyboard goes back where it was, unless the code closing it already moved it somewhere else
+  const a = document.activeElement, back = was && was.back;
+  if (back && back !== document.body && back.isConnected && back.offsetParent && (!a || a === document.body || m.contains(a))) back.focus({ preventScroll: true });
+  if (typeof REDUCED !== "undefined" && REDUCED) { m.hidden = true; return true; }
+  m.classList.add("closing");
+  // opened again while it was fading out: it stays
+  setTimeout(() => { if (m.classList.contains("closing")) { m.hidden = true; m.classList.remove("closing"); } }, 180);
+  return true;
+}
+const modalTop = () => { const L = MODAL.open.filter(x => !$(x.id).hidden && !$(x.id).classList.contains("closing")); return L.length ? L[L.length - 1].id : ""; };
+const modalEsc = (id, fn) => { MODAL.esc[id] = fn; };
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || e.defaultPrevented) return;
+  const id = modalTop(); if (!id || document.querySelector(".dd.open")) return;
+  e.preventDefault();
+  (MODAL.esc[id] || (() => modalClose(id)))();
+});
 const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
 // ---------- profiles: several people on one PC. A profile is a name plus the UID of a game account: it shows that
 // account's pulls, and keeps its own settings, Collection edits, builds and plans. The profile in use keeps its things

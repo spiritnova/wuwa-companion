@@ -133,16 +133,14 @@ function eiOpen(files, from) {
   if (fresh && from === "build" && bld.key) { ei.dest = "build"; ei.key = bld.key; ei.slot = bld.slot || 0; }
   else if (fresh && from === "bag") ei.dest = "bag";
   if (files && files.length) eiAdd(files);
-  if (m.hidden) { m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll"); }
+  if (m.hidden) modalOpen("eiModal");
   eiRender();
 }
 function eiClose() {
-  const m = $("eiModal"); if (m.hidden || m.classList.contains("closing")) return;
-  document.body.classList.remove("noscroll");
+  if (!modalClose("eiModal")) return;
   ei.list.forEach(x => URL.revokeObjectURL(x.url)); ei.list = []; ei.i = 0; ei.big = false;
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
 }
+modalEsc("eiModal", eiClose);
 // where the next picture goes: the Bag, or the build's next slot nobody in the queue has taken yet
 function eiTarget() {
   if (ei.dest !== "build" || !ei.key) return { dest: "bag", key: "", slot: 0 };
@@ -290,9 +288,8 @@ $("eiBody").addEventListener("change", e => { if (e.target.id === "eiFile") { ei
 $("eiModal").addEventListener("click", e => { if (e.target === $("eiModal") || e.target.closest("[data-close]")) eiClose(); });
 document.addEventListener("keydown", e => {
   if ($("eiModal").hidden || document.querySelector(".dd.open")) return;
-  if (e.key === "Escape") eiClose();
   // Enter saves the one on screen (when no button or box has the keyboard)
-  else if (e.key === "Enter" && !(e.target.closest && e.target.closest("button, input, textarea, .dd")) && eiReady(ei.list[ei.i])) { e.preventDefault(); eiSave(); }
+  if (e.key === "Enter" && !(e.target.closest && e.target.closest("button, input, textarea, .dd")) && eiReady(ei.list[ei.i])) { e.preventDefault(); eiSave(); }
 });
 document.addEventListener("click", e => { const b = e.target.closest("[data-eiopen]"); if (b) { e.preventDefault(); eiOpen(null, b.dataset.eiopen); } });
 // Ctrl+V with a picture anywhere (not while typing in a box), or dropping picture files on the page
@@ -522,15 +519,10 @@ function vsOpen(key) {
   if ((S[vs.a] || []).length) { vs.b = vs.a; vs.sb = S[vs.a].length - 1; }
   else { vs.b = K.find(k => k !== vs.a) || vs.a; vs.sb = -1; }
   const m = $("vsModal");
-  if (m.hidden) { m.classList.remove("closing"); m.hidden = false; document.body.classList.add("noscroll"); }
+  if (m.hidden) modalOpen("vsModal");
   vsRender(true);
 }
-function vsClose() {
-  const m = $("vsModal"); if (m.hidden || m.classList.contains("closing")) return;
-  document.body.classList.remove("noscroll");
-  if (REDUCED) { m.hidden = true; return; }
-  m.classList.add("closing"); setTimeout(() => { m.hidden = true; m.classList.remove("closing"); }, 180);
-}
+function vsClose() { modalClose("vsModal"); }
 function vsRender(fresh) {
   const box = $("vsBody"), mo = fresh ? null : snapMotion(box);
   const K = vsKeys(); [vs.a, vs.b].forEach(k => { if (k && BUILDS[k] && !K.includes(k)) K.push(k); });
@@ -606,7 +598,6 @@ $("vsModal").addEventListener("change", e => {
   if (t.dataset.vs) { if (t.dataset.vs === "a") { vs.a = t.value; vs.sa = -1; } else { vs.b = t.value; vs.sb = -1; } vsRender(); }
   else if (t.dataset.vss) { if (t.dataset.vss === "a") vs.sa = +t.value; else vs.sb = +t.value; vsRender(); }
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("vsModal").hidden && !document.querySelector(".dd.open")) vsClose(); });
 $("bdVs").addEventListener("click", () => vsOpen(bld.key));
 const VIEWS = ["home", "tracker", "planner", "collection", "echoes", "leaderboard", "teams", "matrix", "extras", "build"];
 function renderView() {

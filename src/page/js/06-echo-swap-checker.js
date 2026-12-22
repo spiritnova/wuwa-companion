@@ -94,6 +94,13 @@ const KITS = {
   "Zani": ["Spectro", 10775, 437, 1136],
   "Zhezhi": ["Glacio", 12250, 375, 1197],
 };
+// someone newer than the list above: their element from the game files (encore.moe) and Lv 90 stats from their guide
+// (or the game files), so every page treats them like the rest (setData calls this)
+function kitsFill() {
+  const els = (DATA && DATA.els) || {}, g8 = (DATA && DATA.g8 && DATA.g8.chars) || {};
+  Object.keys(g8).forEach(n => { if (KITS[n]) return; const el = els[nameKey(n)], b = (g8[n].base || []).map(Number);
+    if (el && b.length === 3 && b[0] > 0) KITS[n] = [el, ...b]; });
+}
 function defaultKit(name) {
   const k = KITS[name], c = g8Char(name), gb = g8Build(name), ge = g8Er(name);   // e.g. Suisui: HP, healer, 260% Energy Regen
   const base = c && (c.base || []).length === 3 ? c.base.map(Number) : k ? k.slice(1, 4) : null;

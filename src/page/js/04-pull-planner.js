@@ -52,11 +52,13 @@ const LUCK_POOLS = [1, 2, 3, 4];
 const wantedFives = p => p.type === FEATURED_RES ? p.fives.filter(f => f.status !== "lost").length : p.fives.length;
 const poolLuck = p => p && LUCK_POOLS.includes(p.type) ? luckPct(p.total, wantedFives(p), p.type !== FEATURED_RES) : null;
 const luckWord = v => v >= .9 ? "Blessed" : v >= .7 ? "Lucky" : v >= .4 ? "Average" : v >= .15 ? "Unlucky" : "Cursed";
-const plan = Object.assign({ b: 1, ast: "", lun: "", tides: "", tidesW: "", daily: "", days: "", goal: 1, oscB: {}, subEnd: 0, renew: true, agUse: true }, JSON.parse(store.get("wuwa.plan") || "{}"));
-plan.pity = 0; plan.guar = false; plan.mine = true;   // pity follows your history until you edit it
+// wGoal: on the resonator banner, how many copies of their signature weapon you also want (0 = none)
+const plan = Object.assign({ b: 1, ast: "", lun: "", tides: "", tidesW: "", daily: "", days: "", goal: 1, wGoal: 0, oscB: {}, subEnd: 0, renew: true, agUse: true }, JSON.parse(store.get("wuwa.plan") || "{}"));
+plan.pity = 0; plan.pityW = 0; plan.guar = false; plan.mine = true;   // pity follows your history until you edit it
 function planFromHistory() {
-  const p = pools.find(x => x.type === plan.b);
+  const p = pools.find(x => x.type === plan.b), w = pools.find(x => x.type === 2);
   plan.pity = p ? p.p5 : 0; plan.guar = !!(p && p.guaranteed && plan.b === FEATURED_RES); plan.mine = true;
+  plan.pityW = w ? w.p5 : 0;   // the weapon banner's own pity, for a resonator + signature weapon plan
 }
 const goalLabel = (w, g) => w ? "R" + g : g === 1 ? "Featured 5" + STAR : "S" + (g - 1);
 const tideKey = () => plan.b === 2 ? "tidesW" : "tides";   // Forging Tides (weapon) and Radiant Tides are separate
@@ -203,6 +205,7 @@ function planCalc() {
   const live = liveBanners(plan.b), endB = live.length ? live.map(b => b.end).sort()[0] : "";
   const daysLeft = daysBefore(endB);
   const pity = Math.max(0, Math.min(HARD5 - 1, Math.floor(num(plan.pity)))), guar = !W && plan.guar, goal = Math.max(1, Math.min(W ? 5 : 7, plan.goal | 0));
+  const wGoal = W ? 0 : Math.max(0, Math.min(5, plan.wGoal | 0)), pityW = Math.max(0, Math.min(HARD5 - 1, Math.floor(num(plan.pityW))));
   // Lunite Subscription: 90 Astrites a day for 30 days, plus 300 Lunite per purchase (traded 1:1 for Astrites)
   const D = Math.max(0, Math.floor(num(plan.days)));
   if (plan.subEnd && plan.renew) while (plan.subEnd <= Date.now()) plan.subEnd += 30 * 864e5;   // renewed when it ran out
@@ -211,14 +214,17 @@ function planCalc() {
   const subAst = plan.subEnd ? 90 * (plan.renew ? D : Math.min(D, subLeft)) + 300 * renewals : 0;
   const codeAst = rcUnclaimed();   // codes not redeemed yet
   const ast = Math.max(0, num(plan.ast)) + Math.max(0, num(plan.lun)) + Math.max(0, num(plan.daily)) * D + subAst + codeAst;
-  const fromAst = Math.floor(ast / 160), base = Math.max(0, Math.floor(num(plan[tideKey()]))) + fromAst;
+  // with a signature weapon too, both kinds of Tides are in the plan (each only for its own banner)
+  const tidesR = Math.max(0, Math.floor(num(plan.tides))), tidesW = wGoal ? Math.max(0, Math.floor(num(plan.tidesW))) : 0;
+  const fromAst = Math.floor(ast / 160), base = (W ? Math.max(0, Math.floor(num(plan.tidesW))) : tidesR + tidesW) + fromAst;
   // Oscillated Coral: 70 per Tide, 7 per version (the limit resets with each version update);
   // every pull earns some back (15 per 3-star weapon), so count what the pulls themselves pay for too
   const pullsAll = pools.reduce((a, p) => a + p.total, 0), threes = allRows.filter(r => r.q === 3).length;
   const oscPer = 15 * (pullsAll > 100 ? threes / pullsAll : .86);
   const at = pullMoment(D), endMs = endB ? srvToMs(endB) : 0;   // a version update between now and then restocks the store
   const resets = endMs && at > endMs ? 1 + Math.floor((at - endMs) / (42 * 864e5)) : 0;
-  const oscCap = Math.max(0, 7 - (plan.oscB[plan.b] || 0)) + 7 * resets;
+  const capOf = b => Math.max(0, 7 - (plan.oscB[b] || 0)) + 7 * resets;
+  const oscCap = capOf(plan.b) + (wGoal ? capOf(2) : 0);   // 7 Radiant and 7 Forging Tides a version
   const oscHave = invOsc() || 0;
   // Afterglow Coral: 8 per Tide in its store, no limit. Pulls earn it back too (4-star and 5-star drops, lost 50/50s),
   // at the rate your own history shows. Off when you're saving it for a Waveband.
@@ -232,12 +238,28 @@ function planCalc() {
     fromOsc = ko; fromAg = ka;
   }
   const have = base + fromOsc + fromAg;
-  const worst = (HARD5 - pity) + (W || guar ? 0 : HARD5) + (goal - 1) * (W ? HARD5 : 2 * HARD5);
-  const P = planCurve(pity, guar, W, goal, worst);
-  const chance = have >= worst ? 1 : P[have];
-  let avg = 0; for (let n = 0; n < worst; n++) avg += 1 - P[n];
+  const worstR = (HARD5 - pity) + (W || guar ? 0 : HARD5) + (goal - 1) * (W ? HARD5 : 2 * HARD5);
+  const PR = planCurve(pity, guar, W, goal, worstR);
+  let avgR = 0; for (let n = 0; n < worstR; n++) avgR += 1 - PR[n];
+  let worst = worstR, P = PR, avg = avgR, chance = have >= worstR ? 1 : PR[have], rHave = have, chR = chance, chW = 0, worstW = 0;
+  if (wGoal) {
+    // resonator first: Radiant Tides, then the shared pulls (Astrites, Coral); what's left of those goes to the weapon with
+    // the Forging Tides. Both = the chance over every way the resonator part can go.
+    worstW = (HARD5 - pityW) + (wGoal - 1) * HARD5;
+    const PW = planCurve(pityW, false, true, wGoal, worstW), pw = n => n >= worstW ? 1 : n <= 0 ? 0 : PW[n];
+    let aW = 0; for (let n = 0; n < worstW; n++) aW += 1 - PW[n];
+    const shared = Math.max(0, have - tidesR - tidesW); rHave = tidesR + shared;
+    const fR = n => PR[Math.min(n, worstR)] - PR[Math.min(n - 1, worstR)];
+    chance = 0; for (let n = 1; n <= Math.min(worstR, rHave); n++) chance += fR(n) * pw(tidesW + shared - Math.max(0, n - tidesR));
+    chR = rHave >= worstR ? 1 : PR[rHave]; chW = pw(tidesW + shared);
+    // milestones and the average count pulls of either kind: the chance both are done within N pulls in all
+    worst = worstR + worstW; avg = avgR + aW;
+    P = new Float64Array(worst + 1);
+    for (let N = 1; N <= worst; N++) { let c = 0; for (let n = 1; n <= Math.min(N, worstR); n++) c += fR(n) * pw(N - n); P[N] = Math.min(1, c); }
+    if (have >= worst) chance = 1;
+  }
   const need = Math.max(0, worst - have);
-  return { W, live, endB, daysLeft, pity, guar, goal, D, subLeft, subAst, codeAst, ast, fromAst, fromOsc, fromAg, agUse, agHave, have, worst, P, chance, avg, need };
+  return { W, live, endB, daysLeft, pity, guar, goal, wGoal, pityW, D, subLeft, subAst, codeAst, ast, fromAst, fromOsc, fromAg, agUse, agHave, have, rHave, tidesR, tidesW, worst, worstR, worstW, P, chance, chR, chW, avg, need };
 }
 function renderPlanner() {
   renderCodes(); renderCompare();
@@ -258,12 +280,18 @@ function renderPlanner() {
   $("plGuarBox").innerHTML = csel('id="plGuar"', [["0", "50/50"], ["1", "Guaranteed featured"]], plan.guar ? "1" : "0");
   $("plGoalBox").innerHTML = csel('id="plGoal"', Array.from({ length: W ? 5 : 7 }, (_, i) => i + 1)
     .map(g => [g, goalLabel(W, g) + (g > 1 ? " (" + g + " copies)" : "")]), plan.goal);
+  $("plWGoalF").hidden = W;
+  if (!W) $("plWGoalBox").innerHTML = csel('id="plWGoal"', [[0, "None"], ...Array.from({ length: 5 }, (_, i) => [i + 1, "R" + (i + 1) + (i ? " (" + (i + 1) + " copies)" : "")])], plan.wGoal | 0);
+  $("plPityWF").hidden = W || !(plan.wGoal > 0);
+  setv("plPityW", plan.pityW);
+  $("plPityWQ").dataset.tip = !pools.length ? "No pull history loaded: enter the weapon banner's pity by hand." : "Filled in from your weapon banner history. The weapon banner has no 50/50: its 5" + STAR + " is always the featured weapon.";
+  $("plPityWH").innerHTML = "";
   $("plPityQ").dataset.tip = !pools.length ? "No pull history loaded: enter your pity by hand." : "Filled in from your pull history. Change it to try other numbers.";
   $("plPityH").innerHTML = !pools.length || plan.mine ? ""
     : `<button class="lnk" id="plMine">Use my pull history</button>`;
   if ($("plMine")) $("plMine").onclick = e => { e.preventDefault(); planFromHistory(); renderPlanner(); };
 
-  const { pity, guar, goal, D, subLeft, subAst, codeAst, ast, fromAst, fromOsc, fromAg, agUse, agHave, have, worst, P, chance, avg, need } = planCalc();
+  const { pity, guar, goal, wGoal, D, subLeft, subAst, codeAst, ast, fromAst, fromOsc, fromAg, agUse, agHave, have, rHave, tidesR, tidesW, worst, worstR, worstW, P, chance, chR, chW, avg, need } = planCalc();
   $("plAgUse").setAttribute("aria-checked", String(agUse));
   renderPlHave(W, subLeft, subAst);
   itemIcons($("view-planner").querySelector(".form"));   // the pictures on the form's labels (Astrites, Afterglow Coral)
@@ -273,17 +301,18 @@ function renderPlanner() {
   const at = x => { const i = P.findIndex(v => v >= x); return i < 0 ? worst : i; };
   const pct = planPct;
   const cls = chance >= .9 ? "t-good" : chance >= .5 ? "t-mid" : "t-bad";
-  const what = goalLabel(W, goal) + (W ? " featured weapon" : goal > 1 ? " featured resonator" : "");
+  const what = goalLabel(W, goal) + (W ? " featured weapon" : goal > 1 ? " featured resonator" : "") + (wGoal ? " + R" + wGoal + " signature weapon" : "");
   const planHelp = endNote + (W
     ? "The featured weapon banner always gives the featured weapon, so 80 pulls is the worst case per copy. "
     : "The 5" + STAR + " is guaranteed by pull 80. On the featured resonator banner that 5" + STAR + " is a 50/50: if it's a standard character, the next 5" + STAR + " is guaranteed to be the featured one, so 160 pulls is the worst case. ")
+    + (wGoal ? "The weapon banner has no 50/50, so each copy of the weapon is at most 80 pulls. Both together: pull the resonator first, then the weapon with what's left. Pulls below count both kinds of Tides. " : "")
     + "Official odds: 0.8% a pull, 1.8% on average counting the guarantee. The average means the odds climb before pull 80 (soft pity), but the game doesn't publish the climb, so the Planner uses one that matches that 1.8%: from about pull 68.";
   $("plTitle").innerHTML = esc("Chance for " + what) + qi(planHelp);
 
   let html = `<div class="tiles">
     <div class="tile hero"><span class="l">Your chance</span><span class="v ${cls}">${pct(chance)}</span><span class="s">with ${fmt(have)} pulls</span></div>
     <div class="tile"><span class="l">Pulls you'll have</span><span class="v">${fmt(have)}</span>
-      <span class="s">${fmt(Math.floor(num(plan[tideKey()])))} Tides + ${fmt(fromAst)} from ${fmt(ast)} Astrites${num(plan.lun) > 0 ? " &amp; Lunite" : ""}${codeAst ? " (" + fmt(codeAst) + " from codes)" : ""}${fromOsc + fromAg ? " + " + (fromOsc + fromAg) + " bought with Coral" : ""}</span></div>
+      <span class="s">${wGoal ? fmt(tidesR) + " Radiant + " + fmt(tidesW) + " Forging Tides" : fmt(Math.floor(num(plan[tideKey()]))) + " Tides"} + ${fmt(fromAst)} from ${fmt(ast)} Astrites${num(plan.lun) > 0 ? " &amp; Lunite" : ""}${codeAst ? " (" + fmt(codeAst) + " from codes)" : ""}${fromOsc + fromAg ? " + " + (fromOsc + fromAg) + " bought with Coral" : ""}</span></div>
     <div class="tile"><span class="l">100% guaranteed after</span><span class="v">${fmt(worst)} pulls</span>
       <span class="s ${need ? "" : "t-good"}">${need ? fmt(need) + " more &middot; " + fmt(need * 160 - (ast % 160)) + " Astrites" : "You're covered"}</span></div>
     <div class="tile"><span class="l">On average it takes</span><span class="v">~${fmt(Math.round(avg))} pulls</span>
@@ -294,11 +323,18 @@ function renderPlanner() {
     html += meter(l, fmt(n) + " pulls", n ? have / n * 100 : 100,
       ok ? "You have enough" : `${fmt(n - have)} more pulls (${fmt((n - have) * 160)} Astrites)`, !ok);
   });
+  if (wGoal) {
+    // each part on its own: the resonator with every pull it can use, the weapon if it got them all
+    html += `<h3 style="margin-top:24px" class="hq">Each on its own${qi("The resonator with all the pulls it can use (Radiant Tides, Astrites, Coral), and the weapon if it got all the pulls it can use (Forging Tides, Astrites, Coral). Getting both needs more than either one, so your chance above is lower than both of these.")}</h3>`;
+    html += meter(goalLabel(false, goal) + (goal > 1 ? " resonator" : " resonator"), pct(chR), chR * 100, fmt(rHave) + " pulls" + DOT + "at most " + fmt(worstR));
+    html += meter("R" + wGoal + " weapon", pct(chW), chW * 100, fmt(have - tidesR) + " pulls" + DOT + "at most " + fmt(worstW));
+  }
   if (goal > 1) {
-    html += `<h3 style="margin-top:24px">Chance per copy with ${fmt(have)} pulls</h3>`;
+    const hv = wGoal ? rHave : have;
+    html += `<h3 style="margin-top:24px">Chance per copy with ${fmt(hv)} pulls</h3>`;
     for (let g = 1; g <= goal; g++) {
       const wg = (HARD5 - pity) + (W || guar ? 0 : HARD5) + (g - 1) * (W ? HARD5 : 2 * HARD5);
-      const c = have >= wg ? 1 : planCurve(pity, guar, W, g, have)[have];
+      const c = hv >= wg ? 1 : planCurve(pity, guar, W, g, hv)[hv];
       html += meter(goalLabel(W, g), pct(c), c * 100, "");
     }
   }
@@ -306,7 +342,7 @@ function renderPlanner() {
   $("plOut").innerHTML = html;
   playMotion($("plOut"), mP);
 
-  store.set("wuwa.plan", JSON.stringify({ b: plan.b, ast: plan.ast, lun: plan.lun, tides: plan.tides, tidesW: plan.tidesW, daily: plan.daily, days: plan.days, goal: plan.goal, oscB: plan.oscB, subEnd: plan.subEnd, renew: plan.renew, agUse: plan.agUse }));
+  store.set("wuwa.plan", JSON.stringify({ b: plan.b, ast: plan.ast, lun: plan.lun, tides: plan.tides, tidesW: plan.tidesW, daily: plan.daily, days: plan.days, goal: plan.goal, wGoal: plan.wGoal, oscB: plan.oscB, subEnd: plan.subEnd, renew: plan.renew, agUse: plan.agUse }));
 }
 $("plBanner").querySelectorAll(".pill").forEach(b => b.onclick = () => { plan.b = +b.dataset.b; planFromHistory(); renderPlanner(); });
 // typing stays instant: the Planner works it out once you pause
@@ -315,6 +351,7 @@ const planSoon = () => { clearTimeout(_plT); _plT = setTimeout(renderPlanner, 18
 [["plDaily", "daily"], ["plDays", "days"]].forEach(([id, k]) =>
   $(id).addEventListener("input", e => { plan[k] = e.target.value; planSoon(); }));
 $("plPity").addEventListener("input", e => { plan.pity = e.target.value; plan.mine = false; planSoon(); });
+$("plPityW").addEventListener("input", e => { plan.pityW = e.target.value; plan.mine = false; planSoon(); });
 $("plAgUse").onclick = () => { plan.agUse = plan.agUse === false; renderPlanner(); };
 // days left -> the end date (at a daily reset), so the count goes down by itself
 function setSubDays(v) {
@@ -329,5 +366,6 @@ function setSubDays(v) {
 $("view-planner").addEventListener("change", e => {
   if (e.target.id === "plGuar") { plan.guar = e.target.value === "1"; plan.mine = false; renderPlanner(); }
   else if (e.target.id === "plGoal") { plan.goal = +e.target.value; renderPlanner(); }
+  else if (e.target.id === "plWGoal") { plan.wGoal = +e.target.value; renderPlanner(); }
 });
 

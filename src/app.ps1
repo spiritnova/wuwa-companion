@@ -369,6 +369,16 @@ function Sync-Images($outDir) {
 }
 
 function Get-NameKey([string]$s) { return ($s.ToLower() -replace '[^a-z0-9]', '') }
+# game data saved from the wiki and game8 is kept for a week, but not past a new game version: anything fetched before
+# the current version came out (its first banner phase) is fetched again, so a new resonator's build, weapon, set and
+# echoes all arrive on launch day together. $script:VersionStart is set from the saved banner schedule before fetching.
+$script:VersionStart = ""
+function Test-Fresh([string]$fetched) { return $fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd") -and (-not $script:VersionStart -or $fetched -ge $script:VersionStart) }
+function Get-VersionStart($phases) {
+    $today = Get-Date -Format "yyyy-MM-dd"; $best = ""
+    if ($phases) { foreach ($p in $phases.PSObject.Properties) { foreach ($x in @($p.Value)) { if ($x -and $x.n -eq 1 -and $x.start -and [string]$x.start -le $today -and [string]$x.start -gt $best) { $best = [string]$x.start } } } }
+    return $best
+}
 
 function Write-JsFile([string]$path, [string]$content) {
     # write to a temp file then swap, so the page never reads a half-written file
@@ -677,7 +687,10 @@ function Read-BannerNotice([string]$text, [string]$published, [string]$title) {
         if (-not $d.Success) { continue }
         $k = [regex]::Match($blk, '(?i)(Featured|Anniversary|Collab|Reverb)\s+(Resonator|Weapon)\s+Convene')
         $start = ConvertTo-ServerDate $d.Groups[1].Value
-        if (-not $start) { $start = $published }   # "Version 3.1 update - ..." starts when the article went up
+        # "Version 3.1 update - ...": starts when that version's update maintenance ends (Get-OfficialData fills that in);
+        # until then, when the article went up (it often goes up the day before the update, so that alone is too early)
+        $fromUpd = -not $start
+        if ($fromUpd) { $start = $published }
         $out += [pscustomobject]@{
             kind    = $(if ($k.Success) { $k.Groups[1].Value.ToLower() } else { "featured" })
             item    = $m.Groups[1].Value.ToLower()
@@ -686,6 +699,7 @@ function Read-BannerNotice([string]$text, [string]$published, [string]$title) {
             start   = $start
             end     = ConvertTo-ServerDate $d.Groups[2].Value
             version = $version
+            upd     = $fromUpd
         }
     }
     return $out
@@ -695,7 +709,7 @@ function Read-BannerNotice([string]$text, [string]$published, [string]$title) {
 # says in brackets (tag: "Fusion/Rectifier", or the weapon type) and the day the version starts (the end of the maintenance).
 function Read-NewFiveStars([string]$text, [string]$title) {
     $version = ([regex]::Match($title, 'Version (\d+\.\d+)')).Groups[1].Value
-    $starts = ([regex]::Match($text, '(?i)Maintenance Time\s*:\s*\d{4}-\d\d-\d\d \d\d:\d\d\s*\S\s*(\d{4}-\d\d-\d\d) \d\d:\d\d')).Groups[1].Value
+    $starts = ([regex]::Match($text, '(?i)Maintenance Time\s*:\s*\d{4}-\d\d-\d\d \d\d:\d\d\s*(?:to|\S)\s*(\d{4}-\d\d-\d\d) \d\d:\d\d')).Groups[1].Value
     $out = @()
     foreach ($m in [regex]::Matches($text, '(?im)^\s*5-Star (Resonator|Weapon)\s*:\s*([^(\r\n]+)(?:\(([^)\r\n]*)\))?')) {
         $after = $text.Substring($m.Index, [Math]::Min(1500, $text.Length - $m.Index))
@@ -759,7 +773,7 @@ function Get-OfficialData([string]$outDir, $phases, [switch]$CacheOnly) {
         New-Item -ItemType Directory -Force $dir | Out-Null
         $menu = Get-OfficialText ($OfficialBase + "ArticleMenu.json") | ConvertFrom-Json
         $recent = (Get-Date).AddDays(-30).ToString("yyyy-MM-dd")
-        $banners = @(); $reviews = @{}; $newFive = @(); $upcoming = @()
+        $banners = @(); $reviews = @{}; $newFive = @(); $upcoming = @(); $maintEnd = @{}
         $dash = [string][char]0x2014
         foreach ($a in ($menu | Sort-Object startTime)) {
             $title = [string]$a.articleTitle
@@ -778,8 +792,21 @@ function Get-OfficialData([string]$outDir, $phases, [switch]$CacheOnly) {
                 $text = ConvertFrom-ArticleHtml ([string]$j.articleContent)
                 Set-Content -LiteralPath $file -Value $text -Encoding UTF8
             }
-            if ($isMaint) { $newFive += Read-NewFiveStars $text $title; continue }
+            if ($isMaint) {
+                $newFive += Read-NewFiveStars $text $title
+                # "Maintenance Time: 2026-12-22 04:00 - 2026-12-22 11:00 (UTC+8)": the version starts at the end
+                $me = [regex]::Match($text, '(?i)Maintenance Time\s*:\s*\d{4}-\d\d-\d\d \d\d:\d\d\s*(?:to|\S)\s*(\d{4}-\d\d-\d\d \d\d:\d\d)')
+                $mv = ([regex]::Match($title, 'Version (\d+\.\d+)')).Groups[1].Value
+                if ($me.Success -and $mv) { $maintEnd[$mv] = $me.Groups[1].Value + ":00" }
+                continue
+            }
             $banners += Read-BannerNotice $text ([string]$a.startTime) $title
+        }
+        # Banners that start with the version update: at the end of its maintenance. That time is UTC+8 on every server, so it
+        # goes in start8 too and the page turns it into the player's server time.
+        foreach ($bn in $banners) {
+            if ($bn.upd -and $maintEnd[$bn.version]) { $bn.start = $maintEnd[$bn.version]; $bn | Add-Member start8 $bn.start -Force }
+            $bn.PSObject.Properties.Remove('upd')
         }
         # A new 5-star runs alongside the reruns of its phase (same dates and 4-stars). Its phase: the one on the banner
         # schedule, otherwise a version with two new ones has one per phase, in the notice's order.
@@ -808,7 +835,9 @@ function Get-OfficialData([string]$outDir, $phases, [switch]$CacheOnly) {
                     $ph = @([pscustomobject]@{ start = $s0.ToString($fmt); end = $e0.ToString($fmt); four = @() })
                 }
             }
-            $banners += [pscustomobject]@{ kind = 'featured'; item = $nf.item; five = @($nf.name); four = @($ph[0].four); start = $ph[0].start; end = $ph[0].end; version = $nf.version }
+            $nb = [pscustomobject]@{ kind = 'featured'; item = $nf.item; five = @($nf.name); four = @($ph[0].four); start = $ph[0].start; end = $ph[0].end; version = $nf.version }
+            if ($ph[0].start8) { $nb | Add-Member start8 $ph[0].start8 }
+            $banners += $nb
         }
         # only new 5-stars of a version that has no banners yet, or waiting for this version's second phase (older notices
         # whose banners weren't matched don't count)
@@ -865,7 +894,7 @@ function Get-SonataIcons([string]$outDir, [switch]$CacheOnly) {
         try {
             $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json
             foreach ($p in $old.icons.PSObject.Properties) { $map[$p.Name] = $p.Value }
-            $fresh = [string]$old.fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd")
+            $fresh = Test-Fresh ([string]$old.fetched)
         } catch { }
     }
     # Some sets' icons aren't in the wiki's icon category; their infobox image (saved by Get-SonataSets) fills the gap.
@@ -927,7 +956,7 @@ function Get-SonataSets([string]$outDir, [switch]$CacheOnly) {
     $index = [IO.Path]::Combine($dir, "sonata-sets.json")
     $old = $null; $fetched = ""
     if (Test-Path -LiteralPath $index) { try { $j = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json; $old = $j.sets; $fetched = [string]$j.fetched; if (-not $j.images) { $fetched = "" } } catch { $old = $null } }
-    if ($CacheOnly -or ($old -and $fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    if ($CacheOnly -or ($old -and (Test-Fresh $fetched))) { return $old }
     try {
         New-Item -ItemType Directory -Force $dir | Out-Null
         $api = "https://wutheringwaves.fandom.com/api.php?format=json&formatversion=2&action=query"
@@ -968,7 +997,7 @@ function Get-EchoList([string]$outDir, [switch]$CacheOnly) {
     $index = [IO.Path]::Combine($dir, "echoes.json")
     $old = $null
     if (Test-Path -LiteralPath $index) { try { $old = @((Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json).echoes); $fetched = [string](Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json).fetched } catch { $old = $null } }
-    if ($CacheOnly -or ($old -and $fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    if ($CacheOnly -or ($old -and (Test-Fresh $fetched))) { return $old }
     try {
         $api = "https://wutheringwaves.fandom.com/api.php?format=json&action=query"
         # echoes have an "X/Echo" page, except some newer ones (e.g. Reminiscence: Kronaclaw) whose main page is the echo
@@ -1023,6 +1052,70 @@ function Get-EchoList([string]$outDir, [switch]$CacheOnly) {
         return $out
     } catch { Write-Host "Couldn't load the echo list ($($_.Exception.Message)) - using the saved one." -ForegroundColor DarkGray; return $old }
 }
+# The wiki is a few days behind when a version comes out: echoes and Sonata sets it doesn't have yet come from encore.moe
+# (read from the game files), so a new resonator's best set and echo are known on launch day. Only real echoes (ids
+# 6000000-6000999): Phantom skins and test entries are left out. Kept like the wiki data (Test-Fresh). Returns the
+# three lists with the missing entries added; the wiki's own entries always win.
+function Add-EncoreEchoes([string]$outDir, $setFx, $echoes, $sonata, [switch]$CacheOnly) {
+    $dir = [IO.Path]::Combine($outDir, "official"); $iconDir = [IO.Path]::Combine($outDir, "icons")
+    $index = [IO.Path]::Combine($dir, "encore-echoes.json")
+    $enc = $null; if (Test-Path -LiteralPath $index) { try { $enc = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
+    $known = @{}; foreach ($e in @($echoes)) { if ($e) { $known[[string]$e.n] = 1 } }
+    $setNames = @{}; if ($setFx) { foreach ($pr in $setFx.PSObject.Properties) { $setNames[$pr.Name] = 1 } }
+    $save = { param($u, $file) $dest = [IO.Path]::Combine($iconDir, $file)
+        if (-not (Test-Path -LiteralPath $dest)) { $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = "Mozilla/5.0"; $wc.DownloadFile($u, $dest) }
+        return "icons/$file" }
+    if (-not $CacheOnly -and -not ($enc -and (Test-Fresh ([string]$enc.fetched)))) {
+        try {
+            $base = "https://api-v2.encore.moe/api/en/echo"
+            $all = @((Get-OfficialText $base | ConvertFrom-Json).Echo)
+            if ($all.Count -lt 100) { throw "encore.moe returned only $($all.Count) echoes" }
+            New-Item -ItemType Directory -Force $dir, $iconDir | Out-Null
+            $costOf = @{ 0 = 1; 1 = 3; 2 = 4; 3 = 4 }
+            $list = New-Object System.Collections.ArrayList; $sets = [ordered]@{}; $icons = [ordered]@{}
+            foreach ($e in $all) {
+                $n = [string]$e.Name; $id = [long]$e.Id
+                if ($id -lt 6000000 -or $id -ge 6001000 -or [string]$e.Type -ne "Echo" -or $known.ContainsKey($n) -or -not $costOf.ContainsKey([int]$e.Rarity)) { continue }
+                $fg = @($e.FetterGroups | Where-Object { $_ -and $_.Name }); if (-not $fg.Count) { continue }
+                [void]$list.Add([pscustomobject]@{ n = $n; c = $costOf[[int]$e.Rarity]; s = @($fg | ForEach-Object { [string]$_.Name }); i = ""; u = ([string]$e.IconMiddle -replace '^https://api-v2\.encore\.moe/', 'https://s3-storage-api.encore.moe/') })
+                foreach ($g in $fg) {
+                    $gn = [string]$g.Name; if ($setNames.ContainsKey($gn) -or $sets.Contains($gn)) { continue }
+                    # the list leaves the numbers out ("Fusion DMG + {0}"); an echo's own page has them filled in
+                    try {
+                        $d = (Get-OfficialText "$base/$id" | ConvertFrom-Json).FetterDetails.$gn
+                        $fx = [ordered]@{}; $ks = @($d.EffectKeys); $ds = @($d.EffectDescriptions)
+                        for ($k = 0; $k -lt [Math]::Min($ks.Count, $ds.Count); $k++) { $fx[[string]$ks[$k]] = [string]$ds[$k] }
+                        if ($fx.Count) { $sets[$gn] = $fx }
+                        if ($g.Icon) { $icons[(Get-NameKey $gn)] = & $save ([string]$g.Icon) ("sonata-" + (Get-NameKey $gn) + ".webp") }
+                    } catch { }
+                }
+            }
+            $enc = [pscustomobject]@{ echoes = @($list); sets = [pscustomobject]$sets; icons = [pscustomobject]$icons; fetched = (Get-Date -Format "yyyy-MM-dd") }
+            $enc | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $index -Encoding UTF8
+            $enc = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json
+        } catch { Write-Host "Couldn't load new echoes from encore.moe ($($_.Exception.Message))." -ForegroundColor DarkGray }
+    }
+    if (-not $enc) { return @{ setFx = $setFx; echoes = $echoes; sonata = $sonata } }
+    # pictures come from encore.moe's storage server (its API server gets a new version's pictures later); one that
+    # isn't there yet is tried again once a day (also as "..._0_UI.webp", like older echoes' names), until the wiki has the echo
+    $today = Get-Date -Format "yyyy-MM-dd"
+    if (-not $CacheOnly -and [string]$enc.tried -ne $today) {
+        $got = $false; $enc | Add-Member tried $today -Force; $got = $true   # once a day
+        foreach ($x in @($enc.echoes)) {
+            if (-not $x -or $x.i -or -not $x.u -or $known.ContainsKey([string]$x.n)) { continue }
+            foreach ($u in @([string]$x.u, ([string]$x.u -replace '_UI\.webp$', '_0_UI.webp'))) {
+                try { $x.i = & $save $u ("echo-" + (Get-NameKey ([string]$x.n)) + ".webp"); $got = $true; break } catch { }
+            }
+        }
+        if ($got) { $enc | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $index -Encoding UTF8 }
+    }
+    $outE = @(@($echoes) | Where-Object { $_ }) + @(@($enc.echoes) | Where-Object { $_ -and -not $known.ContainsKey([string]$_.n) } | Select-Object n, c, s, i)
+    if (-not $setFx) { $setFx = [pscustomobject]@{} }
+    if ($enc.sets) { foreach ($pr in $enc.sets.PSObject.Properties) { if (-not $setNames.ContainsKey($pr.Name)) { $setFx | Add-Member -NotePropertyName $pr.Name -NotePropertyValue $pr.Value -Force } } }
+    if (-not $sonata) { $sonata = @{} }
+    if ($enc.icons) { foreach ($pr in $enc.icons.PSObject.Properties) { if (-not $sonata[$pr.Name]) { $sonata[$pr.Name] = [string]$pr.Value } } }
+    return @{ setFx = $setFx; echoes = @($outE | Sort-Object n); sonata = $sonata }
+}
 # Weapon type (Broadblade, Sword, Pistols, Gauntlets, Rectifier) of every weapon and resonator, from the fandom wiki's
 # categories, so a build only offers weapons the character can equip. Refreshed once a week.
 function Get-WeaponTypes([string]$outDir, [switch]$CacheOnly) {
@@ -1030,7 +1123,7 @@ function Get-WeaponTypes([string]$outDir, [switch]$CacheOnly) {
     $index = [IO.Path]::Combine($dir, "weapon-types.json")
     $old = $null
     if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
-    if ($CacheOnly -or ($old -and [string]$old.fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    if ($CacheOnly -or ($old -and (Test-Fresh ([string]$old.fetched)))) { return $old }
     try {
         $members = {
             param($cat)
@@ -1065,15 +1158,16 @@ function Get-SkillTrees([string]$outDir, [switch]$CacheOnly) {
     $index = [IO.Path]::Combine($dir, "skill-trees.json")
     $old = $null
     if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
-    if ($CacheOnly -or ($old -and $old.chains -and $old.icons -and $old.cicons -and [string]$old.fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    if ($CacheOnly -or ($old -and $old.chains -and $old.icons -and $old.cicons -and $old.els -and (Test-Fresh ([string]$old.fetched)))) { return $old }
     try {
         $enc = "https://api-v2.encore.moe/api/en/character"
-        $out = [ordered]@{}; $chains = [ordered]@{}; $icons = [ordered]@{}; $cicons = [ordered]@{}
+        $out = [ordered]@{}; $chains = [ordered]@{}; $icons = [ordered]@{}; $cicons = [ordered]@{}; $els = [ordered]@{}   # els: each one's element
         $cp = { param($u) if ([string]$u -match 'UIResources/Common/(.+?)(\.webp|\.png)?$') { $Matches[1] } else { "" } }
         foreach ($c in @((Get-OfficialText $enc | ConvertFrom-Json).roleList)) {
             $nm = ([string]$c.Name) -replace '^Rover:\s*(.+)$', 'Rover ($1)'
             $k = Get-NameKey $nm
             if (-not $k -or $out.Contains($k)) { continue }
+            if ($c.Element -and $c.Element.Name -and -not $els.Contains($k)) { $els[$k] = [string]$c.Element.Name }
             try {
                 $d = Get-OfficialText "$enc/$($c.Id)" | ConvertFrom-Json
                 $rc = @($d.ResonantChain | Sort-Object { [int]$_.GroupIndex } | ForEach-Object {
@@ -1103,7 +1197,7 @@ function Get-SkillTrees([string]$outDir, [switch]$CacheOnly) {
         }
         if ($out.Count -lt 30) { throw "only $($out.Count) resonators came back" }
         New-Item -ItemType Directory -Force $dir | Out-Null
-        [pscustomobject]@{ trees = $out; chains = $chains; icons = $icons; cicons = $cicons; fetched = (Get-Date -Format "yyyy-MM-dd") } | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath $index -Encoding UTF8
+        [pscustomobject]@{ trees = $out; chains = $chains; icons = $icons; cicons = $cicons; els = $els; fetched = (Get-Date -Format "yyyy-MM-dd") } | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath $index -Encoding UTF8
         return (Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json)
     } catch { Write-Host "Couldn't load skill trees ($($_.Exception.Message)) - using the saved ones." -ForegroundColor DarkGray; return $old }
 }
@@ -1119,17 +1213,23 @@ function Sync-ForteIcons([string]$outDir, $trees) {
     if (-not $todo.Count) { return }
     New-Item -ItemType Directory -Force $dir | Out-Null
     Set-Status "loading" "Downloading skill and chain icons, just this once..."
-    # eight at a time: one after the other, a few hundred small pictures take minutes
+    # eight at a time: one after the other, a few hundred small pictures take minutes. encore.moe has moved to WebP
+    # (newer resonators have no PNG): a WebP is saved under the same .png name, which browsers read by its contents.
     $root = "https://s3-storage-api.encore.moe/resource/Data/Game/Aki/UI/UIResources/Common/"
     [Net.ServicePointManager]::FindServicePoint([Uri]$root).ConnectionLimit = 8
-    for ($i = 0; $i -lt $todo.Count; $i += 8) {
-        $jobs = @($todo[$i..([Math]::Min($i + 7, $todo.Count - 1))] | ForEach-Object {
-            $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = "Mozilla/5.0"
-            [pscustomobject]@{ p = $_; wc = $wc; t = $wc.DownloadDataTaskAsync($root + $_ + ".png") } })
-        try { [void][Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($jobs | ForEach-Object { $_.t }), 30000) } catch { }
-        foreach ($j in $jobs) {
-            try { if ($j.t.Status -eq "RanToCompletion") { $b = $j.t.Result; if ($b.Length -gt 8 -and $b[0] -eq 0x89) { [IO.File]::WriteAllBytes((& $file $j.p), $b) } } else { $j.wc.CancelAsync() } } catch { }
-            $j.wc.Dispose()
+    foreach ($ext in ".png", ".webp") {
+        $todo = @($todo | Where-Object { -not (Test-Path -LiteralPath (& $file $_)) }); if (-not $todo.Count) { break }
+        for ($i = 0; $i -lt $todo.Count; $i += 8) {
+            $jobs = @($todo[$i..([Math]::Min($i + 7, $todo.Count - 1))] | ForEach-Object {
+                $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = "Mozilla/5.0"
+                [pscustomobject]@{ p = $_; wc = $wc; t = $wc.DownloadDataTaskAsync($root + $_ + $ext) } })
+            try { [void][Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($jobs | ForEach-Object { $_.t }), 30000) } catch { }
+            foreach ($j in $jobs) {
+                try { if ($j.t.Status -eq "RanToCompletion") { $b = $j.t.Result
+                    $ok = $b.Length -gt 12 -and ($b[0] -eq 0x89 -or ($b[0] -eq 0x52 -and $b[1] -eq 0x49 -and $b[8] -eq 0x57 -and $b[9] -eq 0x45))   # PNG or RIFF....WE(BP)
+                    if ($ok) { [IO.File]::WriteAllBytes((& $file $j.p), $b) } } else { $j.wc.CancelAsync() } } catch { }
+                $j.wc.Dispose()
+            }
         }
     }
 }
@@ -1262,7 +1362,7 @@ function Get-WeaponStats([string]$outDir, [switch]$CacheOnly) {
     $index = [IO.Path]::Combine($dir, "weapon-stats.json")
     $old = $null; $fetched = ""
     if (Test-Path -LiteralPath $index) { try { $j = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json; $old = $j.weapons; $fetched = [string]$j.fetched; if ([int]$j.enc -lt 3) { $fetched = "" } } catch { $old = $null } }
-    if ($CacheOnly -or ($old -and $fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    if ($CacheOnly -or ($old -and (Test-Fresh $fetched))) { return $old }
     try {
         New-Item -ItemType Directory -Force $dir | Out-Null
         $api = "https://wutheringwaves.fandom.com/api.php?format=json&formatversion=2&action=query&prop=revisions&rvprop=content&rvslots=main&titles="
@@ -1423,8 +1523,8 @@ function Read-G8Character([string]$text, [string[]]$names, [string[]]$weapons, [
     if ($i -ge 0) {
         $e = $text.IndexOf("All Sequence Node Effects", $i); if ($e -lt 0) { $e = [Math]::Min($text.Length, $i + 6000) }
         $seg = $text.Substring($i, $e - $i)
-        $st = "[" + [char]0x2605 + [char]0x2606 + "]{5}"
-        $rows = @([regex]::Matches($seg, "S([1-6]) ($st) - "))
+        $st = "[" + [char]0x2605 + [char]0x2606 + "]{4,5}"   # 4: a typo on some guides (Anna's S5 "two filled, two empty")
+        $rows = @([regex]::Matches($seg, "S([1-6]) ($st) ?- "))   # " ?": some guides drop the space before the dash (Shorekeeper's S4, Rover (Aero)'s S6)
         for ($r = 0; $r -lt $rows.Count; $r++) {
             $a = $rows[$r].Index + $rows[$r].Length; $b = $(if ($r + 1 -lt $rows.Count) { $rows[$r + 1].Index } else { $seg.Length })
             $body = $seg.Substring($a, $b - $a).Trim()
@@ -1927,8 +2027,8 @@ function Get-Game8([string]$outDir, $wstats, $setFx, $echoList, [switch]$CacheOn
     $index = [IO.Path]::Combine($dir, "game8.json")
     $old = $null
     if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
-    $G8V = 3   # raise when Read-G8Character reads something new, so the saved guides are fetched again
-    if ($CacheOnly -or ($old -and [int]$old.v -ge $G8V -and [string]$old.fetched -gt (Get-Date).AddDays(-7).ToString("yyyy-MM-dd"))) { return $old }
+    $G8V = 5   # raise when Read-G8Character reads something new, so the saved guides are fetched again
+    if ($CacheOnly -or ($old -and [int]$old.v -ge $G8V -and (Test-Fresh ([string]$old.fetched)))) { return $old }
     try {
         $base = "https://game8.co/games/Wuthering-Waves/archives/"
         $get = { param($id) $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"; [Text.Encoding]::UTF8.GetString($wc.DownloadData($base + $id)) }
@@ -1964,6 +2064,22 @@ function Get-Game8([string]$outDir, $wstats, $setFx, $echoList, [switch]$CacheOn
             } catch { if ($old -and $old.chars.$n) { $chars[$n] = $old.chars.$n } }
             Start-Sleep -Milliseconds 400
         }
+        # a brand-new resonator's guide can come without its stat table: their Lv 90 HP / ATK / DEF from encore.moe (the game
+        # files), rounded down like game8's own numbers
+        $noBase = @($chars.Keys | Where-Object { -not @($chars[$_].base).Count })
+        if ($noBase.Count) {
+            try {
+                $roles = @((Get-OfficialText "https://api-v2.encore.moe/api/en/character" | ConvertFrom-Json).roleList)
+                foreach ($n in $noBase) {
+                    $r = $roles | Where-Object { (Get-NameKey ([string]$_.Name)) -eq (Get-NameKey $n) } | Select-Object -First 1; if (-not $r) { continue }
+                    try {
+                        $d = Get-OfficialText "https://api-v2.encore.moe/api/en/character/$($r.Id)" | ConvertFrom-Json
+                        $v = @(foreach ($sn in "HP", "ATK", "DEF") { $pp = @($d.Properties | Where-Object { $_.Name -eq $sn })[0]; $g = @($pp.GrowthValues | Where-Object { [int]$_.level -eq 90 }); if ($g.Count) { [int][Math]::Floor([double]$g[-1].value) } })
+                        if ($v.Count -eq 3 -and $v[0] -gt 0) { $chars[$n].base = $v }
+                    } catch { }
+                }
+            } catch { }
+        }
         $out = [pscustomobject]@{ tiers = $tiers; chars = $chars; fetched = (Get-Date -Format "yyyy-MM-dd"); v = $G8V }
         New-Item -ItemType Directory -Force $dir | Out-Null
         $out | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $index -Encoding UTF8
@@ -1990,7 +2106,7 @@ function Get-Matrix([string]$outDir, [switch]$CacheOnly) {
     $index = [IO.Path]::Combine($dir, "matrix.json")
     $old = $null
     if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
-    $MXV = 3   # raise when the reader below learns something new
+    $MXV = 5   # raise when the reader below learns something new
     if ($CacheOnly -or ($old -and [int]$old.v -ge $MXV -and [string]$old.fetched -eq (Get-Date -Format "yyyy-MM-dd"))) { return $old }
     try {
         $get = { param($id) $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"; [Text.Encoding]::UTF8.GetString($wc.DownloadData("https://game8.co/games/Wuthering-Waves/archives/" + $id)) }
@@ -2075,8 +2191,20 @@ function Get-Matrix([string]$outDir, [switch]$CacheOnly) {
         if ($vi -ge 0) { $vtb = $reset.Substring($vi); $vig = @(Get-MxNames ($vtb.Substring(0, $vtb.IndexOf("</table>")))) }
         # ---- boss pictures, saved once each
         $pd = [IO.Path]::Combine($dir, "matrix"); New-Item -ItemType Directory -Force $pd | Out-Null
+        # the wiki's "<name> Icon" first: sharper, with no frame (game8's can be an echo icon with its Cost on it); game8's
+        # if the wiki has none. format=original gets the PNG, not a WebP copy.
+        $wikiAs = @{ "matrix-mimic" = "Chest Mimic" }   # the wiki's Matrix Mimic icon is its Phantom (gold) skin
         foreach ($b in $bosses) {
-            $f = ($b.n.ToLower() -replace '[^a-z0-9]+', '-').Trim('-') + ".png"; $dest = [IO.Path]::Combine($pd, $f)
+            $k = ($b.n.ToLower() -replace '[^a-z0-9]+', '-').Trim('-'); $f = $k + "-wiki.png"; $dest = [IO.Path]::Combine($pd, $f)
+            if (-not (Test-Path -LiteralPath $dest)) {
+                try {
+                    $wn = $(if ($wikiAs[$k]) { $wikiAs[$k] } else { $b.n })
+                    $j = Get-OfficialText ("https://wutheringwaves.fandom.com/api.php?action=query&prop=imageinfo&iiprop=url&format=json&titles=" + [uri]::EscapeDataString("File:$wn Icon.png")) | ConvertFrom-Json
+                    $u = @($j.query.pages.PSObject.Properties | ForEach-Object { $_.Value.imageinfo } | Where-Object { $_ } | ForEach-Object { $_.url })[0]
+                    if ($u) { Invoke-WebRequest -UseBasicParsing -Headers @{ "User-Agent" = "Mozilla/5.0" } -Uri ($u + $(if ($u.Contains("?")) { "&" } else { "?" }) + "format=original") -OutFile $dest }
+                } catch { if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Force } }
+            }
+            if (-not (Test-Path -LiteralPath $dest)) { $f = $k + ".png"; $dest = [IO.Path]::Combine($pd, $f) }
             if ($b.img -and -not (Test-Path -LiteralPath $dest)) { try { Invoke-WebRequest -UseBasicParsing -Headers @{ "User-Agent" = "Mozilla/5.0" } -Uri $b.img -OutFile $dest } catch { } }
             $b.pic = $(if (Test-Path -LiteralPath $dest) { "official/matrix/" + $f } else { "" })
         }
@@ -2121,6 +2249,7 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
     $wtypes = Get-WeaponTypes $outDir -CacheOnly
     $echoes = Get-EchoList $outDir -CacheOnly
     $setFx = Get-SonataSets $outDir -CacheOnly
+    $ex = Add-EncoreEchoes $outDir $setFx $echoes $sonata -CacheOnly; $setFx = $ex.setFx; $echoes = $ex.echoes; $sonata = $ex.sonata
     $wstats = Get-WeaponStats $outDir -CacheOnly
     $game8 = Get-Game8 $outDir $wstats $setFx $echoes -CacheOnly
     $matrix = Get-Matrix $outDir -CacheOnly
@@ -2133,10 +2262,12 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
     $arts = Get-ResonatorArt $outDir -CacheOnly
     if (-not $Quick) {
         try { $imgs = Sync-Images $outDir } catch { Write-Host "Images skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
+        $script:VersionStart = Get-VersionStart (Get-GamePhases $outDir -CacheOnly)
         $setFx = Get-SonataSets $outDir
         $sonata = Get-SonataIcons $outDir
         $wtypes = Get-WeaponTypes $outDir
         $echoes = Get-EchoList $outDir
+        $ex = Add-EncoreEchoes $outDir $setFx $echoes $sonata; $setFx = $ex.setFx; $echoes = $ex.echoes; $sonata = $ex.sonata
         $wstats = Get-WeaponStats $outDir
         $trees = Get-SkillTrees $outDir
         try { Sync-ForteIcons $outDir $trees } catch { }
@@ -2196,7 +2327,7 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
     $stamp = [string](Get-Date).Ticks
     $data = [pscustomobject]@{ player = [string]$player; fresh = [bool]$Fresh; generated = (Get-Date -Format "yyyy-MM-dd HH:mm"); t = $stamp
                                accounts = $accounts; icons = $imgs.icons; art = $imgs.art; roster = $imgs.names; banners = $banners; official = $official
-                               sonata = $sonata; wtypes = $wtypes; echoes = $echoes; thumbs = $thumbs; setFx = $setFx; wstats = $wstats; g8 = $game8; trees = $(if ($trees) { $trees.trees } else { $null }); chains = $(if ($trees -and $trees.chains) { $trees.chains } else { $null }); forte = $(if ($trees -and $trees.icons) { $trees.icons } else { $null }); chainIcons = $(if ($trees -and $trees.cicons) { $trees.cicons } else { $null })
+                               sonata = $sonata; wtypes = $wtypes; echoes = $echoes; thumbs = $thumbs; setFx = $setFx; wstats = $wstats; g8 = $game8; trees = $(if ($trees) { $trees.trees } else { $null }); chains = $(if ($trees -and $trees.chains) { $trees.chains } else { $null }); forte = $(if ($trees -and $trees.icons) { $trees.icons } else { $null }); chainIcons = $(if ($trees -and $trees.cicons) { $trees.cicons } else { $null }); els = $(if ($trees -and $trees.els) { $trees.els } else { $null })
                                codes = $(if ($codes) { @($codes.codes) } else { @() })
                                app = [pscustomobject]@{ version = $AppVersion; repo = $UpdateRepo }; update = $upd; leaks = $leaks; phases = $phases; arts = $(if ($arts) { @($arts) } else { @() }); items = $items; echoIc = $(try { $ef = [IO.Path]::Combine($outDir, "official", "items", "mx-echo.webp"); if (Test-Path -LiteralPath $ef) { "data:image/webp;base64," + [Convert]::ToBase64String([IO.File]::ReadAllBytes($ef)) } else { "" } } catch { "" }); cards = $cards; mx = $matrix }
     $json = ($data | ConvertTo-Json -Depth 8 -Compress).Replace('</', '<\/')
