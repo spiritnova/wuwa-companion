@@ -8,6 +8,16 @@ const WN_ICON = {
   fix: wnSvg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>')
 };
 const WHATS_NEW = [
+  { v: "1.5.14", items: [
+    ["Signature weapon in the Pull Planner", "Saving for a resonator and their signature weapon? Pick R1 to R5 next to Goal to see the chance of getting both, with your weapon pity and both kinds of Tides. Each on its own shows the two chances apart.", "#planner", "new"],
+    ["This run", "Log the teams you actually bring to the Endstate Matrix, any three characters, and the lineup is rebuilt from who's left. Every Rover shares one Vigor.", "#matrix", "new"],
+    ["Furthest you get", "Tell the Matrix how far your runs usually go, and the lineup spreads its teams over that many bosses instead of guessing.", "#matrix", "new"],
+    ["Endstate Matrix", "The bosses are cards that cycle on their own until you pick one, and each lineup row is easier to read: the buff on top, the bosses it will likely face with good and bad matchups marked, and the points on the right. Sharper boss pictures too.", "#matrix", "imp"],
+    ["New versions on day one", "Anna's builds, teams and stats, and the new echoes and Sonata sets, show up as soon as a version is out, instead of up to a week later.", "#collection", "imp"],
+    ["Your next copies", "Anna is ranked now, and a resonator too new to have damage numbers is listed at the bottom instead of left out.", "#planner", "imp"],
+    ["Banners", "A new version's banners no longer show as live before the update goes out.", "#home", "fix"],
+    ["Pop-up windows", "Escape closes the top one first, and you're back where you were when it closes.", "", "fix"]
+  ] },
   { v: "1.5.13", items: [
     ["Echoes menu", "The echo tools have their own menu in the top bar, so Resonators is down to Collection, Teams, the Endstate Matrix and Achievements.", "#echoes", "new"],
     ["Page tabs", "Every page shows the other pages of its menu as tabs under the title, so they're one click away. The Echoes page has a Tuning Simulator tab too.", "#tracker", "new"],
