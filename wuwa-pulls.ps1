@@ -6027,7 +6027,7 @@ $ReportTemplate = @'
       <dt>Your pulls</dt><dd>The game's own Convene History</dd>
       <dt>Banners &amp; 50/50</dt><dd><a href="https://wutheringwaves.kurogames.com/en/main/news/" target="_blank" rel="noopener">Official Wuthering Waves site</a>: current banners, 50/50 rules, Resonator Reviews</dd>
       <dt>Builds &amp; teams</dt><dd><a href="https://game8.co/games/Wuthering-Waves/archives/454729" target="_blank" rel="noopener">game8.co</a>: tier list, teams, substat priority, main stats, Sonata sets, main echoes, weapon ranking, Energy Regen and stat goals, damage types, scaling stat, skill priority, Lv 90 base stats, redemption codes, upcoming characters and when their banners are expected</dd>
-      <dt>Damage numbers</dt><dd><a href="https://www.prydwen.gg/wuthering-waves/characters" target="_blank" rel="noopener">prydwen.gg</a>: simulated damage at each Resonance Chain level, and Mornye's and Iuno's builds: weapons, Sonata sets, main stats, substat priority, skill order and stat goals (version 3.8, copied once: they don't update by themselves)</dd>
+      <dt>Damage numbers</dt><dd><a href="https://www.prydwen.gg/wuthering-waves/characters" target="_blank" rel="noopener">prydwen.gg</a>: simulated damage at each Resonance Chain level, and Mornye's and Iuno's builds: weapons, Sonata sets, main stats, substat priority, skill order and stat goals (version 3.8, newer resonators at their launch; copied once: they don't update by themselves)</dd>
       <dt>Game data</dt><dd><a href="https://wutheringwaves.fandom.com/wiki/Wuthering_Waves_Wiki" target="_blank" rel="noopener">Wuthering Waves fandom wiki</a>: substat roll odds (as published by Kuro), echoes, Sonata effects and icons, weapon stats, effects and types, resonators' posters and splash art</dd>
       <dt>Newest additions</dt><dd><a href="https://encore.moe/" target="_blank" rel="noopener">encore.moe</a>: weapons the wiki has no stats for yet, base stats a build guide doesn't list, skill tree stat nodes and how stats grow with level, the skill tree and Resonance Chain icons, namecards and titles</dd>
       <dt>Portraits</dt><dd><a href="https://wuwatracker.com/" target="_blank" rel="noopener">wuwatracker.com</a></dd>
@@ -7130,7 +7130,8 @@ function resHaveAll() {
   collItems().forEach(x => { if (!x.weapon) cnt[nameKey(x.name)] = x.count; });
   return n => { const k = nameKey(n); return own.has(k) ? Math.min(6, Math.max(1, cnt[k] || 0) - 1) : -1; };
 }
-const cmpNames = (H = resHaveAll()) => Object.keys(KITS).filter(n => (simDps(n) || /support|heal/i.test(g8Role(n))) && !/^Rover/.test(n) && !STANDARD_5.includes(n) && !FOUR_STAR_RES.includes(n) && H(n) >= 0 && H(n) < 6).sort();
+// everyone counts, with or without damage numbers: a resonator too new to have them is listed apart, not left out
+const cmpNames = (H = resHaveAll()) => Object.keys(KITS).filter(n => !/^Rover/.test(n) && !STANDARD_5.includes(n) && !FOUR_STAR_RES.includes(n) && H(n) >= 0 && H(n) < 6).sort();
 // where to get them: on a banner now, back on an announced one, or waiting for a rerun
 function cmpWhere(n) {
   const k = nameKey(n), now = liveBanners(FEATURED_RES).find(b => arr(b.five).some(x => nameKey(x) === k));
@@ -7156,23 +7157,25 @@ function renderCompare() {
   _rkKey = key;
   const rows = cmpNames(H).map(n => { const h = H(n), role = g8Role(n);
     const sup = /support|heal/i.test(role), nd = chainNode(n, h);
-    return { n, h, role, sup, g: sup ? null : simGain(n, h, h + 1), nd, kind: nd ? chainKind(nd[1]) : null, r: chainRate(n, h), where: cmpWhere(n) }; }).filter(x => x.sup || x.g != null);
+    return { n, h, role, sup, g: sup ? null : simGain(n, h, h + 1), nd, kind: nd ? chainKind(nd[1]) : null, r: chainRate(n, h), where: cmpWhere(n) }; });
   // a support's copy: what it does for the team, best rated first (team buffs before the rest when the rating is the same)
   const KIND_O = { "team-el": 0, team: 0, energy: 1, heal: 2, self: 3, other: 3 };
-  const dd = rows.filter(x => !x.sup).sort((a, b) => b.g - a.g);
+  const dd = rows.filter(x => !x.sup && x.g != null).sort((a, b) => b.g - a.g);
+  const ns = rows.filter(x => !x.sup && x.g == null).sort((a, b) => ((b.r && b.r[0]) || 0) - ((a.r && a.r[0]) || 0));   // no damage numbers yet
   const sp = rows.filter(x => x.sup).sort((a, b) => ((b.r && b.r[0]) || 0) - ((a.r && a.r[0]) || 0) || (KIND_O[(a.kind || ["other"])[0]] - KIND_O[(b.kind || ["other"])[0]]));
   const gMax = Math.max(.01, ...dd.map(x => x.g)), pl = cmpPulls(1);
   const kindTxt = k => !k ? "Not known yet" : k[0] === "team-el" ? `Team ${k[1]} DMG${k[2] ? " +" + k[2] : ""}` : k[0] === "team" ? "Buffs the team" : k[0] === "heal" ? "More healing" : k[0] === "energy" ? "More energy" : k[0] === "self" ? "Their own damage" : "Utility";
   const help = "Every limited 5" + STAR + " resonator you own, ranked by how much more damage their next copy does. The numbers come from a simulation of each one's rotation on one target (hover a % for the details), so they compare well between resonators as a %, not as raw damage."
     + "\n\nEvery copy costs the same: on average ~" + fmt(Math.round(pl.avg)) + " pulls from your featured pity, counting 50/50s. You can only pull for the ones on a banner now; the rest wait for a rerun."
     + "\n\nSupports are listed apart and judged by what their next copy does for the team (a team buff, more healing or energy, or only their own damage) and how the build guide rates it, not by their own damage."
-    + "\n\nThese are version " + DPS_SIM_V + " numbers, copied once: they don't update by themselves.";
+    + "\n\nThese are version " + DPS_SIM_V + " numbers (newer resonators' from their launch), copied once: they don't update by themselves. Anyone too new to have numbers is listed at the bottom, rated by their build guide.";
   const pic = n => { const p = ICONS[n] || resPic(n); return p ? `<img src="${esc(p)}" alt="">` : ""; };
   const stars = r => "&#9733;".repeat(r[0]) + "&#9734;".repeat(5 - r[0]);
-  const row = (x, i) => `<div class="nx-row${x.where.on ? " on" : ""}${x.sup ? " sup" : ""}">
-      <span class="nx-n">${x.sup ? "" : i + 1}</span><span class="pn-pic xs">${pic(x.n)}</span>
+  const row = (x, i) => `<div class="nx-row${x.where.on ? " on" : ""}${x.sup || x.g == null ? " sup" : ""}">
+      <span class="nx-n">${x.sup || x.g == null ? "" : i + 1}</span><span class="pn-pic xs">${pic(x.n)}</span>
       <span class="nx-nm"><b>${esc(x.n)}</b><small>${x.nd ? `<span class="pn-node" data-tip="${esc("S" + (x.h + 1) + " " + x.nd[0] + ": " + x.nd[1])}">S${x.h} to S${x.h + 1}</span>` : "S" + x.h + " to S" + (x.h + 1)}${DOT}<span class="${x.where.on ? "t-good" : ""}">${esc(x.where.t)}</span></small></span>
-      ${x.sup ? `<span class="nx-kind${x.kind && /^team/.test(x.kind[0]) ? " team" : ""}">${esc(kindTxt(x.kind))}</span>`
+      ${x.g == null && !x.sup ? `<span class="nx-kind">${esc(x.r ? "Rated " + x.r[1] : "Not rated yet")}</span>`
+        : x.sup ? `<span class="nx-kind${x.kind && /^team/.test(x.kind[0]) ? " team" : ""}">${esc(kindTxt(x.kind))}</span>`
         : `<span class="nx-bar"><span class="track"><i style="width:${Math.max(2, x.g / gMax * 100)}%"></i></span></span>
       <b class="nx-g pn-node" data-tip="${esc(simTip(x.n, x.h, x.h + 1))}">${gainTxt(x.g)}</b>`}
       <span class="nx-rt">${x.r ? `<span class="pn-node cm-st" data-tip="${esc(x.r[1] + (x.r[2] ? ": " + x.r[2] : ""))}">${stars(x.r)}</span>` : ""}</span></div>`;
@@ -7183,7 +7186,8 @@ function renderCompare() {
   else if (top) sum = `<b>${esc(top.n)} S${top.h + 1}</b> does the most (${gainTxt(top.g)}), and they're on a banner now.`;
   const html = `<div class="panel-head"><h2 class="hq">Your next copies, ranked${qi(help)}</h2><span class="nx-each" data-tip="${esc(`From your featured pity, counting 50/50s. With the ${pl.have} pulls you have now: ${planPct(pl.chance)} chance of one.`)}">~${fmt(Math.round(pl.avg))} pulls a copy on average</span></div>
     ${rows.length ? `${sum ? `<p class="cm-sum nx-sum">${sum}</p>` : ""}<div class="nx-list">${dd.map(row).join("")}</div>
-      ${sp.length ? `<h3 class="pn-h nx-h">Supports<small>what the copy does for the team</small></h3><div class="nx-list">${sp.map(row).join("")}</div>` : ""}`
+      ${sp.length ? `<h3 class="pn-h nx-h">Supports<small>what the copy does for the team</small></h3><div class="nx-list">${sp.map(row).join("")}</div>` : ""}
+      ${ns.length ? `<h3 class="pn-h nx-h">No damage numbers yet<small>too new: rated by their build guide for now</small></h3><div class="nx-list">${ns.map(row).join("")}</div>` : ""}`
       : `<p class="note" style="margin:0">None of your limited 5${STAR} resonators has damage numbers yet, or they're all at S6.</p>`}`;
   if (sameH(box, html)) return;
   const fresh = !box.dataset.on, m = snapMotion(box);
@@ -7925,8 +7929,9 @@ const KITS = {
 // someone newer than the list above: their element from the game files (encore.moe) and Lv 90 stats from their guide
 // (or the game files), so every page treats them like the rest (setData calls this)
 function kitsFill() {
-  const els = (DATA && DATA.els) || {}, g8 = (DATA && DATA.g8 && DATA.g8.chars) || {};
-  Object.keys(g8).forEach(n => { if (KITS[n]) return; const el = els[nameKey(n)], b = (g8[n].base || []).map(Number);
+  const els = (DATA && DATA.els) || {}, g8 = (DATA && DATA.g8 && DATA.g8.chars) || {}, have = new Set(Object.keys(KITS).map(nameKey));
+  // the same name spelled another way ("Yangyang: Xuanling" / "Yangyang Xuanling") is the same resonator
+  Object.keys(g8).forEach(n => { if (have.has(nameKey(n))) return; const el = els[nameKey(n)], b = (g8[n].base || []).map(Number);
     if (el && b.length === 3 && b[0] > 0) KITS[n] = [el, ...b]; });
 }
 function defaultKit(name) {
@@ -11968,10 +11973,13 @@ function chainKind(t) {
 const chainRate = (n, i) => { const c = g8Char(n), q = c && arr(c.seq).find(x => +x[0] === i + 1); return q ? [+q[1], q[2], q[3]] : null; };
 const RATE_W = { 5: 1.2, 4: 1, 3: .6, 2: .3, 1: .15 };
 // Simulated damage at each Resonance Chain level, S0 to S6: one target, their own rotation, with two teammates' buffs.
-// A fixed copy of version 3.8's numbers: it doesn't update by itself. key -> [rotation seconds, [DPS S0..S6], teammates]
-const DPS_SIM_V = "3.8";
+// A fixed copy of version 3.8's numbers (newer resonators added at launch): it doesn't update by itself.
+// key -> [rotation seconds, [DPS S0..S6], teammates]
+const DPS_SIM_V = "3.8", DPS_SIM_NEW = { anna: "4.0" };   // newer ones, copied at their launch
+const simVer = n => DPS_SIM_NEW[nameKey(n)] || DPS_SIM_V;
 const DPS_SIM = {
   aalto: [5.5, [12903,12903,13763,16944,17730,18342,19612], ""],
+  anna: [6.68, [67245,71384,71384,84554,88986,93688,148658], "Suoming+Mornye"],   // 4.0 launch, her Tune Concord rotation
   aemeath: [10.96, [146568,156675,191124,247491,261606,261606,465426], "Lynae+Mornye"],
   augusta: [12.51, [117278,137202,171642,202030,212882,212882,289208], "Iuno+The Shorekeeper"],
   brant: [7.67, [78893,91385,123328,151452,151452,157401,196223], "Lupa+Jingran"],
@@ -12031,7 +12039,7 @@ const gainTxt = g => (g >= 0 ? "+" : "") + (Math.abs(g) < .1 ? (g * 100).toFixed
 const kDps = v => v >= 1e6 ? (v / 1e6).toFixed(2) + "M" : Math.round(v / 1e3) + "k";
 function simTip(n, a, b) {
   const x = simDps(n); if (!x) return "";
-  return `Simulated on one target: their own rotation (${x[0]}s), with ${x[2] ? x[2].replace(/\+/g, " and ") + " buffing them" : "no teammates"}.\n\nS${Math.max(0, a)}: ${kDps(x[1][Math.max(0, a)])} DPS\nS${b}: ${kDps(x[1][b])} DPS\n\nVersion ${DPS_SIM_V} numbers: they don't update by themselves. Compare the % between resonators, not the DPS: each one is simulated with different teammates.`;
+  return `Simulated on one target: their own rotation (${x[0]}s), with ${x[2] ? x[2].replace(/\+/g, " and ") + " buffing them" : "no teammates"}.\n\nS${Math.max(0, a)}: ${kDps(x[1][Math.max(0, a)])} DPS\nS${b}: ${kDps(x[1][b])} DPS\n\nVersion ${simVer(n)} numbers: they don't update by themselves. Compare the % between resonators, not the DPS: each one is simulated with different teammates.`;
 }
 // the soonest new limited resonators (reruns don't count), from the same list as Coming next: { names, at, when: who comes
 // when, if they don't all start together }

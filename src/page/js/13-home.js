@@ -160,10 +160,13 @@ function chainKind(t) {
 const chainRate = (n, i) => { const c = g8Char(n), q = c && arr(c.seq).find(x => +x[0] === i + 1); return q ? [+q[1], q[2], q[3]] : null; };
 const RATE_W = { 5: 1.2, 4: 1, 3: .6, 2: .3, 1: .15 };
 // Simulated damage at each Resonance Chain level, S0 to S6: one target, their own rotation, with two teammates' buffs.
-// A fixed copy of version 3.8's numbers: it doesn't update by itself. key -> [rotation seconds, [DPS S0..S6], teammates]
-const DPS_SIM_V = "3.8";
+// A fixed copy of version 3.8's numbers (newer resonators added at launch): it doesn't update by itself.
+// key -> [rotation seconds, [DPS S0..S6], teammates]
+const DPS_SIM_V = "3.8", DPS_SIM_NEW = { anna: "4.0" };   // newer ones, copied at their launch
+const simVer = n => DPS_SIM_NEW[nameKey(n)] || DPS_SIM_V;
 const DPS_SIM = {
   aalto: [5.5, [12903,12903,13763,16944,17730,18342,19612], ""],
+  anna: [6.68, [67245,71384,71384,84554,88986,93688,148658], "Suoming+Mornye"],   // 4.0 launch, her Tune Concord rotation
   aemeath: [10.96, [146568,156675,191124,247491,261606,261606,465426], "Lynae+Mornye"],
   augusta: [12.51, [117278,137202,171642,202030,212882,212882,289208], "Iuno+The Shorekeeper"],
   brant: [7.67, [78893,91385,123328,151452,151452,157401,196223], "Lupa+Jingran"],
@@ -223,7 +226,7 @@ const gainTxt = g => (g >= 0 ? "+" : "") + (Math.abs(g) < .1 ? (g * 100).toFixed
 const kDps = v => v >= 1e6 ? (v / 1e6).toFixed(2) + "M" : Math.round(v / 1e3) + "k";
 function simTip(n, a, b) {
   const x = simDps(n); if (!x) return "";
-  return `Simulated on one target: their own rotation (${x[0]}s), with ${x[2] ? x[2].replace(/\+/g, " and ") + " buffing them" : "no teammates"}.\n\nS${Math.max(0, a)}: ${kDps(x[1][Math.max(0, a)])} DPS\nS${b}: ${kDps(x[1][b])} DPS\n\nVersion ${DPS_SIM_V} numbers: they don't update by themselves. Compare the % between resonators, not the DPS: each one is simulated with different teammates.`;
+  return `Simulated on one target: their own rotation (${x[0]}s), with ${x[2] ? x[2].replace(/\+/g, " and ") + " buffing them" : "no teammates"}.\n\nS${Math.max(0, a)}: ${kDps(x[1][Math.max(0, a)])} DPS\nS${b}: ${kDps(x[1][b])} DPS\n\nVersion ${simVer(n)} numbers: they don't update by themselves. Compare the % between resonators, not the DPS: each one is simulated with different teammates.`;
 }
 // the soonest new limited resonators (reruns don't count), from the same list as Coming next: { names, at, when: who comes
 // when, if they don't all start together }

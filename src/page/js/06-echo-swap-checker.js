@@ -97,8 +97,9 @@ const KITS = {
 // someone newer than the list above: their element from the game files (encore.moe) and Lv 90 stats from their guide
 // (or the game files), so every page treats them like the rest (setData calls this)
 function kitsFill() {
-  const els = (DATA && DATA.els) || {}, g8 = (DATA && DATA.g8 && DATA.g8.chars) || {};
-  Object.keys(g8).forEach(n => { if (KITS[n]) return; const el = els[nameKey(n)], b = (g8[n].base || []).map(Number);
+  const els = (DATA && DATA.els) || {}, g8 = (DATA && DATA.g8 && DATA.g8.chars) || {}, have = new Set(Object.keys(KITS).map(nameKey));
+  // the same name spelled another way ("Yangyang: Xuanling" / "Yangyang Xuanling") is the same resonator
+  Object.keys(g8).forEach(n => { if (have.has(nameKey(n))) return; const el = els[nameKey(n)], b = (g8[n].base || []).map(Number);
     if (el && b.length === 3 && b[0] > 0) KITS[n] = [el, ...b]; });
 }
 function defaultKit(name) {
