@@ -31,7 +31,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.5.14"
+$AppVersion = "1.5.15"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -1780,6 +1780,47 @@ function Get-ItemIcons([string]$outDir, [switch]$CacheOnly) {
     foreach ($k in $titleOf.Keys) { $f = @(& $have $k); if ($f.Count) { $out[$k] = "official/items/" + $f[0].Name } }
     return [pscustomobject]$out
 }
+# Pictures of the game's own themes (Resonance, Homebound) from the official site, saved in official\theme. The page's style names these files
+# itself and looks fine without them. The site's file names change with every version, so its main script says where they are now.
+# The landscape is the site's own top picture, looked up once a day: it changes with the game's versions.
+function Get-ThemeArt([string]$outDir) {
+    $dir = [IO.Path]::Combine($outDir, "official", "theme"); $index = [IO.Path]::Combine($dir, "theme.json")
+    $want = [ordered]@{ "bg.jpg" = "news-bg-5e0dc97a.jpg"; "line.png" = "line-86e492b1.png"; "logo.png" = "logo-small-en-36113913.png"
+        "crest-1.webp" = "logo-xjxy-big-ddbed192.webp"; "crest-2.png" = "logo-hl-big1-d1a2da46.png"; "crest-3.png" = "logo-linaxita-big-86b895f6.png"
+        "crest-4.webp" = "logo-lyr-big-03ab933c.webp"; "crest-5.webp" = "logo-zy-big-12373a0d.webp"; "crest-6.webp" = "logo-xlb-big-d9b1d6b1.webp"
+        "crest-7.webp" = "logo-cxh-big-4e7ed75e.webp"; "crest-8.png" = "logo-other-big1-71aa044d.png"; "crest-9.webp" = "logo-lhsk-big-e149e131.webp"
+        "crest-10.png" = "logo-hha-big1-ac99937a.png"; "crest-11.webp" = "logo-qq-big-2f711973.webp" }
+    $old = $null; if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
+    $today = (Get-Date).ToString("yyyy-MM-dd"); if ($old -and $old.day -eq $today) { return }
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $save = {   # only a real picture is kept: a file that moved answers with a web page
+        param($u, $name)
+        try {
+            $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = "Mozilla/5.0"; $b = $wc.DownloadData($u)
+            if ($b.Length -lt 500 -or @(0x89, 0xFF, 0x52) -notcontains $b[0]) { return $false }
+            [IO.File]::WriteAllBytes([IO.Path]::Combine($dir, $name), $b); return $true
+        } catch { return $false }
+    }
+    $miss = @($want.Keys | Where-Object { -not (Test-Path -LiteralPath ([IO.Path]::Combine($dir, $_))) })
+    if ($miss.Count) {
+        try {
+            $m = [regex]::Match((Get-OfficialText "https://wutheringwaves.kurogames.com/en/main"), 'https://[^"]+/assets/index-[0-9a-f]{8}\.js')
+            if (-not $m.Success) { throw "the site has changed" }
+            $js = Get-OfficialText $m.Value; $base = $m.Value.Substring(0, $m.Value.LastIndexOf("/") + 1)
+            foreach ($k in $miss) {
+                $n = $want[$k]
+                if (-not $js.Contains($n)) { $x = [regex]::Match($js, [regex]::Escape(($n -replace '-[0-9a-f]{8}\.\w+$', '')) + '-[0-9a-f]{8}\.(png|jpg|webp)'); if ($x.Success) { $n = $x.Value } else { continue } }   # redrawn since: the same name with a new ending
+                [void](& $save ($base + $n) $k)
+            }
+        } catch { Write-Host "Theme pictures skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
+    }
+    $land = $(if ($old) { [string]$old.land } else { "" })
+    try {
+        $u = [string]((Get-OfficialText ($OfficialBase + "MainMenu.json")) | ConvertFrom-Json).pcTopPicture.coverImage
+        if ($u -match '^https://[\w.-]+\.kurogame\.com/' -and ($u -ne $land -or -not (Test-Path -LiteralPath ([IO.Path]::Combine($dir, "land.jpg")))) -and (& $save $u "land.jpg")) { $land = $u }
+    } catch { }
+    [pscustomobject]@{ day = $today; land = $land } | ConvertTo-Json | Set-Content -LiteralPath $index -Encoding UTF8
+}
 # profile cards: the game's namecards and titles (lists from encore.moe), each picture saved once in official\namecards and official\titles
 # namecard: id, name, number of its T_Card picture; title: id, name, background, left decoration, character, right decoration, text size, animated
 $NameCards = @(
@@ -2285,6 +2326,7 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
         $official = Get-OfficialData $outDir $phases
         $leaks = Get-UpcomingChars $outDir $(if ($official) { $official.upcoming })
         $items = Get-ItemIcons $outDir
+        try { Get-ThemeArt $outDir } catch { }
         try {
             $gn = @(); if ($game8 -and $game8.chars) { $gn = @($(if ($game8.chars -is [array]) { $game8.chars | ForEach-Object { $_.name } } elseif ($game8.chars -is [Collections.IDictionary]) { $game8.chars.Keys } else { $game8.chars.PSObject.Properties.Name })) }
             $arts = Get-ResonatorArt $outDir @($gn + @($leaks.chars | ForEach-Object { $_.name }) + @($official.upcoming | Where-Object { $_.item -ne "weapon" } | ForEach-Object { $_.name }))

@@ -8,6 +8,15 @@ const WN_ICON = {
   fix: wnSvg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>')
 };
 const WHATS_NEW = [
+  { v: "1.5.15", items: [
+    ["Two themes from the game itself", "Resonance and Homebound use the official site's pictures, colours and moving sound waves. Resonance is what you see if you never picked a theme. The menu at the top right has them all.", "", "new"],
+    ["Gacha Hub", "A new app for all your gacha games. If you use it, the name at the top left opens a list to jump between your games. Without it nothing changes here.", "", "new"],
+    ["Daily Activity in the Pull Planner", "The 60 Astrite a day is counted for you now. Switch it off if you don't play every day.", "#planner", "imp"],
+    ["Pull Planner", "The signature weapon's pity only shows when you're saving for the weapon too.", "#planner", "fix"],
+    ["Share your pulls", "Click anyone in Recent Convenes for a picture of that pull: who it was, the pity and how it went. Share, above it, makes one of the whole banner. Copy it or save it.", "#tracker", "new"],
+    ["Beginner banners", "Novice, Beginner's Choice and Giveback Convenes show as finished once they've closed, instead of a pity that can't come up any more.", "#tracker", "fix"],
+    ["Signing in", "Signing in or out in another tab, or in Gacha Hub, shows here right away.", "", "imp"]
+  ] },
   { v: "1.5.14", items: [
     ["Signature weapon in the Pull Planner", "Saving for a resonator and their signature weapon? Pick R1 to R5 next to Goal to see the chance of getting both, with your weapon pity and both kinds of Tides. Each on its own shows the two chances apart.", "#planner", "new"],
     ["This run", "Log the teams you actually bring to the Endstate Matrix, any three characters, and the lineup is rebuilt from who's left. Every Rover shares one Vigor.", "#matrix", "new"],

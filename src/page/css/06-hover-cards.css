@@ -4,7 +4,7 @@
   .hc-pic{width:44px;height:44px;border-radius:50%;overflow:hidden;background:var(--accent);box-shadow:0 0 0 1.5px var(--fg-10)}
   .hc-pic.q5{box-shadow:0 0 0 1.5px color-mix(in oklab,var(--five) 70%,transparent)}
   .hc-pic.q4{box-shadow:0 0 0 1.5px color-mix(in oklab,var(--four) 70%,transparent)}
-  .hc-pic.wp,.hc-pic.ec{border-radius:10px}
+  .hc-pic.wp,.hc-pic.ec{border-radius:calc(10px*var(--rk,1))}
   .hc-pic img{width:100%;height:100%;object-fit:cover}
   .hc-pic.wp img,.hc-pic.ec img{object-fit:contain;padding:3px}
   .hc-id{display:grid;min-width:0}
@@ -16,7 +16,7 @@
   .hc-seq{font-size:11px;font-weight:800;padding:2px 8px;border-radius:99px;background:color-mix(in oklab,var(--primary) 18%,transparent);color:var(--primary);white-space:nowrap}
   .hc-seq.no{font-weight:600;background:var(--accent);color:var(--fg-50)}
   /* resonators and weapons: their art across the top, the name over it (dark in every theme) */
-  #tip.hc:has(.hc-band){width:312px;max-width:312px;padding:0;overflow:hidden;border-radius:14px}
+  #tip.hc:has(.hc-band){width:312px;max-width:312px;padding:0;overflow:hidden;border-radius:calc(14px*var(--rk,1))}
   .hc-band{position:relative;isolation:isolate;display:flex;align-items:flex-end;gap:10px;height:128px;box-sizing:border-box;padding:12px 14px;background:linear-gradient(100deg,color-mix(in oklab,var(--ec) 20%,#121218),color-mix(in oklab,var(--ec) 40%,#15151c))}
   .hc-art{position:absolute;inset:0 0 0 auto;width:62%;z-index:-1;--mk:linear-gradient(90deg,transparent,rgba(0,0,0,.55) 30%,#000 58%);-webkit-mask-image:var(--mk);mask-image:var(--mk)}
   .hc-art img{width:100%;height:100%;object-fit:cover;object-position:50% 17%} .hc-art.pt{--mk:none} .hc-art.pt img{object-position:50% 14%} .hc-art.sq img{object-position:50% 30%}
@@ -39,7 +39,7 @@
   .hc-els img{width:14px;height:14px}
   .hc-users img{width:22px;height:22px;border-radius:50%;object-fit:cover;background:var(--accent);margin-right:-4px;box-shadow:0 0 0 2px var(--card)}
   .hc-ecs{display:flex;gap:6px;padding-top:2px}
-  .hc-ecs img,.hc-ecs i{width:30px;height:30px;border-radius:8px;background:var(--accent);object-fit:contain;padding:2px}
+  .hc-ecs img,.hc-ecs i{width:30px;height:30px;border-radius:calc(8px*var(--rk,1));background:var(--accent);object-fit:contain;padding:2px}
   .hc-fx{margin:0;font-size:11.5px;line-height:16px;color:var(--fg-75)}
   .hc-fx small{display:block;font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--fg-50);margin-bottom:2px}
   .hc-mains{display:grid;gap:3px;margin-top:10px;padding-top:9px;border-top:1px solid var(--accent)}

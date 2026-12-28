@@ -9,6 +9,7 @@
 //   npm run check                       build check + this
 //   node tools/check-pages.js           all pages, all sizes, both themes
 //   node tools/check-pages.js matrix    only pages whose address contains "matrix"
+//   --themes=resonance,homebound        other themes than the usual two
 //   --keep                              screenshots of every page, not just the ones with problems
 //   --selftest                          plant an overlap and an over-wide box on Home: the check must find both
 // Results: tools/check-out/report.txt and a screenshot for each page with a problem (problem spots outlined in red).
@@ -25,11 +26,15 @@ const only = selftest ? "#home" : args.find(a => !a.startsWith("--"));
 const PAGES = ["#home", "#tracker", "#planner", "#collection", "BUILD", "#echoes/swap", "#echoes/find", "#echoes/rare", "#echoes/best",
   "#echoes/td", "#echoes/bag", "#echoes/plan", "#teams", "#matrix", "#leaderboard", "#extras/sim", "#extras/wrap", "#extras/ach", "#extras/tune"];
 // pop-up windows: [name, how to open it in the page]
-const POPUPS = [["whats-new", "wnOpen()"], ["search", "qsOpen()"], ["friends", "openOl()"], ["settings", "openProfiles()"], ["inventory", "openInventory()"]];
+const POPUPS = [["whats-new", "wnOpen()"], ["search", "qsOpen()"], ["friends", "openOl()"], ["settings", "openProfiles()"], ["inventory", "openInventory()"], ["share", "$('ovShare').click()"]];
 const SIZES = [["phone", 375, 812], ["laptop", 1500, 1000], ["wide", 2560, 1300]];
-const THEMES = [["dark", "navy"], ["light", "paper"]];
+const THEMES = (args.find(a => a.startsWith("--themes=")) || "").slice(9).split(",").filter(Boolean).map(t => [t, t]);
+if (!THEMES.length) THEMES.push(["dark", "resonance"], ["light", "paper"]);
 // places where text sits on text on purpose
 const OVERLAP_OK = [".stars", ".np-n", ".nav-dot", "#more"];   // #more: the Scroll for More hint floats over the banner list
+
+// the page inside the built wuwa-pulls.ps1, not wuwa-data/report.html: that one is only as new as the last time the app ran
+const PAGE = (() => { const b = fs.readFileSync(path.join(root, "wuwa-pulls.ps1"), "utf8").replace(/\r\n/g, "\n"), i = b.search(/^<!DOCTYPE html>/im), j = b.indexOf("\n'@", i); if (i < 0 || j < 0) throw new Error("no page found in wuwa-pulls.ps1: run  node tools/build.js"); return b.slice(i, j); })();
 
 // ---- a server for wuwa-data only
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".json": "application/json", ".css": "text/css",
@@ -38,6 +43,7 @@ function serve() {
   return new Promise(res => {
     const srv = http.createServer((q, s) => {
       let p = decodeURIComponent(q.url.split("?")[0]); if (p === "/") p = "/report.html";
+      if (p === "/report.html") { s.writeHead(200, { "Content-Type": TYPES[".html"], "Cache-Control": "no-store" }); return s.end(PAGE); }
       if (/helper\.js$/i.test(p)) { s.writeHead(404); return s.end(); }   // never find the save helper
       const f = path.join(data, path.normalize(p));
       if (!f.startsWith(data)) { s.writeHead(403); return s.end(); }
@@ -124,7 +130,7 @@ function inspect({ scopeSel, okSel }) {
 
 async function main() {
   const srv = await serve(), origin = `http://127.0.0.1:${srv.address().port}`;
-  if (!fs.existsSync(path.join(data, "report.html"))) throw new Error("wuwa-data/report.html is missing: run the app once first");
+  if (!fs.existsSync(data)) throw new Error("wuwa-data is missing: run the app once first");
   fs.mkdirSync(outDir, { recursive: true }); for (const n of fs.readdirSync(outDir)) fs.rmSync(path.join(outDir, n), { recursive: true, force: true });
   const browser = await chromium.launch({ channel: "msedge", headless: true });
   const report = []; let errors = 0, warnings = 0, checked = 0;
@@ -140,7 +146,7 @@ async function main() {
       await page.goto(origin + "/report.html#home", { waitUntil: "load" });
       await page.waitForFunction(() => typeof DATA !== "undefined" && DATA, null, { timeout: 20000 });
       const setup = async () => page.evaluate(th => {
-        const r = document.documentElement; r.dataset.theme = th; r.classList.toggle("light", /^(light|paper|frost|blossom)$/.test(th));
+        const r = document.documentElement; r.dataset.theme = th; r.classList.toggle("light", /^(homebound|light|paper|frost|blossom)$/.test(th)); r.classList.toggle("ww", /^(resonance|homebound)$/.test(th)); wwBg(); pageBg();
         if (typeof onpSync === "function") onpSync();
         document.querySelectorAll(".modal").forEach(m => { m.hidden = true; m.classList.remove("closing"); }); document.body.classList.remove("noscroll");
       }, theme);

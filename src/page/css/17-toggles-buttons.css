@@ -51,7 +51,7 @@
   .ec-bag-i{display:flex;transition:transform .3s var(--ease)}
   .ec-bag-i svg{width:22px;height:22px}
   .ec-bag:hover .ec-bag-i{transform:translateY(-1px) scale(1.08)}
-  .ec-bag-n{min-width:24px;height:22px;padding:0 7px;border-radius:11px;background:var(--accent);font-size:12.5px;font-weight:700;display:flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums;transition:background .2s,color .2s}
+  .ec-bag-n{min-width:24px;height:22px;padding:0 7px;border-radius:calc(11px*var(--rk,1));background:var(--accent);font-size:12.5px;font-weight:700;display:flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums;transition:background .2s,color .2s}
   .ec-bag-n:empty{display:none}
   .ec-bag:hover .ec-bag-n{background:var(--bg)}
   .ec-bag.on .ec-bag-n{background:var(--primary);color:var(--on-primary)}
@@ -170,11 +170,11 @@
   /* status toast: top-right under the header; done / error leave on their own (the line shows when) */
   #status{position:fixed;top:var(--toast-top,112px);right:20px;z-index:39;   /* under the header, so its menus open over it */
           display:flex;align-items:center;gap:10px;max-width:min(420px,calc(100vw - 40px));
-          padding:12px 10px 12px 14px;border-radius:10px;background:var(--card);border:1px solid var(--accent);box-shadow:var(--hl-lg);overflow:hidden;
+          padding:12px 10px 12px 14px;border-radius:calc(10px*var(--rk,1));background:var(--card);border:1px solid var(--accent);box-shadow:var(--hl-lg);overflow:hidden;
           font-size:13.5px;font-weight:500;line-height:19px;color:var(--fg);transition:transform .35s var(--ease),opacity .25s}
   #status.hidden{transform:translateX(calc(100% + 40px));opacity:0;pointer-events:none}
   #statusMsg{flex:1;min-width:0}
-  .st-x{flex:none;width:19px;height:19px;margin-left:3px;border:0;border-radius:5px;background:none;color:var(--fg-50);font:inherit;font-size:14.5px;line-height:1;cursor:pointer;transition:color .15s,background .15s}
+  .st-x{flex:none;width:19px;height:19px;margin-left:3px;border:0;border-radius:calc(5px*var(--rk,1));background:none;color:var(--fg-50);font:inherit;font-size:14.5px;line-height:1;cursor:pointer;transition:color .15s,background .15s}
   .st-x:hover{color:var(--fg);background:var(--accent)}
   .st-time{position:absolute;left:0;bottom:0;height:2px;width:100%;background:currentColor;opacity:.6;transform-origin:left;display:none}
   #status.timed .st-time{display:block;animation:undoTime var(--st-ms,4000ms) linear forwards}
@@ -205,7 +205,7 @@
   .prof-dd .dd-btn{color:var(--fg-75);font-weight:600}
   /* profile menu: top right of the navbar */
   #profBox{flex:none;margin-left:-8px}
-  #profBox .prof-dd .dd-btn{height:32px;padding:0 10px;gap:8px;font-size:14px;border-radius:8px;color:var(--fg-75);transition:color .15s,background .15s}
+  #profBox .prof-dd .dd-btn{height:32px;padding:0 10px;gap:8px;font-size:14px;border-radius:calc(8px*var(--rk,1));color:var(--fg-75);transition:color .15s,background .15s}
   #profBox .prof-dd .dd-btn:hover,#profBox .prof-dd.open .dd-btn{background:var(--fg-10);color:var(--fg)}
   #profBox .prof-dd .dd-btn::before{width:16px;height:16px}
   #profBox .prof-dd .dd-btn > span{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

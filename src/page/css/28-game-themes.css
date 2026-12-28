@@ -1,0 +1,118 @@
+  /* ---------- the game's own themes: Resonance (dark) and Homebound (light), after the official site. <html> has the class ww.
+     Sound waves for bars, gold corner brackets, faction crests. Pictures come from official/theme (Get-ThemeArt); without them it's colours only */
+  :root[data-theme="resonance"]{--bg:#11151b;--card:#191e26;--header:#0c0f14;--accent:#2a303a;--input:#383e49;--fg:#ece7db;--primary:#d3b57c;--on-primary:#17140d;--five:#f0cb74;--four:#c79bea;
+    --gold:#d3b57c;--gold-t:#d3b57c;--ln:rgba(211,181,124,.34);--ln2:rgba(236,231,219,.13);--pan:linear-gradient(160deg,rgba(28,34,43,.88),rgba(22,23,25,.82));--veil:rgba(25,29,36,.62);--solid:#1a1f27;--inset:rgba(9,11,15,.38)}
+  :root[data-theme="homebound"]{--bg:#e9e3d8;--card:#f6f2ea;--header:#f6f2ea;--accent:#ddd4c4;--input:#b9ac96;--fg:#22303a;--primary:#1f6f78;--on-primary:#ffffff;--five:#99630c;--four:#7b48ad;
+    --gold:#b98a3c;--gold-t:#85560a;--ln:rgba(160,106,18,.42);--ln2:rgba(34,48,58,.16);--pan:linear-gradient(160deg,rgba(250,247,241,.95),rgba(243,236,225,.92));--veil:rgba(246,242,234,.6);--solid:#f8f4ec;--inset:rgba(255,253,248,.6)}
+  :root.ww{--r:2px;--rk:.2;--title:Philosopher,"Palatino Linotype",Georgia,serif;--gbtn:linear-gradient(90deg,#c39d58,#f0d9a4);
+    --ww-bg:url(official/theme/bg.jpg);--ww-land:url(official/theme/land.jpg);--ww-line:url(official/theme/line.png);--ww-logo:url(official/theme/logo.png);
+    --c1:url(official/theme/crest-1.webp);--c2:url(official/theme/crest-2.png);--c3:url(official/theme/crest-3.png);--c4:url(official/theme/crest-4.webp);--c5:url(official/theme/crest-5.webp);--c6:url(official/theme/crest-6.webp);--c7:url(official/theme/crest-7.webp);--c8:url(official/theme/crest-8.png);--c9:url(official/theme/crest-9.webp);--c10:url(official/theme/crest-10.png);--c11:url(official/theme/crest-11.webp);
+    --wv:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='22' viewBox='0 0 240 22'%3E%3Cpath fill='none' stroke='%23000' stroke-opacity='1' stroke-width='3' stroke-linecap='round' d='M2.5 10v2M7.5 7v8M12.5 6.5v9M17.5 6v10M22.5 5v12M27.5 6.5v9M32.5 8v6M37.5 8v6M42.5 8.5v5M47.5 8v6M52.5 7v8M57.5 7v8M62.5 7.5v7M67.5 9.5v3M72.5 9v4M77.5 6v10M82.5 4v14M87.5 5.5v11M92.5 4v14M97.5 6v10M102.5 7v8M107.5 9v4M112.5 10v2M117.5 10v2M122.5 10v2M127.5 10v2M132.5 10v2M137.5 9v4M142.5 7v8M147.5 5v12M152.5 5v12M157.5 4.5v13M162.5 3.5v15M167.5 7v8M172.5 9v4M177.5 9.5v3M182.5 8v6M187.5 7.5v7M192.5 7v8M197.5 8v6M202.5 8.5v5M207.5 8v6M212.5 8v6M217.5 7v8M222.5 5.5v11M227.5 5v12M232.5 6v10M237.5 8v6'/%3E%3C/svg%3E");
+    --wv5:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='22' viewBox='0 0 240 22'%3E%3Cpath fill='none' stroke='%23f0cb74' stroke-opacity='1' stroke-width='3' stroke-linecap='round' d='M2.5 10v2M7.5 7v8M12.5 6.5v9M17.5 6v10M22.5 5v12M27.5 6.5v9M32.5 8v6M37.5 8v6M42.5 8.5v5M47.5 8v6M52.5 7v8M57.5 7v8M62.5 7.5v7M67.5 9.5v3M72.5 9v4M77.5 6v10M82.5 4v14M87.5 5.5v11M92.5 4v14M97.5 6v10M102.5 7v8M107.5 9v4M112.5 10v2M117.5 10v2M122.5 10v2M127.5 10v2M132.5 10v2M137.5 9v4M142.5 7v8M147.5 5v12M152.5 5v12M157.5 4.5v13M162.5 3.5v15M167.5 7v8M172.5 9v4M177.5 9.5v3M182.5 8v6M187.5 7.5v7M192.5 7v8M197.5 8v6M202.5 8.5v5M207.5 8v6M212.5 8v6M217.5 7v8M222.5 5.5v11M227.5 5v12M232.5 6v10M237.5 8v6'/%3E%3C/svg%3E");--wv0:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='22' viewBox='0 0 240 22'%3E%3Cpath fill='none' stroke='%23ece7db' stroke-opacity='0.24' stroke-width='3' stroke-linecap='round' d='M2.5 10v2M7.5 7v8M12.5 6.5v9M17.5 6v10M22.5 5v12M27.5 6.5v9M32.5 8v6M37.5 8v6M42.5 8.5v5M47.5 8v6M52.5 7v8M57.5 7v8M62.5 7.5v7M67.5 9.5v3M72.5 9v4M77.5 6v10M82.5 4v14M87.5 5.5v11M92.5 4v14M97.5 6v10M102.5 7v8M107.5 9v4M112.5 10v2M117.5 10v2M122.5 10v2M127.5 10v2M132.5 10v2M137.5 9v4M142.5 7v8M147.5 5v12M152.5 5v12M157.5 4.5v13M162.5 3.5v15M167.5 7v8M172.5 9v4M177.5 9.5v3M182.5 8v6M187.5 7.5v7M192.5 7v8M197.5 8v6M202.5 8.5v5M207.5 8v6M212.5 8v6M217.5 7v8M222.5 5.5v11M227.5 5v12M232.5 6v10M237.5 8v6'/%3E%3C/svg%3E");
+    --br:linear-gradient(var(--gold),var(--gold));--brs:var(--br) 0 0/16px 2px no-repeat,var(--br) 0 0/2px 16px no-repeat,var(--br) 100% 100%/16px 2px no-repeat,var(--br) 100% 100%/2px 16px no-repeat}
+  .ww :is(h1,h2,h3,.big,.bname,.btn-pri,.kv b,.meter .top b,.modal-box .mt),.ww .topbar :is(.nav > a,.brand > span,.gh-b > span),.ww .pill{font-family:var(--title);font-weight:700}
+
+  /* the page background: the site's own picture, waves flowing across it and a field of dots at the bottom (wwBg) */
+  #wwBg{display:none}
+  .ww #wwBg{display:block;position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;background:var(--ww-bg) 50% 0/cover no-repeat,var(--bg)}
+  .ww.light #wwBg{background:var(--bg)}
+  .ww.light #wwBg::before{content:"";position:absolute;inset:0 0 26%;background:linear-gradient(90deg,rgba(246,240,229,.88) 12%,rgba(246,240,229,.62) 42%,rgba(246,240,229,.12) 75%),var(--ww-land) 50% 40%/cover no-repeat;-webkit-mask-image:linear-gradient(#000 25%,transparent);mask-image:linear-gradient(#000 25%,transparent)}
+  #wwBg canvas{position:absolute;left:0;animation:wwFlow 110s linear infinite;will-change:transform}
+  #wwBg canvas.dt{bottom:0;animation-duration:75s;animation-direction:reverse}
+  @keyframes wwFlow{to{transform:translateX(-50%)}}
+  .ww:not(.light) #wwBg::after{content:"";position:absolute;inset:0;background:radial-gradient(90% 60% at 50% 30%,transparent,rgba(9,11,15,.45))}
+  @media (prefers-reduced-motion:reduce){#wwBg canvas{animation:none}}
+
+  /* top bar: dark in both, with its menus */
+  .ww :is(.topbar,.nav-pop){--bg:#0c0f14;--card:#171b22;--header:#0c0f14;--accent:#2c323c;--input:#4b505a;--fg:#ece7db;--fg-75:rgba(236,231,219,.76);--fg-50:rgba(236,231,219,.56);--fg-10:rgba(236,231,219,.1);--primary:#d3b57c;--on-primary:#17140d;--five:#f0cb74;
+    --solid:#171b22;--hl:inset 0 0 0 1px rgba(236,231,219,.1);--hl-lg:inset 0 0 0 1px rgba(211,181,124,.28),0 14px 34px rgba(0,0,0,.5);--good-t:#7fd6a0;color-scheme:dark;color:var(--fg)}
+  .ww .topbar{background:linear-gradient(#07090c,rgba(12,15,20,.96));box-shadow:0 1px 0 rgba(211,181,124,.45),0 12px 30px -10px rgba(0,0,0,.5)}
+  .ww .topbar .nav > a{font-size:16px} .ww .topbar .nav > a.on{color:#e8cd97}
+  .ww .nav-ink{height:2px;background:linear-gradient(90deg,transparent,#e8cd97 20%,#e8cd97 80%,transparent)}
+  @media (min-width:1101px){.ww.ww-l :is(.brand,.gh-b) > .mark{display:none}
+    .ww.ww-l .brand span:not(.gh-m *){width:96px;height:36px;font-size:0;background:var(--ww-logo) -3px -3px/132px auto no-repeat}}   /* the picture has more empty space right and below: this centres the lettering */
+  /* game switcher: no box around the logo, it lights up instead; the game you're in has the gold bar */
+  .ww .gh-b{gap:6px;padding:0 6px 0 8px} .ww :is(.gh-b:hover,.gh.open .gh-b){background:none}
+  .ww .gh-b > :is(span,.mark){transition:filter .2s,color .2s} .ww :is(.gh-b:hover,.gh.open .gh-b) > span{filter:drop-shadow(0 0 7px rgba(232,205,151,.75))} .ww :is(.gh-b:hover,.gh.open .gh-b) > .mark{color:#e8cd97}
+  .ww .gh-c{transition:transform .2s var(--ease),color .2s,opacity .2s} .ww :is(.gh-b:hover,.gh.open .gh-b) .gh-c{color:#e8cd97;opacity:1}
+  .ww .gh-m{left:0;padding:8px 0;box-shadow:inset 0 2px 0 #d3b57c,var(--hl-lg)}
+  .ww .gh-m a{position:relative;padding:10px 16px;border-radius:0} .ww .gh-m .mark{color:var(--fg-75)}
+  .ww .gh-m a[href]:hover{background:rgba(211,181,124,.1)} .ww .gh-m a[href]:hover .mark{color:#e8cd97}
+  .ww .gh-m a.on{background:linear-gradient(90deg,rgba(211,181,124,.2),transparent)} .ww .gh-m a.on :is(b,.mark){color:#e8cd97} .ww .gh-m a.on small{color:var(--fg-50)}
+  .ww .gh-m a.on::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:#d3b57c}
+
+  /* page title: gold, with the site's bundle of lines running off to the right */
+  .ww .view > .page-head:not(.bh){position:relative}
+  .ww .view > .page-head:not(.bh) h1{font-size:38px;line-height:44px;color:var(--gold-t)} .ww.light .view > .page-head:not(.bh) h1{color:var(--fg)}
+  .ww .view > .page-head:not(.bh) .sub{color:var(--fg-75)}
+  .ww.light .view > .page-head:not(.bh) :is(h1,.sub){text-shadow:0 0 3px #f6f0e5,0 0 10px #f6f0e5,0 0 18px #f6f0e5} .ww.light .view > .page-head:not(.bh) .sub{color:var(--fg);font-weight:500}
+  .ww .view > .page-head .seg{background:color-mix(in srgb,var(--card) 88%,transparent)}
+  @media (min-width:1000px){.ww .view > .page-head:not(.bh)::before{content:"";position:absolute;z-index:-1;left:min(520px,40%);right:0;top:-6px;height:56px;background:var(--ww-line) 100% 50%/100% 100% no-repeat;pointer-events:none}
+    .ww.light .view > .page-head:not(.bh)::before{filter:brightness(.25)}}
+  @media (max-width:640px){.ww .view > .page-head:not(.bh) h1{font-size:31px;line-height:36px}}
+  .ww .chip{border-radius:99px;background:color-mix(in srgb,var(--card) 82%,transparent);border-color:var(--ln)}
+
+  /* page tabs: a ruled strip with a gold bar under the open one */
+  @media (min-width:861px){
+    .ww .gtabs:not([hidden]),.ww .head-right:has(> #ecTabs){gap:0 14px;align-items:center;border-top:1px solid var(--ln2);border-bottom:1px solid var(--ln2)}
+    .ww #ecTabs{gap:0 14px}
+    .ww.light :is(.gtabs,.head-right:has(> #ecTabs)){background:linear-gradient(90deg,rgba(248,243,234,.94),rgba(248,243,234,.74));padding:0 10px}
+    .ww :is(.gtabs,#ecTabs) .pill,.ww :is(.gtabs,#ecTabs) .pill.on{position:relative;height:46px;padding:0 6px;border:0;border-radius:0;background:none;color:var(--fg-75);font-size:16px}
+    .ww :is(.gtabs,#ecTabs) .pill:hover{color:var(--fg)}
+    .ww :is(.gtabs,#ecTabs) .pill.on{color:var(--gold-t)}
+    .ww :is(.gtabs,#ecTabs) .pill::before{content:"";position:absolute;left:0;right:0;bottom:-1px;height:4px;background:var(--gold);transform:scaleX(0);transition:transform .3s var(--ease)}
+    .ww :is(.gtabs,#ecTabs) .pill.on::before{transform:none}
+    .ww .gtabs .pill.on .gt-n{background:var(--accent)}
+    .ww :is(.gtabs,.head-right) > .ec-bag{height:34px;border-color:var(--ln);border-radius:99px;background:transparent;font-size:14px} .ww :is(.gtabs,.head-right) > .ec-bag:hover{background:color-mix(in oklab,var(--gold) 14%,transparent)}
+    .ww .ec-bag.on{border-color:var(--gold);box-shadow:none}
+  }
+
+  @media (max-width:860px){.ww :is(.gtabs,#ecTabs) .pill:not(.on){background:color-mix(in srgb,var(--card) 88%,transparent)}}
+  .ww .wr-top .pill:not(.on){background:color-mix(in srgb,var(--card) 88%,transparent)}
+
+  /* panels: corner brackets, and a faction crest behind the content */
+  :where(.ww) .panel,:where(.ww .art-bg .view) .panel{border-radius:0;box-shadow:inset 0 0 0 1px var(--ln2),0 14px 34px -16px rgba(0,0,0,.45);background:var(--brs),linear-gradient(var(--veil),var(--veil)),var(--crest,none) calc(100% - 8px) 100%/auto min(245px,96%) no-repeat,var(--pan)}
+  :where(.ww) .panel:hover{box-shadow:inset 0 0 0 1px var(--ln),0 14px 34px -14px rgba(0,0,0,.5)}
+  .ww .panel{--crest:var(--c6)} .ww .panel:nth-child(5n+2){--crest:var(--c1)} .ww .panel:nth-child(5n+3){--crest:var(--c2)} .ww .panel:nth-child(5n+4){--crest:var(--c3)} .ww .panel:nth-child(5n){--crest:var(--c5)}
+  .ww .panel.lk{--crest:var(--c7)}
+  :where(.ww.light) .panel{background-blend-mode:normal,normal,normal,normal,normal,difference,normal}
+  .ww .panel .panel{--crest:none;box-shadow:inset 0 0 0 1px var(--ln2);background:var(--inset)}
+  .ww .panel h2{font-size:21px}
+  .ww .panel > .panel-head > h2:first-child::before{content:"";display:inline-block;width:22px;height:13px;margin-right:10px;vertical-align:-1px;background:var(--gold);-webkit-mask:var(--wv) 0 50%/auto 100%;mask:var(--wv) 0 50%/auto 100%}
+
+  /* bars drawn as a sound wave */
+  .ww .track{height:14px;border-radius:0;background:color-mix(in oklab,var(--fg) 20%,transparent);-webkit-mask:var(--wv) 0 50%/auto 100% repeat-x;mask:var(--wv) 0 50%/auto 100% repeat-x}
+  .ww .track i{border-radius:0} .ww .meter .track{height:19px} .ww .meter{gap:2px;margin-bottom:8px}
+  .ww .pbar{height:18px;margin:3px 0 0;border-radius:0;background:var(--wv0) 0 50%/auto 100% repeat-x}
+  .ww .pbar .pb-fill{border-radius:0;background:var(--wv5) 0 50%/auto 100% repeat-x}
+  .ww .pbar .pb-fill::after{right:-1px;width:2px;height:24px;margin-top:-12px;border-radius:0;background:#ffe9b5;box-shadow:0 0 9px 2px rgba(240,203,116,.6)}
+  .ww .pbar .pb-soft{border-radius:0;background:linear-gradient(90deg,rgba(240,203,116,.3),rgba(240,203,116,.1))} .ww .pbar .pb-med{display:none}
+
+  /* banner cards: dark in both, like the game's */
+  .ww .bcard{--fg:#ece7db;--fg-75:rgba(236,231,219,.8);--fg-50:rgba(236,231,219,.62);--five:#f0cb74;--four:#cfa6f0;--primary:#d3b57c;--crest:var(--c8);color:var(--fg);aspect-ratio:auto;min-height:204px;border-radius:0;overflow:hidden;
+    background:var(--crest) 96% 40%/62% auto no-repeat,linear-gradient(115deg,#1b212b 20%,#2c2721);box-shadow:inset 0 0 0 1px rgba(236,231,219,.14),0 12px 26px -12px rgba(0,0,0,.6)}
+  .ww .bcard:nth-child(4n+2){--crest:var(--c9)} .ww .bcard:nth-child(4n+3){--crest:var(--c10)} .ww .bcard:nth-child(4n){--crest:var(--c11)}
+  .ww .bcard.on{background:var(--crest) 96% 40%/62% auto no-repeat,linear-gradient(115deg,#232a36 10%,#4a3b22);box-shadow:inset 0 0 0 1px #d3b57c,inset 4px 0 0 #d3b57c,0 0 26px -4px rgba(211,181,124,.45)}
+  .ww .bcard .bfoot{filter:drop-shadow(0 1px 5px #000)} .ww .bcard .big{font-size:22px} .ww .bname{max-width:100%;font-size:16px}
+  .ww .more{background:#0f1319;color:#ece7db;border-radius:99px;box-shadow:0 0 0 1px rgba(211,181,124,.5)}
+
+  /* cards inside a panel are sunk into it */
+  :where(.ww:not(.light)) :is(.fc,.tc,.tm-pull,.pn-card,.nx-row,.adv-echo,.sim-row,.inv-tile,.hn-up,.td){background:var(--inset);border-color:var(--ln2)}
+  .ww .wr-card{background:var(--brs),var(--pan);box-shadow:inset 0 0 0 1px var(--ln2)}
+
+  /* buttons: the site's capsules */
+  .ww .pill{border-radius:99px;border-color:var(--ln);background:transparent}
+  .ww #ecTabs .pill{border-radius:99px} .ww #histPills .pill.on:is(.q5,.q4){background:var(--gbtn);border-color:transparent;color:#1b160b}
+  .ww .pill:hover{background:color-mix(in oklab,var(--gold) 14%,transparent)}
+  .ww :is(.pill.on,.pill.on:hover){background:var(--gbtn);color:#1b160b;border-color:transparent}
+  .ww :is(.btn-pri,.btn-sm.go,.ch-s.on,.fr-ib.go,.undo-btn,.ec-bag.on .ec-bag-n){background:var(--gbtn);color:#1b160b;border-color:transparent}
+  .ww .seg{border-radius:99px;border-color:var(--ln);background:transparent} .ww .seg .seg-ind.seg-ind{border-radius:99px;background:var(--gbtn)} .ww .seg-b.on{color:#1b160b}
+  .ww :is(.pbtn,.dd-btn){border-color:var(--ln)}
+  .ww .av .img{box-shadow:0 0 0 1px var(--ln)} .ww .av .badge{border-radius:3px}
+
+  /* anything floating over the page is solid */
+  .ww :is(.modal-box,#tip,.nav-pop,.gh-m,.dd-menu,.ctx){background-color:var(--solid)}
+  .ww .modal-box{border-radius:0;box-shadow:inset 0 0 0 1px var(--ln),0 24px 70px rgba(0,0,0,.5)}
+
+  /* the theme list: the game's two first, then the plain ones */
+  .theme-dd li[data-v="discord"]{border-top:1px solid var(--accent);margin-top:4px}

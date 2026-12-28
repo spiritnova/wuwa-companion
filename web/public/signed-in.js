@@ -17,16 +17,16 @@
     document.getElementById("msg").textContent = msg;
   }
   function done() {
-    show("ok", "You're signed in", "Go back to WuWa Companion: it finishes on its own in a few seconds. You can close this tab.");
+    show("ok", "You're signed in", "Go back to the app: it finishes on its own in a few seconds. You can close this tab.");
     setTimeout(function () { try { window.close(); } catch (e) { } }, 2500);
   }
 
   if (err) {
-    show("err", "Sign-in didn't finish", err.replace(/\+/g, " ") + ". Go back to WuWa Companion and try again.");
+    show("err", "Sign-in didn't finish", err.replace(/\+/g, " ") + ". Go back to the app and try again.");
     return;
   }
   if (!/^[0-9a-f]{32,64}$/i.test(pair) || !code) {
-    show("err", "Nothing to finish here", "This page finishes signing in to WuWa Companion. Start from Sign in inside the app.");
+    show("err", "Nothing to finish here", "This page finishes signing in to WuWa Companion or Gacha Hub. Start from Sign in inside the app.");
     return;
   }
   var tries = 0;
@@ -40,7 +40,7 @@
       throw new Error("status " + r.status);
     }).catch(function () {
       if (++tries < 3) return setTimeout(send, 1500);
-      show("err", "Couldn't reach the server", "Check your internet connection, then go back to WuWa Companion and sign in again.");
+      show("err", "Couldn't reach the server", "Check your internet connection, then go back to the app and sign in again.");
     });
   })();
 })();

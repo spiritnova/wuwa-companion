@@ -103,12 +103,12 @@ playMotion($("chips"), mChips);
 // ---------- colour theme picker (top bar); the choice is saved and applied before the page paints
 (function themes() {
   // [value, name, background, main colour]
-  const T = [["discord", "Discord", "#2b2d31", "#5865f2"], ["navy", "Navy", "#111f38", "#f5c451"],
+  const T = [["resonance", "Resonance", "#141920", "#d3b57c"], ["homebound", "Homebound", "#f6f2ea", "#b98a3c"], ["discord", "Discord", "#2b2d31", "#5865f2"], ["navy", "Navy", "#111f38", "#f5c451"],
     ["abyss", "Abyss", "#111827", "#6ea8ff"], ["midnight", "Midnight", "#0d1119", "#8fb4ff"], ["obsidian", "Obsidian", "#000000", "#ffd000"],
     ["graphite", "Graphite", "#18191c", "#f1f1f1"], ["tidal", "Tidal", "#111d20", "#4fd1c5"], ["twilight", "Twilight", "#181424", "#a98bff"],
     ["aurora", "Aurora", "#1b1638", "aurora"],
     ["light", "Light", "#ffffff", "#5865f2"], ["paper", "Paper", "#fbf8f2", "#a86a12"], ["frost", "Frost", "#f9fbfd", "#2b78d0"], ["blossom", "Blossom", "#fffafc", "#c94f86"]];
-  const LIGHT = ["light", "paper", "frost", "blossom"];
+  const LIGHT = ["homebound", "light", "paper", "frost", "blossom"];
   // a little round swatch: the background with the main colour as a ring (Aurora gets its gradient)
   const swatch = v => {
     const t = T.find(x => x[0] === v) || T[0];
@@ -117,7 +117,7 @@ playMotion($("chips"), mChips);
       `<circle cx="10" cy="10" r="8" fill="${t[2]}" stroke="${ring}" stroke-width="3.5"/>${LIGHT.includes(t[0]) ? `<circle cx="10" cy="10" r="6.25" fill="none" stroke="#000" stroke-opacity=".12" stroke-width=".75"/>` : ""}</svg>`;
     return "data:image/svg+xml," + encodeURIComponent(svg);
   };
-  const cur = document.documentElement.dataset.theme || "discord";   // the head script already checked the saved one
+  const cur = document.documentElement.dataset.theme || "resonance";   // the head script already checked the saved one
   $("themeBox").innerHTML = csel('id="theme" title="Colour theme"', T.map(x => [x[0], x[1]]), cur, { cls: "srv-dd theme-dd", icon: swatch, search: false });
   window.THEME_SW = { T, swatch };
   window.themePick = v => {   // same as choosing it in the dropdown
@@ -132,7 +132,7 @@ playMotion($("chips"), mChips);
   $("theme").addEventListener("change", e => {
     const root = document.documentElement;
     if (!REDUCED) { root.classList.add("theme-fade"); clearTimeout(themes.t); themes.t = setTimeout(() => root.classList.remove("theme-fade"), 450); }
-    root.dataset.theme = e.target.value; root.classList.toggle("light", LIGHT.includes(e.target.value)); store.set("wuwa.theme", e.target.value); onpSync();
+    root.dataset.theme = e.target.value; root.classList.toggle("light", LIGHT.includes(e.target.value)); root.classList.toggle("ww", WW_TH.includes(e.target.value)); store.set("wuwa.theme", e.target.value); onpSync(); wwBg(); pageBg(); if ($("stBg")) { $("stBg").outerHTML = stBgHtml(); segGo($("stBg")); }
     homeWelcomeSync();
     document.querySelectorAll("#pfBody .st-th").forEach(b => b.classList.toggle("on", b.dataset.theme === e.target.value));
     stDirty();
@@ -387,6 +387,8 @@ const PITY_CAP = { 5: 50, 7: 1 };   // Novice Convene: 50, Giveback (selector): 
 const FREE_POOLS = [7];
 const astOf = p => FREE_POOLS.includes(p.type) ? 0 : p.total * 160;
 const allAst = () => pools.reduce((a, p) => a + astOf(p), 0);
+// The Novice and Beginner's Choice Convenes close for good with the first 5-star (or their last pull), and the Giveback one after its only pull
+const CLOSES = { 5: 50, 6: 80, 7: 1 }, poolDone = p => !!CLOSES[p.type] && (p.fives.length > 0 || p.total >= CLOSES[p.type]);
 const DEFAULT_ART = { 3: "Encore", 4: "Lustrous Razor", 5: "Jianxin", 6: "Calcharo" };
 function bannerInfo(type) { const b = (DATA && DATA.banners) || {}; return b[type] || b[String(type)] || null; }
 function timeLeft(end, official) {
@@ -465,7 +467,7 @@ function renderBanners() {
       const lastArt = [...p.fives].reverse().find(r => ART[r.n]) || [...p.fours].reverse().find(r => ART[r.n]);
       if (lastArt) arts = [ART[lastArt.n]];
     }
-    const left = end ? timeLeft(end, live.length > 0) : "";
+    const fin = poolDone(p), left = fin ? "Finished" : end ? timeLeft(end, live.length > 0) : "";
     const cap = PITY_CAP[p.type] || 80;
     const multi = slides.length > 1, cur = multi ? (bnSlide[g] || 0) % slides.length : 0;
     const art = multi
@@ -473,11 +475,11 @@ function renderBanners() {
       : arts.map(src => `<img class="art ${/weapon-/.test(src) ? "wp" : ""}" src="${esc(src)}" alt="" loading="lazy">`).join("");
     const who = multi ? `<div class="bwho" aria-hidden="true"><span class="bdots">${slides.map((n, i) => `<i data-i="${i}" class="${i === cur ? "cur" : ""}"></i>`).join("")}</span>
       <span class="bwn">${slides.map((n, i) => `<span class="${i === cur ? "cur" : ""}">${esc(n)}</span>`).join("")}</span></div>` : "";
-    const tip = bannerTip(p.name, feat, left, isWpn) + pityTip(p.p5, cap);
+    const tip = bannerTip(p.name, feat, fin ? "" : left, isWpn) + (fin ? `<div class="bt-pity"><small>${p.type === 7 ? "You've picked your 5" + STAR + "." : `This banner closed after ${p.fives.length ? "your 5" + STAR : "its last pull"}, so it has no pity any more.`}</small></div>` : pityTip(p.p5, cap));
     return `<button class="bcard ${p.type === state.pool ? "on" : ""}" data-t="${p.type}" data-g="${g}" data-tiph="${esc(tip)}" aria-label="${esc([p.name, feat.join(", "), left].filter(Boolean).join(", "))}">
       <div class="pity">
-        <div class="g"><div class="big">${p.p5}/${cap}</div><div class="lbl">5${STAR} Pity</div>${pityBar(p.p5, cap)}</div>
-        <div class="p"${p.type === 7 ? ' style="visibility:hidden" aria-hidden="true"' : ""}><div class="big">${p.p4}/10</div><div class="lbl">4${STAR} Pity</div></div>
+        <div class="g">${fin ? `<div class="big">${p.total}</div><div class="lbl">${p.total === 1 ? "Pull" : "Pulls"} Used</div>` : `<div class="big">${p.p5}/${cap}</div><div class="lbl">5${STAR} Pity</div>${pityBar(p.p5, cap)}`}</div>
+        <div class="p"${p.type === 7 ? ' style="visibility:hidden" aria-hidden="true"' : ""}><div class="big">${fin ? p.fours.length : p.p4 + "/10"}</div><div class="lbl">4${STAR} ${fin ? "Pulled" : "Pity"}</div></div>
       </div>
       <div class="bfoot"><div class="bname">${esc(p.name)}</div>${who}${left ? `<div class="bleft">${left}</div>` : ""}</div>
       ${art}
@@ -516,9 +518,10 @@ function renderPanels() {
     <div class="kv"><span>Total Astrites</span><span class="kv-v">${FREE_POOLS.includes(p.type) ? "" : `<i class="it" data-ico="ast"></i>`}<b>${FREE_POOLS.includes(p.type) ? "Free" : fmt(astOf(p))}</b></span></div>
     <div class="kv g"><span>5${STAR} Pulls</span><b>${p.fives.length}</b></div>
     <div class="kv p"><span>4${STAR} Pulls</span><b>${p.fours.length}</b></div>
-    <div class="ov-foot">Next 5${STAR} <b>${p.type === FEATURED_RES ? (p.guaranteed ? "Guaranteed" : "50/50") : "-"}</b></div>`;
+    <div class="ov-foot">${poolDone(p) ? "Finished" : `Next 5${STAR} <b>${p.type === FEATURED_RES ? (p.guaranteed ? "Guaranteed" : "50/50") : "-"}</b>`}</div>`;
 
   const free = FREE_POOLS.includes(p.type), q = free ? 5 : state.luck;   // the free selector has no luck to rate, and no 4-stars
+  const none = poolDone(p) ? "Not in your history" : "Pull more to unlock";
   itemIcons($("overview"));
   $("luckTitle").innerHTML = `${q}&#10022; Luck Rating`;
   $("luckPrev").innerHTML = ICON.prev; $("luckNext").innerHTML = ICON.next;
@@ -532,19 +535,19 @@ function renderPanels() {
     const rate = p.total ? p.fives.length / p.total * 100 : 0;
     html = meter(p.type === FEATURED_RES ? "Average Featured Pity" : "Average 5" + STAR + " Pity", avg == null ? "???" : avg.toFixed(2),
       avg == null ? 0 : (1 - (avg - 1) / 79) * 100,
-      pities.length ? `Best ${Math.min(...pities)} \u00b7 Worst ${Math.max(...pities)}` : "Pull more to unlock", false, "",
+      pities.length ? `Best ${Math.min(...pities)} \u00b7 Worst ${Math.max(...pities)}` : none, false, "",
       "How many pulls your 5" + STAR + "s on this banner took, on average. Lower is luckier.\n\nWith the official odds (1.8% a pull on average, soft pity included) a 5" + STAR + " takes about 56 pulls.");
     html += meter("Pull Ratio", p.fives.length ? rate.toFixed(2) + "%" : "???", rate / 2.5 * 100,
-      p.fives.length ? `${p.fives.length} in ${fmt(p.total)} pulls` : "Pull more to unlock", false, "",
+      p.fives.length ? `${p.fives.length} in ${fmt(p.total)} pulls` : none, false, "",
       "The share of your pulls on this banner that were 5" + STAR + ". Higher is luckier.\n\nThe official average is 1.8%, about 1 in every 56 pulls. The bar is full at 2.5%.");
     if (p.type === FEATURED_RES) {
       const n = p.won + p.lost, wr = n ? p.won / n * 100 : 0;
-      html += meter("50/50 Wins", n ? wr.toFixed(1) + "%" : "???", wr, n ? `${p.won} won \u00b7 ${p.lost} lost` : "Pull more to unlock", false, "",
+      html += meter("50/50 Wins", n ? wr.toFixed(1) + "%" : "???", wr, n ? `${p.won} won \u00b7 ${p.lost} lost` : none, false, "",
         "How many of your 50/50s you won: the featured 5" + STAR + " instead of a standard one. The odds are 50%.\n\nThe 5" + STAR + " after a lost 50/50 is guaranteed, so it isn't counted.");
     } else {
       html += meter("5" + STAR + " Pulled", String(p.fives.length), Math.min(100, p.fives.length * 10),
-        p.type === 7 ? "Every pull is a 5" + STAR + " of your choice" : `${(PITY_CAP[p.type] || 80) - p.p5} pulls until hard pity`, true, "",
-        p.type === 7 ? "How many 5" + STAR + "s you picked on this banner." : "How many 5" + STAR + "s you got on this banner. Below: how many pulls are left until the next one is certain.");
+        p.type === 7 ? "Every pull is a 5" + STAR + " of your choice" : poolDone(p) ? "Finished" : `${(PITY_CAP[p.type] || 80) - p.p5} pulls until hard pity`, true, "",
+        poolDone(p) && p.type !== 7 ? "How many 5" + STAR + "s you got on this banner. It closed after that, so there's no next one." : p.type === 7 ? "How many 5" + STAR + "s you picked on this banner." : "How many 5" + STAR + "s you got on this banner. Below: how many pulls are left until the next one is certain.");
     }
     const lp = poolLuck(p);
     if (lp != null) {
@@ -560,13 +563,13 @@ Worked out exactly from the official odds: 0.8% a pull, 1.8% on average with sof
     const rate4 = p.total ? p.fours.length / p.total * 100 : 0;
     const chars = p.fours.filter(f => /resonator/i.test(f.k)).length;
     html = meter("Average 4" + STAR + " Pity", avg4 == null ? "???" : avg4.toFixed(2), avg4 == null ? 0 : (1 - (avg4 - 1) / 9) * 100,
-      pities.length ? `Best ${Math.min(...pities)} \u00b7 Worst ${Math.max(...pities)}` : "Pull more to unlock", false, "p",
+      pities.length ? `Best ${Math.min(...pities)} \u00b7 Worst ${Math.max(...pities)}` : none, false, "p",
       "How many pulls your 4" + STAR + "s on this banner took, on average. Lower is luckier.\n\nA 4" + STAR + " or better is certain at least every 10 pulls.");
     html += meter("Pull Ratio", p.fours.length ? rate4.toFixed(2) + "%" : "???", rate4 / 15 * 100,
-      p.fours.length ? `${p.fours.length} in ${fmt(p.total)} pulls` : "Pull more to unlock", false, "p",
+      p.fours.length ? `${p.fours.length} in ${fmt(p.total)} pulls` : none, false, "p",
       "The share of your pulls on this banner that were 4" + STAR + ". Higher is luckier. The bar is full at 15%.");
     html += meter("Resonators", p.fours.length ? (chars / p.fours.length * 100).toFixed(1) + "%" : "???", p.fours.length ? chars / p.fours.length * 100 : 0,
-      p.fours.length ? `${chars} resonators \u00b7 ${p.fours.length - chars} weapons` : "Pull more to unlock", false, "p",
+      p.fours.length ? `${chars} resonators \u00b7 ${p.fours.length - chars} weapons` : none, false, "p",
       "The share of your 4" + STAR + "s that were resonators rather than weapons.");
   }
   $("luck").innerHTML = html;
@@ -583,10 +586,10 @@ function renderRecent() {
   state.recentPage = Math.min(state.recentPage, pages - 1);
   const slice = list.slice(state.recentPage * state.recentPer, (state.recentPage + 1) * state.recentPer);
   $("recent").innerHTML = slice.map(r => `
-    <div class="cell q${r.q}">
+    <button class="cell q${r.q}" type="button" data-i="${r.no - 1}" aria-label="${esc(`${r.n}, ${pityLbl(r)}. Share this pull`)}">
       ${avatar(r.n, r.q, { pity: r.pity, spark: r.status === "won",
-        title: `${r.n}\n${r.t}\n${pityLbl(r)}${r.status === "lost" ? " \u00b7 lost 50/50" : r.status === "won" ? " \u00b7 won 50/50" : r.status === "guar" ? " \u00b7 guaranteed" : ""}` })}
-    </div>`).join("") || `<div class="empty">(no records to show)</div>`;
+        title: `${r.n}\n${r.t}\n${pityLbl(r)}${r.status === "lost" ? " \u00b7 lost 50/50" : r.status === "won" ? " \u00b7 won 50/50" : r.status === "guar" ? " \u00b7 guaranteed" : ""}\n\nClick to share it` })}
+    </button>`).join("") || `<div class="empty">(no records to show)</div>`;
   pager($("recentPager"), list.length, state.recentPage, state.recentPer, [20, 40, 80],
     pg => { state.recentPage = pg; renderRecent(); }, per => { state.recentPer = per; state.recentPage = 0; saveFilters(); renderRecent(); }, "Items per page");
 }

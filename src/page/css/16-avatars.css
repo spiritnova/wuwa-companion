@@ -17,5 +17,8 @@
 
   .grid-av{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:16px;min-height:64px}
   @media (min-width:1024px){.grid-av{grid-template-columns:repeat(auto-fill,minmax(64px,1fr))}}
-  .grid-av .cell{cursor:default}
+  .grid-av .cell{justify-self:start;padding:0;border:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer;border-radius:50%}
+  .grid-av .cell .av{transition:transform .18s ease} .grid-av .cell .img{transition:box-shadow .18s ease}
+  .grid-av .cell:hover .av,.grid-av .cell:focus-visible .av{transform:scale(1.08)} .grid-av .cell:active .av{transform:scale(1.02)}
+  .grid-av .cell:hover .img,.grid-av .cell:focus-visible .img{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--five)} .grid-av .cell.q4:hover .img,.grid-av .cell.q4:focus-visible .img{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--four)} .grid-av .cell:focus-visible{outline:none}
 

@@ -442,7 +442,7 @@ async function olAdd() {
 }
 
 // ---- the window
-const OL_HELP = "Sign in with Google to compare builds with friends: theirs show up next to yours in Best Builds and Best Echoes.\n\nWhat's shared: your builds (echoes, stats and weapon), only with friends you've accepted. Your UID, pulls, Collection, plans and settings stay on this PC.\n\nFriends add you by your username. Your Google email is never shown to anyone.\n\nEach profile on this PC signs in on its own.";
+const OL_HELP = "Sign in with Google to compare builds with friends: theirs show up next to yours in Best Builds and Best Echoes.\n\nWhat's shared: your builds (echoes, stats and weapon), only with friends you've accepted. Your pulls, Collection, plans and settings stay on this PC, and so does your UID unless you turn it on for your friend card.\n\nFriends add you by your username. Your Google email is never shown to anyone.\n\nEach profile on this PC signs in on its own.";
 const OL_G = '<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
 const OL_PPL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9" r="2.6"/><path d="M15.8 14.6c2.4-.3 4.3 1.2 4.8 4.4"/></svg>';
 function olFormHtml() {
@@ -602,8 +602,18 @@ $("olModal").addEventListener("keydown", e => {
   ol.s = olGet("ol"); ol.me = ol.s ? olGet("olme") || undefined : undefined; ol.fr = ol.s ? olGet("olfr") : null;
   const w = olGet("olw");
   if (!ol.s && w && w.pair && Date.now() - w.t < 10 * 60e3) { ol.wait = w; olPoll(); } else olPut("olw", null);
-  if (ol.s) { olRefresh(true); setInterval(() => { if (!document.hidden) olRefresh(true); }, 5 * 60e3); }
+  if (ol.s) olRefresh(true);
+  setInterval(() => { if (ol.s && !document.hidden) olRefresh(true); }, 5 * 60e3);
 })();
+// signed in or out somewhere else (another tab, or the Gacha Hub, which uses the same login): follow along
+addEventListener("storage", e => {
+  if (e.key !== olK("ol")) return;
+  const x = olGet("ol"), same = x && ol.s && x.id === ol.s.id;
+  if (same) { ol.s = x; return; }
+  if (!x) { if (ol.s) olDrop(""); return; }
+  clearTimeout(olPoll.t); ol.wait = null; ol.s = x; ol.me = undefined; ol.fr = null; ol.view = ""; ol.form = null; olSay("");
+  renderOl(); olRefresh(true);
+});
 // ---- sharing builds: every build with echo substats goes up a few seconds after it changes, unless it's set to Not shared
 // (wuwa.olHide). What goes up: the build as saved, plus who wears it as this PC sees them (element, sequence, weapon rank),
 // so a friend's app grades it the same way. wuwa._olsync remembers what's up there, so only changes are sent.
@@ -1051,7 +1061,7 @@ $("pfModal").addEventListener("input", e => {
 function setData(d) {
   if (upd.on && d && d.app && d.app.version && d.app.version !== upd.from) { sessionStorage.removeItem("wuwa.upd"); location.reload(); return; }   // the new version is in
   DATA = d;
-  officialTimes(); kitsFill();
+  officialTimes(); kitsFill(); if (!wwPics.ok) wwPics(true);
   try { ecTabIc(); const ni = document.querySelector(".nav .nav-ei"); if (ni && DATA.echoIc && !ni.querySelector(".ic-echo")) ni.innerHTML = ECHO_I(); gtabsSync(); } catch (e) { }
   if (profOnData()) return;   // switching to the account that was just fetched
   computePools();
@@ -1110,6 +1120,22 @@ function stTimed(el, key, ms) {
   go();
 }
 $("status").querySelector(".st-x").onclick = () => { clearTimeout(toastTimer); $("status").classList.add("hidden"); };
+// The Gacha Hub (a separate app) leaves hub.js here when it's on this PC: the app's name then opens a list of the games.
+// Without it nothing changes.
+window.__gachaHub = h => {
+  const box = document.querySelector(".brand"); if (!h || !h.hub || !box || box.querySelector(".gh-b")) return;
+  const MK = { hub: '<path d="M8.5 5 15 11.5 8.5 18 2 11.5Z"/><path d="M15.5 6 22 12.5 15.5 19 9 12.5Z" fill="currentColor" stroke="none" opacity=".8"/>', sp: '<path d="M12 2 21 12 12 22 3 12Z"/><path d="M12 7v10M8.5 12h7M12 7l-2 2.5M12 7l2 2.5"/>' };
+  const mark = box.querySelector(".mark").outerHTML, ic = id => id === "wuwa" ? mark : '<svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">' + (MK[id] || MK.hub) + "</svg>";
+  const row = (id, name, sub, url, pic) => `<a ${url ? `href="${esc(url)}"` : 'class="on" aria-current="page" tabindex="-1"'}>${pic ? `<img class="mark pic" src="${esc(pic)}" alt="">` : ic(id)}<b>${esc(name)}<small>${esc(sub)}</small></b></a>`;
+  box.classList.add("gh");
+  box.innerHTML = `<button class="gh-b" type="button" aria-expanded="false" aria-haspopup="true" aria-label="Switch game">${box.innerHTML}<svg class="gh-c" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+    <div class="gh-m">${row("hub", "Gacha Hub", "All your games", h.hub)}${arr(h.games).map(g => row(g.id, g.name, g.id === "wuwa" ? "You're here" : "Open tracker", g.url, g.icon)).join("")}</div>`;
+  const b = box.querySelector(".gh-b"), set = o => { box.classList.toggle("open", o); b.setAttribute("aria-expanded", o); };
+  b.onclick = () => set(!box.classList.contains("open"));
+  document.addEventListener("click", e => { if (!box.contains(e.target)) set(false); });
+  box.addEventListener("keydown", e => { if (e.key === "Escape" && box.classList.contains("open")) { e.stopPropagation(); set(false); b.focus(); } });
+};
+loadScript("hub.js");
 loadScript("data.js");
 setInterval(() => loadScript("status.js"), 1000);
 loadScript("status.js");

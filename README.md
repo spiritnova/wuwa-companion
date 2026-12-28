@@ -10,7 +10,7 @@ A free companion app for **Wuthering Waves** that runs on your own PC. It reads 
 - **Echoes**: a Swap Checker that compares two echoes and equips the better one, a Swap Finder for echoes worth trading between resonators, a Bag for echoes nobody is wearing, echoes read from screenshots (paste, drop or pick them, check, then save), the Transducer's best reroll and its odds, leaderboards of your rarest echoes and best-built characters, echo grades and rarity, a tuning simulator, and an Echo Plan: the game's Echo Management (which echoes to lock or discard as they drop), with a ready-made plan and its share code
 - **Teams**: the teams you can make right now and who to focus on next
 - **Endstate Matrix**: this phase's bosses in order with what they resist and are weak to, the buffs, and which of your teams to send in, each playing on until it falls
-- **Simulators and more**: a Convene simulator with the real odds, WuWa Wrapped (your year in pulls, as a picture to share) and achievements
+- **Simulators and more**: a Convene simulator with the real odds, WuWa Wrapped (your year in pulls, as a picture to share), share pictures of a banner or a single pull, and achievements
 - **Friends** (optional): sign in with Google, add friends by username, share the builds you pick, and see your builds and echoes ranked with theirs on the Leaderboard
 - **Everywhere**: point at a resonator, weapon or echo for its card, right-click a picture for shortcuts, and press Ctrl+K to search the whole app
 - **Reset timers**: daily, weekly, Tower of Adversity, Whimpering Wastes and Endstate Matrix
@@ -59,7 +59,7 @@ When you sign in (Community > Friends, with Google), this is kept online:
 - **Your friends**: who you've sent requests to and who you're friends with.
 - **Builds you share**: each shared character's echoes, stats and weapon. You choose which builds are shared, and only friends you've accepted can see them.
 
-Your UID, pull history, Collection, plans and settings are never uploaded. It's stored on Supabase (the database) and Vercel (the sign-in website), and nothing is sold or used for ads.
+Your pull history, Collection, plans and settings are never uploaded. Your UID is only uploaded if you turn it on for your friend card. It's stored on Supabase (the database) and Vercel (the sign-in website), and nothing is sold or used for ads.
 
 To remove it all, open **Settings > Privacy & Data > Delete my online data**. The copy on your PC stays. The full [privacy page](https://wuwa-companion-web.vercel.app/privacy) says the same.
 

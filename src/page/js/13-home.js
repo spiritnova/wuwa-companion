@@ -569,11 +569,11 @@ function pageBgWho(any) {   // any: not the build page's own (for the pictures i
   }
   return liveBanners(FEATURED_RES).flatMap(b => arr(b.five)).find(ok) || "";
 }
-function pageBg() {
+function pageBg() {   // the game's own themes bring their own background
   if (!DATA) return;
   let L = $("pageBg");
   if (!L) { L = document.createElement("div"); L.id = "pageBg"; L.setAttribute("aria-hidden", "true"); document.body.prepend(L); }
-  const n = hbg.k === "solid" ? "" : pageBgWho(), sp = hbg.k === "blur" && n ? artsOf(n).sp : "", key = hbg.k + "|" + n; if (hbg.key === key) return; hbg.key = key;
+  const n = hbg.k === "solid" || wwOn() ? "" : pageBgWho(), sp = hbg.k === "blur" && n ? artsOf(n).sp : "", key = hbg.k + "|" + n; if (hbg.key === key) return; hbg.key = key;
   const add = (cls, html, P) => {   // the new one fades in over the old one
     if (hbg.key !== key) return;
     const i = document.createElement("i"); i.className = cls; i.innerHTML = html; if (P) P.forEach((c, j) => i.style.setProperty("--g" + (j + 1), c));
@@ -588,9 +588,10 @@ function pageBg() {
 function stBgHtml() {
   const n = pageBgWho(true), sp = n && artsOf(n).sp;
   if (n) artColors(n).then(P => { const g = document.querySelector("#pfBody .st-bgp .gl"); if (P && g) P.forEach((c, i) => g.style.setProperty("--g" + (i + 1), c)); });
-  return `<div class="st-card" id="stBg">${stHead("pic", "Background", "What shows behind every page")}
-      <div class="st-bgs" role="group" aria-label="Background">${BG_K.map(([k, l]) => `<button type="button" class="st-bgo${k === hbg.k ? " on" : ""}" data-bgk="${k}" aria-pressed="${k === hbg.k}"><span class="st-bgp">${k === "blur" && sp ? `<i class="bl"><img src="${esc(sp)}" alt=""></i>` : k === "glow" ? `<i class="gl"></i>` : ""}</span>${l}<span class="st-tick">${ST_IC.check}</span></button>`).join("")}</div>
-      <div class="st-bgw${hbg.k === "solid" ? " off" : ""}"><span>Whose art${qi(BG_TIP)}</span>${segSw("stBgW", [["ban", "Banner on now"], ["me", "Your resonator"]], hbg.w, "data-bgw")}</div></div>`;
+  const own = wwOn(), dis = own ? " disabled" : "";
+  return `<div class="st-card${own ? " own" : ""}" id="stBg">${stHead("pic", "Background", own ? "This theme has its own background" : "What shows behind every page")}
+      <div class="st-bgs" role="group" aria-label="Background">${BG_K.map(([k, l]) => `<button type="button" class="st-bgo${k === hbg.k ? " on" : ""}" data-bgk="${k}" aria-pressed="${k === hbg.k}"${dis}><span class="st-bgp">${k === "blur" && sp ? `<i class="bl"><img src="${esc(sp)}" alt=""></i>` : k === "glow" ? `<i class="gl"></i>` : ""}</span>${l}<span class="st-tick">${ST_IC.check}</span></button>`).join("")}</div>
+      <div class="st-bgw${own || hbg.k === "solid" ? " off" : ""}"><span>Whose art${qi(BG_TIP)}</span>${segSw("stBgW", [["ban", "Banner on now"], ["me", "Your resonator"]], hbg.w, "data-bgw")}</div></div>`;
 }
 function bgPick(k, w) {
   if (k) hbg.k = k; if (w) hbg.w = w;

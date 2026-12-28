@@ -31,7 +31,7 @@ if (-not $OutDir) { $OutDir = [IO.Path]::Combine($ScriptDir, "wuwa-data") }
 
 # The app's version, and the public GitHub repository ("owner/name") its releases come from.
 # Raise $AppVersion for every release; the tag on GitHub must match (e.g. v1.1.0). Empty $UpdateRepo = no update check.
-$AppVersion = "1.5.14"
+$AppVersion = "1.5.15"
 $UpdateRepo = "spiritnova/wuwa-companion"
 
 $UrlPattern = 'https?://[^\s"''<>]*aki[^\s"''<>]*gacha[^\s"''<>]*record\?[^\s"''<>]+'
@@ -1780,6 +1780,47 @@ function Get-ItemIcons([string]$outDir, [switch]$CacheOnly) {
     foreach ($k in $titleOf.Keys) { $f = @(& $have $k); if ($f.Count) { $out[$k] = "official/items/" + $f[0].Name } }
     return [pscustomobject]$out
 }
+# Pictures of the game's own themes (Resonance, Homebound) from the official site, saved in official\theme. The page's style names these files
+# itself and looks fine without them. The site's file names change with every version, so its main script says where they are now.
+# The landscape is the site's own top picture, looked up once a day: it changes with the game's versions.
+function Get-ThemeArt([string]$outDir) {
+    $dir = [IO.Path]::Combine($outDir, "official", "theme"); $index = [IO.Path]::Combine($dir, "theme.json")
+    $want = [ordered]@{ "bg.jpg" = "news-bg-5e0dc97a.jpg"; "line.png" = "line-86e492b1.png"; "logo.png" = "logo-small-en-36113913.png"
+        "crest-1.webp" = "logo-xjxy-big-ddbed192.webp"; "crest-2.png" = "logo-hl-big1-d1a2da46.png"; "crest-3.png" = "logo-linaxita-big-86b895f6.png"
+        "crest-4.webp" = "logo-lyr-big-03ab933c.webp"; "crest-5.webp" = "logo-zy-big-12373a0d.webp"; "crest-6.webp" = "logo-xlb-big-d9b1d6b1.webp"
+        "crest-7.webp" = "logo-cxh-big-4e7ed75e.webp"; "crest-8.png" = "logo-other-big1-71aa044d.png"; "crest-9.webp" = "logo-lhsk-big-e149e131.webp"
+        "crest-10.png" = "logo-hha-big1-ac99937a.png"; "crest-11.webp" = "logo-qq-big-2f711973.webp" }
+    $old = $null; if (Test-Path -LiteralPath $index) { try { $old = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
+    $today = (Get-Date).ToString("yyyy-MM-dd"); if ($old -and $old.day -eq $today) { return }
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $save = {   # only a real picture is kept: a file that moved answers with a web page
+        param($u, $name)
+        try {
+            $wc = New-Object Net.WebClient; $wc.Headers["User-Agent"] = "Mozilla/5.0"; $b = $wc.DownloadData($u)
+            if ($b.Length -lt 500 -or @(0x89, 0xFF, 0x52) -notcontains $b[0]) { return $false }
+            [IO.File]::WriteAllBytes([IO.Path]::Combine($dir, $name), $b); return $true
+        } catch { return $false }
+    }
+    $miss = @($want.Keys | Where-Object { -not (Test-Path -LiteralPath ([IO.Path]::Combine($dir, $_))) })
+    if ($miss.Count) {
+        try {
+            $m = [regex]::Match((Get-OfficialText "https://wutheringwaves.kurogames.com/en/main"), 'https://[^"]+/assets/index-[0-9a-f]{8}\.js')
+            if (-not $m.Success) { throw "the site has changed" }
+            $js = Get-OfficialText $m.Value; $base = $m.Value.Substring(0, $m.Value.LastIndexOf("/") + 1)
+            foreach ($k in $miss) {
+                $n = $want[$k]
+                if (-not $js.Contains($n)) { $x = [regex]::Match($js, [regex]::Escape(($n -replace '-[0-9a-f]{8}\.\w+$', '')) + '-[0-9a-f]{8}\.(png|jpg|webp)'); if ($x.Success) { $n = $x.Value } else { continue } }   # redrawn since: the same name with a new ending
+                [void](& $save ($base + $n) $k)
+            }
+        } catch { Write-Host "Theme pictures skipped: $($_.Exception.Message)" -ForegroundColor DarkGray }
+    }
+    $land = $(if ($old) { [string]$old.land } else { "" })
+    try {
+        $u = [string]((Get-OfficialText ($OfficialBase + "MainMenu.json")) | ConvertFrom-Json).pcTopPicture.coverImage
+        if ($u -match '^https://[\w.-]+\.kurogame\.com/' -and ($u -ne $land -or -not (Test-Path -LiteralPath ([IO.Path]::Combine($dir, "land.jpg")))) -and (& $save $u "land.jpg")) { $land = $u }
+    } catch { }
+    [pscustomobject]@{ day = $today; land = $land } | ConvertTo-Json | Set-Content -LiteralPath $index -Encoding UTF8
+}
 # profile cards: the game's namecards and titles (lists from encore.moe), each picture saved once in official\namecards and official\titles
 # namecard: id, name, number of its T_Card picture; title: id, name, background, left decoration, character, right decoration, text size, animated
 $NameCards = @(
@@ -2285,6 +2326,7 @@ function Write-Report($player, $history, $outDir, [switch]$Quick, [switch]$Fresh
         $official = Get-OfficialData $outDir $phases
         $leaks = Get-UpcomingChars $outDir $(if ($official) { $official.upcoming })
         $items = Get-ItemIcons $outDir
+        try { Get-ThemeArt $outDir } catch { }
         try {
             $gn = @(); if ($game8 -and $game8.chars) { $gn = @($(if ($game8.chars -is [array]) { $game8.chars | ForEach-Object { $_.name } } elseif ($game8.chars -is [Collections.IDictionary]) { $game8.chars.Keys } else { $game8.chars.PSObject.Properties.Name })) }
             $arts = Get-ResonatorArt $outDir @($gn + @($leaks.chars | ForEach-Object { $_.name }) + @($official.upcoming | Where-Object { $_.item -ne "weapon" } | ForEach-Object { $_.name }))
@@ -2343,7 +2385,7 @@ $ReportTemplate = @'
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>WuWa Companion</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Philosopher:wght@700&display=swap" rel="stylesheet">
 <script src="saved.js"></script>
 <script>
 // Settings, Collection edits, builds and plans are kept in wuwa-data\saved.js on the PC. If the browser's copy is
@@ -2391,7 +2433,7 @@ $ReportTemplate = @'
   addEventListener("unhandledrejection", function (e) { var r = e.reason; __wuwaLog("error", (r && (r.stack || r.message)) || r); });
 } catch (e) { } })();
 </script>
-<script>try { var th = localStorage.getItem("wuwa.theme"); if (!/^(discord|navy|abyss|midnight|obsidian|graphite|tidal|twilight|aurora|light|paper|frost|blossom)$/.test(th || "")) th = "discord"; document.documentElement.dataset.theme = th; document.documentElement.classList.toggle("light", /^(light|paper|frost|blossom)$/.test(th)); } catch (e) { document.documentElement.dataset.theme = "discord"; }</script>
+<script>try { var th = localStorage.getItem("wuwa.theme"); if (!/^(resonance|homebound|discord|navy|abyss|midnight|obsidian|graphite|tidal|twilight|aurora|light|paper|frost|blossom)$/.test(th || "")) th = "resonance"; document.documentElement.dataset.theme = th; document.documentElement.classList.toggle("light", /^(homebound|light|paper|frost|blossom)$/.test(th)); document.documentElement.classList.toggle("ww", /^(resonance|homebound)$/.test(th)); } catch (e) { document.documentElement.dataset.theme = "discord"; }</script>
 <style>
   :root{
     color-scheme:dark;
@@ -2485,6 +2527,18 @@ $ReportTemplate = @'
   .bar.main{height:56px;gap:20px}
   .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15px;white-space:nowrap}
   .brand .mark{width:24px;height:24px;color:var(--fg)}
+  /* game switcher: only when the Gacha Hub is on this PC */
+  .gh{position:relative}
+  .gh-b{display:flex;align-items:center;gap:10px;height:38px;margin-left:-8px;padding:0 9px 0 8px;border:0;border-radius:calc(8px*var(--rk,1));background:none;color:inherit;font:inherit;cursor:pointer;transition:background .15s}
+  .gh-b:hover,.gh.open .gh-b{background:var(--accent)}
+  .gh-c{width:11px;height:11px;opacity:.6;transition:transform .2s var(--ease)} .gh.open .gh-c{transform:rotate(180deg)}
+  .gh-m{position:absolute;left:-8px;top:calc(100% + 8px);z-index:60;width:250px;padding:6px;border-radius:calc(12px*var(--rk,1));background:var(--card);box-shadow:var(--hl-lg);opacity:0;visibility:hidden;transform:translateY(-6px);transition:opacity .16s,transform .2s var(--ease),visibility .16s}
+  .gh.open .gh-m{opacity:1;visibility:visible;transform:none}
+  .gh-m a{display:flex;align-items:center;gap:12px;padding:9px 10px;border-radius:calc(8px*var(--rk,1));color:var(--fg);text-decoration:none;transition:background .12s}
+  .gh-m a[href]:hover{background:var(--accent)} .gh-m a.on{background:var(--fg-10)}
+  .gh-m b{font-weight:600;font-size:14px;line-height:1.35} .gh-m small{display:block;font-weight:400;font-size:12.5px;color:var(--fg-50)}
+  .mark.pic{border-radius:24%;object-fit:cover} .gh-m .mark.pic{width:34px;height:34px} .gh-m a > svg.mark{margin:5px} .gh-m a{min-height:52px}   /* the games' own icons */
+  :root[data-theme="aurora"] .gh-m{background:#1b1638}
   .nav{display:flex;height:100%;margin-left:6px}
   .nav a{position:relative;display:flex;align-items:center;gap:8px;height:100%;padding:0 12px;color:var(--fg);text-decoration:none;font-size:14px}
   .nav a{color:var(--fg-75);transition:color .15s}
@@ -2519,11 +2573,12 @@ $ReportTemplate = @'
   .wr-cover p{margin:0;color:rgba(255,255,255,.75);font-size:16px}
   .wr-cover p b{color:#ffd25a}
   .wr-stats{position:relative;display:grid;grid-template-columns:repeat(2,minmax(150px,1fr));gap:12px}
-  .wr-stats > div{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:14px 18px;display:flex;flex-direction:column;gap:2px;backdrop-filter:blur(4px)}
+  .wr-stats > div{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.08);border-radius:calc(14px*var(--rk,1));padding:14px 18px;display:flex;flex-direction:column;gap:2px;backdrop-filter:blur(4px)}
   .wr-stats b{font-size:30px;line-height:36px;font-weight:800;font-variant-numeric:tabular-nums}
   .wr-stats b.g{color:#ffd25a}
   .wr-stats b.p{color:#d8a6f7}
   .wr-stats span{font-size:12.5px;color:rgba(255,255,255,.65);display:flex;align-items:center;gap:5px}
+  @media (max-width:480px){.wr-stats{width:100%;grid-template-columns:repeat(2,minmax(0,1fr))}.wr-stats > div{padding:12px 14px}.wr-stats b{font-size:25px;line-height:32px}}
   .wr-cover .qi{background:rgba(255,255,255,.12);color:rgba(255,255,255,.8);border-color:transparent}
   @media (max-width:860px){.wr-cover{grid-template-columns:1fr;padding:28px 24px;gap:22px}}
   .wr-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:16px;margin-top:16px}
@@ -2538,7 +2593,7 @@ $ReportTemplate = @'
   .wr-foot{margin:auto 0 0;font-size:13px;color:var(--fg-75);display:flex;align-items:center;gap:5px;flex-wrap:wrap}
   .wr-foot b{color:var(--fg)}
   .wr-hero{display:flex;align-items:center;gap:16px;min-width:0}
-  .wr-hero img{width:84px;height:104px;border-radius:14px;object-fit:cover;object-position:top;background:#141a2e;flex:none;box-shadow:0 6px 18px rgba(0,0,0,.25)}
+  .wr-hero img{width:84px;height:104px;border-radius:calc(14px*var(--rk,1));object-fit:cover;object-position:top;background:#141a2e;flex:none;box-shadow:0 6px 18px rgba(0,0,0,.25)}
   .wr-hero-t{display:flex;flex-direction:column;gap:3px;min-width:0}
   .wr-hero-t > b{font-size:20px;line-height:24px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .wr-hero-t span{font-size:14px;color:var(--fg-75)}
@@ -2554,7 +2609,7 @@ $ReportTemplate = @'
   @keyframes coinIn{from{opacity:0;transform:scale(.2) rotateY(180deg)}}
   .wr-bars{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:6px;height:130px}
   .wr-bar{display:flex;flex-direction:column;justify-content:flex-end;align-items:stretch;gap:5px;min-width:0}
-  .wr-bar i{display:block;height:calc(var(--h) * .82);min-height:3px;border-radius:6px 6px 2px 2px;background:color-mix(in oklab,var(--primary) 34%,transparent);transform-origin:bottom;animation:barUp .7s var(--ease) backwards;animation-delay:calc(var(--i) * 40ms)}
+  .wr-bar i{display:block;height:calc(var(--h) * .82);min-height:3px;border-radius:calc(6px*var(--rk,1)) calc(6px*var(--rk,1)) 2px 2px;background:color-mix(in oklab,var(--primary) 34%,transparent);transform-origin:bottom;animation:barUp .7s var(--ease) backwards;animation-delay:calc(var(--i) * 40ms)}
   .wr-bar.top i{background:var(--primary)}
   .wr-bar span{font-size:11px;line-height:14px;color:var(--fg-50);text-align:center}
   @keyframes barUp{from{transform:scaleY(0)}}
@@ -2578,7 +2633,7 @@ $ReportTemplate = @'
   .sim-cards.flip:not(.shown) .sim-in{animation:simFlip .7s var(--ease) backwards;animation-delay:calc(260ms + var(--i) * 110ms)}
   .sim-cards.flip:not(.shown) .sim-card{animation:rise .35s var(--ease) backwards;animation-delay:calc(var(--i) * 30ms)}
   @keyframes simFlip{from{transform:rotateY(180deg)}}
-  .sim-back,.sim-front{position:absolute;inset:0;border-radius:14px;backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden}
+  .sim-back,.sim-front{position:absolute;inset:0;border-radius:calc(14px*var(--rk,1));backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden}
   .sim-back{transform:rotateY(180deg);background:linear-gradient(145deg,#1b2140,#2a2050);display:grid;place-items:center;border:1px solid rgba(255,255,255,.14)}
   .sim-back span{font-size:34px;color:rgba(255,255,255,.35)}
   .sim-front{background:#141a2e;border:2px solid rgba(127,167,238,.55)}
@@ -2604,10 +2659,10 @@ $ReportTemplate = @'
   .sim-btns{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0;align-items:center}
   /* Echo Plan (the game's Echo Management) */
   .epl-hr{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-  .epl-who{height:26px;padding:0 10px;border-radius:13px;display:inline-flex;align-items:center;font-size:12px;font-weight:700;background:var(--accent);color:var(--fg-75)}
+  .epl-who{height:26px;padding:0 10px;border-radius:calc(13px*var(--rk,1));display:inline-flex;align-items:center;font-size:12px;font-weight:700;background:var(--accent);color:var(--fg-75)}
   .epl-who.mine{background:color-mix(in oklab,var(--primary) 18%,transparent);color:var(--primary)}
   .epl-edit{height:34px;padding:0 16px;font-size:13.5px}
-  .epl-top{display:flex;align-items:center;justify-content:space-between;gap:12px 24px;flex-wrap:wrap;margin:-14px 0 20px;padding:12px 14px;border-radius:12px;background:color-mix(in oklab,var(--bg) 55%,transparent);border:1px solid var(--accent)}
+  .epl-top{display:flex;align-items:center;justify-content:space-between;gap:12px 24px;flex-wrap:wrap;margin:-14px 0 20px;padding:12px 14px;border-radius:calc(12px*var(--rk,1));background:color-mix(in oklab,var(--bg) 55%,transparent);border:1px solid var(--accent)}
   .epl-code{display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0}
   .epl-k{display:inline-flex;align-items:center;font-size:13px;font-weight:600;color:var(--fg-75)}
   .epl-cv{font:600 16px/1 ui-monospace,Consolas,monospace;letter-spacing:.04em;color:var(--fg);user-select:all;overflow-wrap:anywhere}
@@ -2620,7 +2675,7 @@ $ReportTemplate = @'
   .epl-autov.on b{color:var(--good-t)}
   .ep{display:grid;grid-template-columns:minmax(250px,340px) minmax(0,1fr);gap:20px;align-items:start}
   .epl-list{display:grid;gap:6px;max-height:640px;overflow:auto;padding-right:6px;scrollbar-width:thin}
-  .epl-set{display:flex;align-items:center;gap:11px;min-height:48px;padding:7px 10px;border-radius:10px;border:1px solid transparent;background:color-mix(in oklab,var(--bg) 55%,transparent);
+  .epl-set{display:flex;align-items:center;gap:11px;min-height:48px;padding:7px 10px;border-radius:calc(10px*var(--rk,1));border:1px solid transparent;background:color-mix(in oklab,var(--bg) 55%,transparent);
           color:var(--fg-75);font-size:13.5px;font-weight:600;cursor:pointer;outline:none;transition:background .15s,color .15s,border-color .15s}
   .epl-set:hover,.epl-set:focus-visible{background:var(--accent);color:var(--fg)}
   .epl-set.none:not(.sel){color:var(--fg-50)} .epl-set.none:not(.sel) img{opacity:.55}
@@ -2628,7 +2683,7 @@ $ReportTemplate = @'
   .epl-set img,.epl-noic{width:30px;height:30px;flex:none;object-fit:contain}
   .epl-n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .epl-plan{min-width:0;transition:opacity .2s}
-  .epl-ph{display:flex;align-items:center;gap:12px;margin-bottom:16px;padding:10px 14px;border-radius:10px;background:color-mix(in oklab,var(--five) 10%,transparent);border:1px solid color-mix(in oklab,var(--five) 30%,transparent)}
+  .epl-ph{display:flex;align-items:center;gap:12px;margin-bottom:16px;padding:10px 14px;border-radius:calc(10px*var(--rk,1));background:color-mix(in oklab,var(--five) 10%,transparent);border:1px solid color-mix(in oklab,var(--five) 30%,transparent)}
   .epl-ph img{width:32px;height:32px;object-fit:contain}
   .epl-ph b{flex:1;min-width:0;font-size:16px}
   .epl-cost+.epl-cost{margin-top:18px}
@@ -2636,7 +2691,7 @@ $ReportTemplate = @'
   .epl-ch b{font-size:14px;letter-spacing:.04em;text-transform:uppercase;color:var(--fg-75)}
   .epl-all{display:flex;gap:14px}
   .epl-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-  .epl-st{display:flex;align-items:center;gap:9px;height:44px;padding:0 12px;border-radius:9px;border:1px solid transparent;background:color-mix(in oklab,var(--bg) 60%,transparent);
+  .epl-st{display:flex;align-items:center;gap:9px;height:44px;padding:0 12px;border-radius:calc(9px*var(--rk,1));border:1px solid transparent;background:color-mix(in oklab,var(--bg) 60%,transparent);
          color:var(--fg-75);font:inherit;font-size:14px;font-weight:600;text-align:left;min-width:0;transition:background .15s,border-color .15s,color .15s}
   .epl-st > span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .epl-st.lk{color:var(--fg);border-color:color-mix(in oklab,var(--five) 35%,transparent)}
@@ -2714,7 +2769,7 @@ $ReportTemplate = @'
   .ach-new{position:absolute;top:10px;right:12px;font-size:10.5px;font-weight:800;line-height:16px;padding:0 7px;border-radius:99px;background:var(--primary);color:var(--on-primary);animation:rise .4s var(--ease) backwards}
   @media (max-width:560px){.ach-grid,.wr-grid{grid-template-columns:1fr}.sim-dd{min-width:0;flex:1 1 100%}}
   /* ---------- quick search and What's new */
-  .qs-btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 8px 0 10px;border-radius:8px;border:1px solid var(--accent);background:var(--bg);color:var(--fg-50);font:inherit;font-size:13px;cursor:pointer;flex:none;transition:color .15s,border-color .15s,background .15s}
+  .qs-btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 8px 0 10px;border-radius:calc(8px*var(--rk,1));border:1px solid var(--accent);background:var(--bg);color:var(--fg-50);font:inherit;font-size:13px;cursor:pointer;flex:none;transition:color .15s,border-color .15s,background .15s}
   .qs-btn:hover{color:var(--fg);border-color:var(--input)}
   /* a wide search box where there is room: it gives way first when the bar gets tight */
   .qs-btn{flex:0 30 300px;min-width:150px;padding-left:12px}
@@ -2722,19 +2777,19 @@ $ReportTemplate = @'
   @media (max-width:1300px){.qs-btn{flex:none;min-width:0}}
   @media (min-width:1301px){.bar.main .nav{flex-shrink:0}}
   .qs-btn svg{width:15px;height:15px}
-  .qs-btn kbd,.qs-hint kbd{font:inherit;font-size:11px;font-weight:600;line-height:18px;padding:0 6px;border-radius:5px;background:var(--accent);color:var(--fg-75)}
+  .qs-btn kbd,.qs-hint kbd{font:inherit;font-size:11px;font-weight:600;line-height:18px;padding:0 6px;border-radius:calc(5px*var(--rk,1));background:var(--accent);color:var(--fg-75)}
   @media (max-width:1200px){.qs-btn .qs-l,.qs-btn kbd{display:none}.qs-btn{padding:0;width:32px;justify-content:center}}
   .qs.modal{align-items:flex-start;padding-top:min(14vh,120px)}
-  .qs-box{width:min(640px,100%);background:var(--card);border:1px solid var(--accent);border-radius:14px;box-shadow:0 24px 64px rgba(0,0,0,.55);overflow:hidden;display:flex;flex-direction:column;max-height:min(70vh,620px)}
+  .qs-box{width:min(640px,100%);background:var(--card);border:1px solid var(--accent);border-radius:calc(14px*var(--rk,1));box-shadow:0 24px 64px rgba(0,0,0,.55);overflow:hidden;display:flex;flex-direction:column;max-height:min(70vh,620px)}
   .qs-in{display:flex;align-items:center;gap:12px;padding:0 18px;border-bottom:1px solid var(--accent)}
   .qs-in > svg{width:20px;height:20px;color:var(--fg-50);flex:none}
   .qs-in input{flex:1;min-width:0;height:58px;border:0;background:transparent;color:var(--fg);font:inherit;font-size:17px;outline:none}
   .qs-in input::placeholder{color:var(--fg-50)}
   .qs-list{overflow:auto;padding:8px}
   .qs-head{font-size:11.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-50);padding:6px 10px 4px}
-  .qs-it{display:grid;grid-template-columns:36px minmax(0,1fr) auto;align-items:center;gap:12px;width:100%;padding:7px 10px;border:0;border-radius:10px;background:transparent;color:var(--fg);font:inherit;text-align:left;cursor:pointer;transition:background .12s}
+  .qs-it{display:grid;grid-template-columns:36px minmax(0,1fr) auto;align-items:center;gap:12px;width:100%;padding:7px 10px;border:0;border-radius:calc(10px*var(--rk,1));background:transparent;color:var(--fg);font:inherit;text-align:left;cursor:pointer;transition:background .12s}
   .qs-it.on{background:var(--fg-10)}
-  .qs-ic{width:36px;height:36px;border-radius:9px;display:grid;place-items:center;background:var(--accent);color:var(--fg-75);overflow:hidden}
+  .qs-ic{width:36px;height:36px;border-radius:calc(9px*var(--rk,1));display:grid;place-items:center;background:var(--accent);color:var(--fg-75);overflow:hidden}
   .qs-ic svg{width:17px;height:17px}
   .qs-ic.pic{border-radius:50%}
   .qs-ic img{width:100%;height:100%;object-fit:cover}
@@ -2754,7 +2809,7 @@ $ReportTemplate = @'
   .wn-box{width:min(620px,100%)}
   .wn-v{font-size:12px;font-weight:700;padding:2px 9px;border-radius:99px;background:color-mix(in oklab,var(--primary) 18%,transparent);color:var(--primary);vertical-align:3px;margin-left:6px}
   .wn-list{display:flex;flex-direction:column;gap:6px;padding-top:12px}
-  .wn-it{display:grid;grid-template-columns:28px minmax(0,1fr) 16px;gap:12px;align-items:center;padding:10px 12px;border-radius:10px;color:var(--fg);text-decoration:none;background:var(--bg);box-shadow:var(--hl);animation:rise .4s var(--ease) backwards;animation-delay:calc(120ms + var(--i) * 45ms);transition:transform .18s var(--ease),background .15s}
+  .wn-it{display:grid;grid-template-columns:28px minmax(0,1fr) 16px;gap:12px;align-items:center;padding:10px 12px;border-radius:calc(10px*var(--rk,1));color:var(--fg);text-decoration:none;background:var(--bg);box-shadow:var(--hl);animation:rise .4s var(--ease) backwards;animation-delay:calc(120ms + var(--i) * 45ms);transition:transform .18s var(--ease),background .15s}
   a.wn-it:hover{transform:translateX(3px);background:var(--fg-10)}
   .wn-n{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:12.5px;font-weight:800;background:color-mix(in oklab,var(--primary) 18%,transparent);color:var(--primary)}
   .wn-it b{display:block;font-size:14px}
@@ -2763,9 +2818,9 @@ $ReportTemplate = @'
   .wn-it{--c:var(--fg-75)} .wn-it.k-new{--c:var(--primary)} .wn-it.k-imp{--c:var(--four)} .wn-it.k-fix{--c:var(--good-t)}
   .wn-it[class*="k-"]{grid-template-columns:32px minmax(0,1fr) 16px;align-items:start;padding:12px 14px}
   .wn-it[class*="k-"] .wn-go{align-self:center}
-  .wn-ic{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;color:var(--c);background:color-mix(in oklab,var(--c) 15%,transparent)}
+  .wn-ic{width:32px;height:32px;border-radius:calc(9px*var(--rk,1));display:grid;place-items:center;color:var(--c);background:color-mix(in oklab,var(--c) 15%,transparent)}
   .wn-ic svg{width:17px;height:17px}
-  @media (max-width:520px){ .wn-it[class*="k-"]{grid-template-columns:28px minmax(0,1fr);gap:10px;padding:10px} .wn-it[class*="k-"] .wn-go{display:none} .wn-ic{width:28px;height:28px;border-radius:8px} .wn-ic svg{width:15px;height:15px} .wn-tag{padding:2px 6px;font-size:9.5px} }
+  @media (max-width:520px){ .wn-it[class*="k-"]{grid-template-columns:28px minmax(0,1fr);gap:10px;padding:10px} .wn-it[class*="k-"] .wn-go{display:none} .wn-ic{width:28px;height:28px;border-radius:calc(8px*var(--rk,1))} .wn-ic svg{width:15px;height:15px} .wn-tag{padding:2px 6px;font-size:9.5px} }
   .wn-h{display:flex;align-items:flex-start;gap:10px;margin-bottom:2px}
   .wn-h b{flex:1;min-width:0}
   .wn-tag{flex:none;margin-top:1px;padding:2px 8px;border-radius:99px;font-size:10.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--c);background:color-mix(in oklab,var(--c) 15%,transparent)}
@@ -2779,7 +2834,7 @@ $ReportTemplate = @'
   .hc-pic{width:44px;height:44px;border-radius:50%;overflow:hidden;background:var(--accent);box-shadow:0 0 0 1.5px var(--fg-10)}
   .hc-pic.q5{box-shadow:0 0 0 1.5px color-mix(in oklab,var(--five) 70%,transparent)}
   .hc-pic.q4{box-shadow:0 0 0 1.5px color-mix(in oklab,var(--four) 70%,transparent)}
-  .hc-pic.wp,.hc-pic.ec{border-radius:10px}
+  .hc-pic.wp,.hc-pic.ec{border-radius:calc(10px*var(--rk,1))}
   .hc-pic img{width:100%;height:100%;object-fit:cover}
   .hc-pic.wp img,.hc-pic.ec img{object-fit:contain;padding:3px}
   .hc-id{display:grid;min-width:0}
@@ -2791,7 +2846,7 @@ $ReportTemplate = @'
   .hc-seq{font-size:11px;font-weight:800;padding:2px 8px;border-radius:99px;background:color-mix(in oklab,var(--primary) 18%,transparent);color:var(--primary);white-space:nowrap}
   .hc-seq.no{font-weight:600;background:var(--accent);color:var(--fg-50)}
   /* resonators and weapons: their art across the top, the name over it (dark in every theme) */
-  #tip.hc:has(.hc-band){width:312px;max-width:312px;padding:0;overflow:hidden;border-radius:14px}
+  #tip.hc:has(.hc-band){width:312px;max-width:312px;padding:0;overflow:hidden;border-radius:calc(14px*var(--rk,1))}
   .hc-band{position:relative;isolation:isolate;display:flex;align-items:flex-end;gap:10px;height:128px;box-sizing:border-box;padding:12px 14px;background:linear-gradient(100deg,color-mix(in oklab,var(--ec) 20%,#121218),color-mix(in oklab,var(--ec) 40%,#15151c))}
   .hc-art{position:absolute;inset:0 0 0 auto;width:62%;z-index:-1;--mk:linear-gradient(90deg,transparent,rgba(0,0,0,.55) 30%,#000 58%);-webkit-mask-image:var(--mk);mask-image:var(--mk)}
   .hc-art img{width:100%;height:100%;object-fit:cover;object-position:50% 17%} .hc-art.pt{--mk:none} .hc-art.pt img{object-position:50% 14%} .hc-art.sq img{object-position:50% 30%}
@@ -2814,7 +2869,7 @@ $ReportTemplate = @'
   .hc-els img{width:14px;height:14px}
   .hc-users img{width:22px;height:22px;border-radius:50%;object-fit:cover;background:var(--accent);margin-right:-4px;box-shadow:0 0 0 2px var(--card)}
   .hc-ecs{display:flex;gap:6px;padding-top:2px}
-  .hc-ecs img,.hc-ecs i{width:30px;height:30px;border-radius:8px;background:var(--accent);object-fit:contain;padding:2px}
+  .hc-ecs img,.hc-ecs i{width:30px;height:30px;border-radius:calc(8px*var(--rk,1));background:var(--accent);object-fit:contain;padding:2px}
   .hc-fx{margin:0;font-size:11.5px;line-height:16px;color:var(--fg-75)}
   .hc-fx small{display:block;font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--fg-50);margin-bottom:2px}
   .hc-mains{display:grid;gap:3px;margin-top:10px;padding-top:9px;border-top:1px solid var(--accent)}
@@ -2832,7 +2887,7 @@ $ReportTemplate = @'
   .hc-cv b{color:var(--fg)}
   /* ---------- echoes from screenshots */
   .ei-box{width:min(940px,100%)}
-  .ei-drop{display:flex;align-items:center;justify-content:center;gap:14px;min-height:220px;margin-top:14px;padding:24px;border-radius:12px;border:2px dashed var(--input);color:var(--fg-75);text-align:left;cursor:pointer;transition:border-color .15s,background .15s,color .15s}
+  .ei-drop{display:flex;align-items:center;justify-content:center;gap:14px;min-height:220px;margin-top:14px;padding:24px;border-radius:calc(12px*var(--rk,1));border:2px dashed var(--input);color:var(--fg-75);text-align:left;cursor:pointer;transition:border-color .15s,background .15s,color .15s}
   .ei-drop:hover,body.ei-drag .ei-drop{border-color:var(--primary);color:var(--fg);background:color-mix(in oklab,var(--primary) 6%,transparent)}
   .ei-drop > svg{width:34px;height:34px;flex:none;color:var(--primary)}
   .ei-drop b{display:block;font-size:16px}
@@ -2841,13 +2896,13 @@ $ReportTemplate = @'
   .ei-drop.sm > svg{width:20px;height:20px}
   .ei-drop.sm b{font-size:13.5px;font-weight:600}
   .ei-nav{display:flex;gap:8px;overflow-x:auto;padding:12px 0 4px}
-  .ei-th{flex:none;width:58px;height:44px;padding:0;border-radius:8px;border:2px solid transparent;background:var(--bg);overflow:hidden;cursor:pointer;opacity:.6;transition:opacity .15s,border-color .15s}
+  .ei-th{flex:none;width:58px;height:44px;padding:0;border-radius:calc(8px*var(--rk,1));border:2px solid transparent;background:var(--bg);overflow:hidden;cursor:pointer;opacity:.6;transition:opacity .15s,border-color .15s}
   .ei-th img{width:100%;height:100%;object-fit:cover}
   .ei-th.on{opacity:1;border-color:var(--primary)}
   .ei-th.err,.ei-th.none{border-color:var(--bad, #c0392f)}
   .ei-th{position:relative;animation:eiThIn .35s var(--ease)}
   @keyframes eiThIn{from{opacity:0;transform:translateY(6px) scale(.9)}}
-  .ei-tag{position:absolute;left:3px;bottom:3px;min-width:16px;height:16px;padding:0 4px;border-radius:5px;background:rgba(0,0,0,.72);color:#fff;font-size:10.5px;line-height:16px;text-align:center}
+  .ei-tag{position:absolute;left:3px;bottom:3px;min-width:16px;height:16px;padding:0 4px;border-radius:calc(5px*var(--rk,1));background:rgba(0,0,0,.72);color:#fff;font-size:10.5px;line-height:16px;text-align:center}
   .ei-th.sure .ei-tag{background:var(--good);color:#06130a}
   .ei-th.chk .ei-tag{background:var(--five);color:#1a1300}
   .ei-th.read::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.28) 50%,transparent 70%) 0 0/300% 100%;animation:shim 1.1s linear infinite}
@@ -2860,7 +2915,7 @@ $ReportTemplate = @'
   .ei-btns kbd{margin-left:8px;padding:1px 5px;border-radius:4px;font:inherit;font-size:10.5px;font-weight:700;background:color-mix(in oklab,var(--on-primary) 14%,transparent);opacity:.75}
   @media (max-width:640px){.ei-dropw.sm{flex-direction:column;gap:0}.ei-btns kbd{display:none}}
   .ei-main{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:20px;margin-top:12px;align-items:start}
-  .ei-pic{position:sticky;top:0;border-radius:10px;overflow:hidden;background:var(--bg);box-shadow:var(--hl);cursor:zoom-in;max-height:62vh}
+  .ei-pic{position:sticky;top:0;border-radius:calc(10px*var(--rk,1));overflow:hidden;background:var(--bg);box-shadow:var(--hl);cursor:zoom-in;max-height:62vh}
   .ei-pic img{display:block;width:100%;height:auto;max-height:62vh;object-fit:contain}
   .ei-pic.big{cursor:zoom-out;max-height:none;grid-column:1 / -1}
   .ei-pic.big img{max-height:none}
@@ -2936,14 +2991,14 @@ $ReportTemplate = @'
   @media (prefers-reduced-motion:reduce){img[loading="lazy"]:not(.ld){animation:none}}
 
   /* ---------- right-click menu */
-  .ctx{position:fixed;z-index:1100;min-width:190px;padding:5px;border-radius:12px;background:var(--card);border:1px solid var(--accent);box-shadow:var(--hl-lg),0 12px 32px rgba(0,0,0,.28);
+  .ctx{position:fixed;z-index:1100;min-width:190px;padding:5px;border-radius:calc(12px*var(--rk,1));background:var(--card);border:1px solid var(--accent);box-shadow:var(--hl-lg),0 12px 32px rgba(0,0,0,.28);
     animation:ctxIn .16s var(--ease)}
   .ctx.out{animation:ctxOut .13s ease forwards}
   @keyframes ctxIn{from{opacity:0;transform:scale(.94)}}
   @keyframes ctxOut{to{opacity:0;transform:scale(.96)}}
   .ctx-h{display:flex;align-items:center;gap:9px;padding:6px 8px 8px;margin-bottom:4px;border-bottom:1px solid var(--accent);font-size:13px}
   .ctx-h img{width:26px;height:26px;border-radius:50%;object-fit:cover;object-position:top;background:var(--input)}
-  .ctx button{display:flex;align-items:center;gap:10px;width:100%;height:32px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--fg);
+  .ctx button{display:flex;align-items:center;gap:10px;width:100%;height:32px;padding:0 10px;border:0;border-radius:calc(8px*var(--rk,1));background:transparent;color:var(--fg);
     font:inherit;font-size:13px;font-weight:500;text-align:left;cursor:pointer;transition:background-color .15s}
   .ctx button svg{width:16px;height:16px;flex:none;color:var(--fg-50);transition:color .15s}
   .ctx button:hover,.ctx button:focus-visible{background:var(--input);outline:none}
@@ -2952,11 +3007,11 @@ $ReportTemplate = @'
   /* ---------- compare builds */
   .vs-box{width:min(860px,100%)}
   .vs-head{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:16px;align-items:start}
-  .vs-pick{display:flex;flex-direction:column;gap:10px;min-width:0;padding:14px;border-radius:12px;background:var(--bg);box-shadow:var(--hl)}
+  .vs-pick{display:flex;flex-direction:column;gap:10px;min-width:0;padding:14px;border-radius:calc(12px*var(--rk,1));background:var(--bg);box-shadow:var(--hl)}
   .vs-pick .vs-dd{width:100%} .vs-pick .vs-dd .dd-btn{width:100%}
   .vs-sub{display:flex;gap:8px;align-items:center} .vs-sub .vs-dd{flex:1;min-width:0} .vs-sub .btn-sm{flex:none}
   .vs-w{display:flex;align-items:center;gap:8px;min-width:0;font-size:13px;font-weight:600}
-  .vs-w img{width:26px;height:26px;border-radius:6px;background:var(--input);flex:none}
+  .vs-w img{width:26px;height:26px;border-radius:calc(6px*var(--rk,1));background:var(--input);flex:none}
   .vs-w span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .vs-w small{color:var(--fg-50);font-weight:700}
   .vs-w.none{color:var(--fg-50);font-weight:500}
   .vs-sets{display:flex;gap:6px;flex-wrap:wrap;min-height:22px}
@@ -2969,9 +3024,9 @@ $ReportTemplate = @'
   .vs-rows{display:grid;gap:4px;margin-top:18px}
   .vs-row{display:grid;grid-template-columns:minmax(0,1fr) 130px minmax(0,1fr);align-items:center;gap:10px;min-height:36px}
   .vs-l{text-align:center;font-size:12.5px;font-weight:600;color:var(--fg-50)}
-  .vs-l[data-tip]{text-decoration:underline dotted color-mix(in oklab,var(--fg) 30%,transparent);text-underline-offset:3px;cursor:help}
-  .vs-v{position:relative;display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:8px;font-weight:700;font-size:14px;font-variant-numeric:tabular-nums;isolation:isolate}
-  .vs-v::before{content:"";position:absolute;top:0;bottom:0;z-index:-1;width:var(--w,0%);border-radius:8px;background:color-mix(in oklab,var(--fg) 7%,transparent);transition:width .5s var(--ease),background-color .25s}
+  .vs-l[data-tip]{cursor:help}
+  .vs-v{position:relative;display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:calc(8px*var(--rk,1));font-weight:700;font-size:14px;font-variant-numeric:tabular-nums;isolation:isolate}
+  .vs-v::before{content:"";position:absolute;top:0;bottom:0;z-index:-1;width:var(--w,0%);border-radius:calc(8px*var(--rk,1));background:color-mix(in oklab,var(--fg) 7%,transparent);transition:width .5s var(--ease),background-color .25s}
   .vs-v.a{justify-content:flex-end} .vs-v.a::before{right:0}
   .vs-v.b::before{left:0}
   .vs-v.win{color:var(--good)} .vs-v.win::before{background:color-mix(in oklab,var(--good) 16%,transparent)}
@@ -2983,12 +3038,12 @@ $ReportTemplate = @'
     .vs-row{grid-template-columns:minmax(0,1fr) 84px minmax(0,1fr);gap:6px} .vs-v{padding:0 6px;font-size:13px}
     .vs-v .sim-grade{display:none}
   }
-  .nav-pop{position:fixed;top:0;left:0;z-index:70;min-width:210px;padding:6px;border-radius:12px;background:var(--card);border:1px solid var(--accent);
+  .nav-pop{position:fixed;top:0;left:0;z-index:70;min-width:210px;padding:6px;border-radius:calc(12px*var(--rk,1));background:var(--card);border:1px solid var(--accent);
     box-shadow:var(--hl),0 12px 32px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:2px;
     opacity:0;transform:translateY(-6px);pointer-events:none;visibility:hidden;transition:opacity .18s,transform .22s var(--ease),visibility 0s .22s}
   .nav-pop.open{opacity:1;transform:none;pointer-events:auto;visibility:visible;transition:opacity .18s,transform .22s var(--ease)}
   .nav-pop::before{content:"";position:absolute;left:0;right:0;top:-8px;height:8px}
-  .np-it{display:flex;align-items:center;gap:10px;height:36px;padding:0 12px;border:0;border-radius:8px;background:none;color:var(--fg-75);
+  .np-it{display:flex;align-items:center;gap:10px;height:36px;padding:0 12px;border:0;border-radius:calc(8px*var(--rk,1));background:none;color:var(--fg-75);
     font:inherit;font-size:14px;font-weight:600;text-align:left;cursor:pointer;white-space:nowrap;transition:background .15s,color .15s}
   .np-it:hover,.np-it:focus-visible{background:var(--accent);color:var(--fg);outline:none}
   .np-it.on{background:color-mix(in oklab,var(--primary) 14%,transparent);color:var(--fg)}
@@ -2996,7 +3051,7 @@ $ReportTemplate = @'
   .np-sep{height:1px;margin:4px 6px;background:var(--accent)}
   .np-bi{display:flex}
   .np-bi svg{width:20px;height:20px}
-  .np-n{min-width:22px;height:20px;padding:0 6px;border-radius:10px;background:var(--accent);font-size:11.5px;font-weight:700;color:var(--fg);display:flex;align-items:center;justify-content:center;margin-left:auto;font-variant-numeric:tabular-nums}
+  .np-n{min-width:22px;height:20px;padding:0 6px;border-radius:calc(10px*var(--rk,1));background:var(--accent);font-size:11.5px;font-weight:700;color:var(--fg);display:flex;align-items:center;justify-content:center;margin-left:auto;font-variant-numeric:tabular-nums}
   .np-n:empty{display:none}
   .np-it:hover .np-n{background:var(--bg)}
   .np-it.on .np-n{background:var(--primary);color:var(--on-primary)}
@@ -3010,11 +3065,11 @@ $ReportTemplate = @'
   .np-col{display:flex;flex-direction:column;gap:2px;min-width:0}
   .np-cols.two .np-col + .np-col{padding-left:8px;border-left:1px solid var(--accent)}
   .np-h{padding:6px 10px 4px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-50)}
-  .np-r{display:flex;align-items:center;gap:12px;width:100%;min-width:0;padding:7px 10px;border:0;border-radius:10px;background:none;color:var(--fg);
+  .np-r{display:flex;align-items:center;gap:12px;width:100%;min-width:0;padding:7px 10px;border:0;border-radius:calc(10px*var(--rk,1));background:none;color:var(--fg);
         font:inherit;text-align:left;cursor:pointer;transition:background .15s}
   .np-r:hover,.np-r:focus-visible{background:var(--accent);outline:none}
   .np-r.on{background:color-mix(in oklab,var(--primary) 13%,transparent)}
-  .np-ic{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:9px;background:color-mix(in oklab,var(--accent) 75%,transparent);
+  .np-ic{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:calc(9px*var(--rk,1));background:color-mix(in oklab,var(--accent) 75%,transparent);
          color:var(--fg-75);transition:background .15s,color .15s,transform .2s var(--ease)}
   .np-ic svg{width:18px;height:18px}
   .np-r:hover .np-ic,.np-r:focus-visible .np-ic{color:var(--fg);transform:scale(1.06)}
@@ -3044,11 +3099,11 @@ $ReportTemplate = @'
   .rc-sum b{color:var(--five)}
   .rc-sum.done{color:var(--good-t)}
   .rc-list{display:flex;flex-direction:column;gap:8px}
-  .rc-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:16px;padding:10px 14px;border-radius:10px;border:1px solid var(--accent);
+  .rc-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:16px;padding:10px 14px;border-radius:calc(10px*var(--rk,1));border:1px solid var(--accent);
           background:color-mix(in oklab,var(--input) 30%,transparent);transition:opacity .25s,background .25s}
   .rc-row.used{opacity:.55}
   .rc-row.used .rc-code span{text-decoration:line-through;text-decoration-thickness:1.5px}
-  .rc-code{justify-self:start;display:inline-flex;align-items:center;gap:10px;height:34px;padding:0 10px 0 12px;border-radius:8px;border:1px dashed color-mix(in oklab,var(--primary) 55%,transparent);
+  .rc-code{justify-self:start;display:inline-flex;align-items:center;gap:10px;height:34px;padding:0 10px 0 12px;border-radius:calc(8px*var(--rk,1));border:1px dashed color-mix(in oklab,var(--primary) 55%,transparent);
            background:color-mix(in oklab,var(--primary) 10%,transparent);color:var(--fg);font:inherit;font-size:14px;font-weight:700;letter-spacing:.06em;
            font-variant-numeric:tabular-nums;cursor:pointer;transition:background .2s,border-color .2s,transform .15s}
   .rc-code:hover{background:color-mix(in oklab,var(--primary) 18%,transparent);border-color:var(--primary)}
@@ -3078,18 +3133,18 @@ $ReportTemplate = @'
   .reset{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;letter-spacing:.3px;color:var(--fg-75)}
   .reset b{font-weight:500;color:var(--fg-50);font-variant-numeric:tabular-nums;white-space:nowrap}
   .reset svg{opacity:.85}
-  .reset.eg{position:relative;cursor:default;outline:none;border-radius:6px}
+  .reset.eg{position:relative;cursor:default;outline:none;border-radius:calc(6px*var(--rk,1))}
   .reset.eg .eg-car{opacity:.6;transition:transform .2s var(--ease)}
   .reset.eg:hover .eg-car,.reset.eg:focus-within .eg-car{transform:rotate(180deg)}
   .reset.eg:focus-visible{box-shadow:0 0 0 2px var(--primary)}
-  .eg-pop{position:absolute;top:calc(100% + 10px);right:-8px;z-index:60;width:380px;max-width:calc(100vw - 24px);padding:12px;border-radius:12px;background:var(--card);
+  .eg-pop{position:absolute;top:calc(100% + 10px);right:-8px;z-index:60;width:380px;max-width:calc(100vw - 24px);padding:12px;border-radius:calc(12px*var(--rk,1));background:var(--card);
     box-shadow:var(--hl),0 12px 32px rgba(0,0,0,.35);border:1px solid var(--accent);display:flex;flex-direction:column;gap:6px;
     opacity:0;transform:translateY(-6px);pointer-events:none;transition:opacity .18s,transform .22s var(--ease);letter-spacing:0;white-space:normal}
   .eg-pop::before{content:"";position:absolute;left:0;right:0;top:-12px;height:12px}
   .reset.eg:hover .eg-pop,.reset.eg:focus-within .eg-pop{opacity:1;transform:none;pointer-events:auto}
   .eg-head{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:var(--fg);padding:0 2px 4px}
-  .eg-row{display:grid;grid-template-columns:34px minmax(0,1fr) auto;align-items:center;gap:10px;padding:8px 10px 8px 8px;border-radius:9px;background:var(--bg);box-shadow:var(--hl)}
-  .eg-ico{width:34px;height:34px;padding:7px;border-radius:8px;opacity:1 !important;color:var(--primary);background:color-mix(in oklab,var(--primary) 14%,transparent)}
+  .eg-row{display:grid;grid-template-columns:34px minmax(0,1fr) auto;align-items:center;gap:10px;padding:8px 10px 8px 8px;border-radius:calc(9px*var(--rk,1));background:var(--bg);box-shadow:var(--hl)}
+  .eg-ico{width:34px;height:34px;padding:7px;border-radius:calc(8px*var(--rk,1));opacity:1 !important;color:var(--primary);background:color-mix(in oklab,var(--primary) 14%,transparent)}
   .eg-n,.eg-t{display:flex;flex-direction:column;gap:1px;min-width:0}
   .eg-n b{font-size:13px;font-weight:700;color:var(--fg)}
   .eg-n small,.eg-t small{font-size:11px;font-weight:500;color:var(--fg-50);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -3120,12 +3175,12 @@ $ReportTemplate = @'
   .rail{position:sticky;top:96px;min-width:0}
   .rail-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
   .rail-scroll{position:relative;height:75vh;max-height:75lvh}
-  #banners{height:100%;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;padding-top:24px;margin-top:-16px;
+  #banners{height:100%;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;padding:24px 20px 0;margin:-16px -20px 0;
            -webkit-mask-image:linear-gradient(#000 90%,transparent);mask-image:linear-gradient(#000 90%,transparent)}
   #banners::-webkit-scrollbar{display:none}
   #banners .list{display:flex;flex-direction:column;gap:24px;padding-bottom:40px}
   .more{position:absolute;left:0;right:0;bottom:16px;width:max-content;margin:0 auto;display:flex;flex-direction:column;align-items:center;
-        padding:3px 12px 2px;border-radius:12px;background:color-mix(in oklab,var(--card) 82%,transparent);box-shadow:var(--hl);backdrop-filter:blur(6px);
+        padding:3px 12px 2px;border-radius:calc(12px*var(--rk,1));background:color-mix(in oklab,var(--card) 82%,transparent);box-shadow:var(--hl);backdrop-filter:blur(6px);
         font-size:12px;color:color-mix(in oklab,var(--fg) 92%,var(--bg));pointer-events:none;animation:bounce 1s infinite;transition:opacity .2s}
   .more.hide{opacity:0}
   @keyframes bounce{0%,100%{transform:translateY(-25%);animation-timing-function:cubic-bezier(.8,0,1,1)}50%{transform:none;animation-timing-function:cubic-bezier(0,0,.2,1)}}
@@ -3198,12 +3253,11 @@ $ReportTemplate = @'
   .meter:last-child{margin-bottom:0}
   .meter .top{display:flex;justify-content:space-between;font-size:14px;line-height:20px}
   .meter .top b{font-weight:500;font-variant-numeric:tabular-nums}
-  .meter[data-tip]{cursor:help;margin:-6px -8px 6px;padding:6px 8px;border-radius:9px;outline:none;transition:background .15s}
+  .meter[data-tip]{cursor:help;margin:-6px -8px 6px;padding:6px 8px;border-radius:calc(9px*var(--rk,1));outline:none;transition:background .15s}
   .meter[data-tip]:last-child{margin-bottom:-6px}
   .meter[data-tip]:hover,.meter[data-tip]:focus-visible{background:var(--accent)}
-  .meter[data-tip] .top span{text-decoration:underline dotted color-mix(in oklab,var(--fg) 30%,transparent);text-underline-offset:3px}
-  .track{height:4px;background:var(--accent);border-radius:12px;overflow:hidden}
-  .track i{display:block;height:100%;border-radius:12px;background:var(--five);transition:width .7s var(--ease)}
+  .track{height:4px;background:var(--accent);border-radius:calc(12px*var(--rk,1));overflow:hidden}
+  .track i{display:block;height:100%;border-radius:calc(12px*var(--rk,1));background:var(--five);transition:width .7s var(--ease)}
   .meter.p .track i{background:var(--four)}
   .meter .cap{font-size:12px;line-height:16px;font-weight:600;color:var(--five)}
   .meter.p .cap{color:var(--four)}
@@ -3233,7 +3287,10 @@ $ReportTemplate = @'
 
   .grid-av{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:16px;min-height:64px}
   @media (min-width:1024px){.grid-av{grid-template-columns:repeat(auto-fill,minmax(64px,1fr))}}
-  .grid-av .cell{cursor:default}
+  .grid-av .cell{justify-self:start;padding:0;border:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer;border-radius:50%}
+  .grid-av .cell .av{transition:transform .18s ease} .grid-av .cell .img{transition:box-shadow .18s ease}
+  .grid-av .cell:hover .av,.grid-av .cell:focus-visible .av{transform:scale(1.08)} .grid-av .cell:active .av{transform:scale(1.02)}
+  .grid-av .cell:hover .img,.grid-av .cell:focus-visible .img{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--five)} .grid-av .cell.q4:hover .img,.grid-av .cell.q4:focus-visible .img{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--four)} .grid-av .cell:focus-visible{outline:none}
 
   /* ---------- toggles / buttons */
   .pills{display:flex;gap:8px;flex-wrap:wrap}
@@ -3288,7 +3345,7 @@ $ReportTemplate = @'
   .ec-bag-i{display:flex;transition:transform .3s var(--ease)}
   .ec-bag-i svg{width:22px;height:22px}
   .ec-bag:hover .ec-bag-i{transform:translateY(-1px) scale(1.08)}
-  .ec-bag-n{min-width:24px;height:22px;padding:0 7px;border-radius:11px;background:var(--accent);font-size:12.5px;font-weight:700;display:flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums;transition:background .2s,color .2s}
+  .ec-bag-n{min-width:24px;height:22px;padding:0 7px;border-radius:calc(11px*var(--rk,1));background:var(--accent);font-size:12.5px;font-weight:700;display:flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums;transition:background .2s,color .2s}
   .ec-bag-n:empty{display:none}
   .ec-bag:hover .ec-bag-n{background:var(--bg)}
   .ec-bag.on .ec-bag-n{background:var(--primary);color:var(--on-primary)}
@@ -3407,11 +3464,11 @@ $ReportTemplate = @'
   /* status toast: top-right under the header; done / error leave on their own (the line shows when) */
   #status{position:fixed;top:var(--toast-top,112px);right:20px;z-index:39;   /* under the header, so its menus open over it */
           display:flex;align-items:center;gap:10px;max-width:min(420px,calc(100vw - 40px));
-          padding:12px 10px 12px 14px;border-radius:10px;background:var(--card);border:1px solid var(--accent);box-shadow:var(--hl-lg);overflow:hidden;
+          padding:12px 10px 12px 14px;border-radius:calc(10px*var(--rk,1));background:var(--card);border:1px solid var(--accent);box-shadow:var(--hl-lg);overflow:hidden;
           font-size:13.5px;font-weight:500;line-height:19px;color:var(--fg);transition:transform .35s var(--ease),opacity .25s}
   #status.hidden{transform:translateX(calc(100% + 40px));opacity:0;pointer-events:none}
   #statusMsg{flex:1;min-width:0}
-  .st-x{flex:none;width:19px;height:19px;margin-left:3px;border:0;border-radius:5px;background:none;color:var(--fg-50);font:inherit;font-size:14.5px;line-height:1;cursor:pointer;transition:color .15s,background .15s}
+  .st-x{flex:none;width:19px;height:19px;margin-left:3px;border:0;border-radius:calc(5px*var(--rk,1));background:none;color:var(--fg-50);font:inherit;font-size:14.5px;line-height:1;cursor:pointer;transition:color .15s,background .15s}
   .st-x:hover{color:var(--fg);background:var(--accent)}
   .st-time{position:absolute;left:0;bottom:0;height:2px;width:100%;background:currentColor;opacity:.6;transform-origin:left;display:none}
   #status.timed .st-time{display:block;animation:undoTime var(--st-ms,4000ms) linear forwards}
@@ -3442,7 +3499,7 @@ $ReportTemplate = @'
   .prof-dd .dd-btn{color:var(--fg-75);font-weight:600}
   /* profile menu: top right of the navbar */
   #profBox{flex:none;margin-left:-8px}
-  #profBox .prof-dd .dd-btn{height:32px;padding:0 10px;gap:8px;font-size:14px;border-radius:8px;color:var(--fg-75);transition:color .15s,background .15s}
+  #profBox .prof-dd .dd-btn{height:32px;padding:0 10px;gap:8px;font-size:14px;border-radius:calc(8px*var(--rk,1));color:var(--fg-75);transition:color .15s,background .15s}
   #profBox .prof-dd .dd-btn:hover,#profBox .prof-dd.open .dd-btn{background:var(--fg-10);color:var(--fg)}
   #profBox .prof-dd .dd-btn::before{width:16px;height:16px}
   #profBox .prof-dd .dd-btn > span{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -3470,7 +3527,7 @@ $ReportTemplate = @'
   .prof-dd li[data-v="__manage"]{--ic:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3Cpath d='M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6'/%3E%3C/svg%3E")}
   .prof-dd li[data-v="__out"]{--ic:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4'/%3E%3Cpath d='m16 17 5-5-5-5'/%3E%3Cpath d='M21 12H9'/%3E%3C/svg%3E")}
   /* ---------- Settings: a sidebar of sections, the section on the right, Cancel / Save Changes under it */
-  .modal-box.st-box{width:min(896px,100%);height:min(688px,92vh);max-height:none;flex-direction:row;padding:0;overflow:hidden;border-radius:16px}
+  .modal-box.st-box{width:min(896px,100%);height:min(688px,92vh);max-height:none;flex-direction:row;padding:0;overflow:hidden;border-radius:calc(16px*var(--rk,1))}
   .st-side{width:224px;flex:none;display:flex;flex-direction:column;gap:16px;padding:29px 17.5px 17.5px;border-right:1px solid var(--accent);
            background:color-mix(in oklab,var(--bg) 45%,var(--card))}
   .st-brand{display:flex;flex-direction:column;gap:6.5px;padding:0 8px 17.5px;border-bottom:1px solid var(--accent)}
@@ -3479,13 +3536,13 @@ $ReportTemplate = @'
   .st-brand b{font-size:21px;font-weight:700;color:var(--fg)}
   .st-brand small{font-size:12px;line-height:17px;color:var(--fg-50)}
   .st-nav{display:flex;flex-direction:column;gap:5px}
-  .st-nv{display:flex;align-items:center;gap:13px;height:43px;padding:0 16px;border:1px solid transparent;border-radius:9.5px;background:none;color:var(--fg-75);
+  .st-nv{display:flex;align-items:center;gap:13px;height:43px;padding:0 16px;border:1px solid transparent;border-radius:calc(9.5px*var(--rk,1));background:none;color:var(--fg-75);
          font:inherit;font-size:13px;font-weight:500;cursor:pointer;text-align:left;transition:background .2s,color .2s,border-color .2s}
   .st-nv svg{width:19px;height:19px;flex:none}
   .st-nv:hover{color:var(--fg);background:color-mix(in oklab,var(--accent) 40%,transparent)}
   .st-nv.on{color:var(--fg);font-weight:700;background:color-mix(in oklab,var(--primary) 22%,transparent);border-color:color-mix(in oklab,var(--primary) 45%,transparent)}
   #stOut{margin-top:auto}
-  .st-outc{width:100%;display:flex;align-items:flex-start;gap:9.5px;padding:14.5px;border-radius:11px;border:1px solid var(--accent);background:color-mix(in oklab,var(--accent) 25%,transparent);
+  .st-outc{width:100%;display:flex;align-items:flex-start;gap:9.5px;padding:14.5px;border-radius:calc(11px*var(--rk,1));border:1px solid var(--accent);background:color-mix(in oklab,var(--accent) 25%,transparent);
            color:var(--fg-75);font:inherit;text-align:left;cursor:pointer;transition:background .2s,color .2s,border-color .2s}
   .st-outc > svg{width:16px;height:16px;flex:none;margin-top:1px}
   .st-outc span{flex:1;display:flex;flex-direction:column;gap:3px}
@@ -3494,11 +3551,11 @@ $ReportTemplate = @'
   .st-outc:hover{background:color-mix(in oklab,var(--bad-t) 10%,transparent);border-color:color-mix(in oklab,var(--bad-t) 40%,transparent)}
   .st-outc:hover > svg:first-child,.st-outc:hover b{color:var(--bad-t)}
   .st-main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
-  .st-box .st-x{position:absolute;top:14.5px;right:14.5px;z-index:2;width:33.5px;height:33.5px;border-radius:9.5px;border:1px solid var(--accent)}
+  .st-box .st-x{position:absolute;top:14.5px;right:14.5px;z-index:2;width:33.5px;height:33.5px;border-radius:calc(9.5px*var(--rk,1));border:1px solid var(--accent)}
   .st-scroll{flex:1;overflow:auto;padding:32px 32px 22.5px;display:flex;flex-direction:column;gap:17.5px}
   .st-top h2{margin:0;font-size:25.5px;line-height:32px;font-weight:700;color:var(--fg);text-transform:none;letter-spacing:0}
   .st-top p{margin:5px 0 0;font-size:13.5px;color:var(--fg-50)}
-  .st-card{padding:19px 21px;border-radius:13px;border:1px solid var(--accent);background:color-mix(in oklab,var(--accent) 22%,transparent)}
+  .st-card{padding:19px 21px;border-radius:calc(13px*var(--rk,1));border:1px solid var(--accent);background:color-mix(in oklab,var(--accent) 22%,transparent)}
   .st-ch{display:flex;align-items:flex-start;gap:13px;margin-bottom:16px}
   .st-ch b{display:block;font-size:14.5px;font-weight:700;color:var(--fg)}
   .st-ch small{display:block;margin-top:3px;font-size:12px;color:var(--fg-50)}
@@ -3515,7 +3572,7 @@ $ReportTemplate = @'
              border:3px solid var(--card);background:color-mix(in oklab,var(--accent) 60%,var(--card));color:var(--fg);transition:transform .2s var(--ease),background .2s}
   .st-avedit svg{width:15px;height:15px}
   .st-avedit:hover{transform:scale(1.08);background:var(--primary);color:var(--on-primary)}
-  .st-avpop{position:absolute;left:0;top:calc(100% + 9.5px);z-index:6;width:min(297.5px,calc(100vw - 51px));padding:9.5px;border-radius:13px;border:1px solid var(--accent);
+  .st-avpop{position:absolute;left:0;top:calc(100% + 9.5px);z-index:6;width:min(297.5px,calc(100vw - 51px));padding:9.5px;border-radius:calc(13px*var(--rk,1));border:1px solid var(--accent);
              background:var(--card);box-shadow:var(--hl-lg);opacity:0;transform:translateY(-5px) scale(.97);transform-origin:top left;pointer-events:none;
              transition:opacity .18s,transform .25s var(--ease)}
   .st-avpop.open{opacity:1;transform:none;pointer-events:auto}
@@ -3532,13 +3589,13 @@ $ReportTemplate = @'
   .st-hn{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:3px}
   .st-hn > b{font-size:27px;line-height:33.5px;font-weight:700;color:var(--fg);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .st-hn > small{font-size:14.5px;color:var(--fg-50)}
-  .st-pill{display:inline-flex;align-items:center;gap:7px;height:29px;margin-top:9.5px;padding:0 13px;border-radius:8px;background:color-mix(in oklab,var(--accent) 55%,transparent);
+  .st-pill{display:inline-flex;align-items:center;gap:7px;height:29px;margin-top:9.5px;padding:0 13px;border-radius:calc(8px*var(--rk,1));background:color-mix(in oklab,var(--accent) 55%,transparent);
            font-size:12px;font-weight:600;color:var(--fg-50)}
   .st-pill i{width:9px;height:9px;border-radius:50%;background:var(--fg-50)}
   .st-pill.on{color:var(--good-t)}
   .st-pill.on i{background:var(--good-t);box-shadow:0 0 0 3px color-mix(in oklab,var(--good-t) 22%,transparent)}
   .st-hero > .st-btn,.st-hero > .ol-g{align-self:flex-start;flex:none}
-  .st-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:35px;padding:0 16px;border-radius:9.5px;border:1px solid color-mix(in oklab,var(--fg) 45%,transparent);
+  .st-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:35px;padding:0 16px;border-radius:calc(9.5px*var(--rk,1));border:1px solid color-mix(in oklab,var(--fg) 45%,transparent);
           background:color-mix(in oklab,var(--card) 60%,transparent);color:var(--fg);font:inherit;font-size:12px;font-weight:600;cursor:pointer;text-decoration:none;flex:none;white-space:nowrap;
           transition:background .2s,border-color .2s,color .2s,transform .2s var(--ease)}
   .st-btn svg{width:14.5px;height:14.5px}
@@ -3547,7 +3604,7 @@ $ReportTemplate = @'
   .st-btn.st-del{color:var(--bad-t);border-color:color-mix(in oklab,var(--bad-t) 50%,transparent)}
   .st-btn.st-del:hover{color:#fff;background:var(--bad);border-color:var(--bad)}
   .st-ths{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:9.5px}
-  .st-th{position:relative;display:flex;align-items:center;gap:11px;height:46.5px;padding:0 14.5px;border-radius:9.5px;border:1px solid var(--accent);
+  .st-th{position:relative;display:flex;align-items:center;gap:11px;height:46.5px;padding:0 14.5px;border-radius:calc(9.5px*var(--rk,1));border:1px solid var(--accent);
          background:color-mix(in oklab,var(--card) 70%,transparent);color:var(--fg-75);font:inherit;font-size:13px;font-weight:500;cursor:pointer;
          transition:border-color .2s,background .2s,color .2s,transform .2s var(--ease)}
   .st-th img{width:22.5px;height:22.5px;flex:none}
@@ -3563,8 +3620,8 @@ $ReportTemplate = @'
   .st-f > span:first-child{font-size:12px;font-weight:500;color:var(--fg-75)}
   .st-inp{position:relative;display:block}
   .st-inp > svg{position:absolute;left:14.5px;top:50%;width:17.5px;height:17.5px;transform:translateY(-50%);color:var(--fg-50);pointer-events:none}
-  .st-inp .inp{width:100%;height:43px;padding:0 40px 0 45px;font-size:13.5px;border-radius:9.5px}
-  .st-copy{position:absolute;right:6.5px;top:50%;transform:translateY(-50%);width:30.5px;height:30.5px;border-radius:6.5px;border:0;background:none;color:var(--fg-50);
+  .st-inp .inp{width:100%;height:43px;padding:0 40px 0 45px;font-size:13.5px;border-radius:calc(9.5px*var(--rk,1))}
+  .st-copy{position:absolute;right:6.5px;top:50%;transform:translateY(-50%);width:30.5px;height:30.5px;border-radius:calc(6.5px*var(--rk,1));border:0;background:none;color:var(--fg-50);
            display:grid;place-items:center;cursor:pointer;transition:color .15s,background .15s}
   .st-copy svg{width:16px;height:16px}
   .st-copy:hover{color:var(--fg);background:var(--accent)}
@@ -3582,9 +3639,9 @@ $ReportTemplate = @'
   .st-pfr:first-child{padding-top:0}
   .st-add{margin-top:14.5px;width:100%}
   .st-foot{display:flex;justify-content:flex-end;gap:11px;padding:14.5px 32px;border-top:1px solid var(--accent)}
-  .st-cancel{height:38.5px;padding:0 27px;border-radius:9.5px;border:1px solid var(--accent);background:none;color:var(--fg);font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:background .2s}
+  .st-cancel{height:38.5px;padding:0 27px;border-radius:calc(9.5px*var(--rk,1));border:1px solid var(--accent);background:none;color:var(--fg);font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:background .2s}
   .st-cancel:hover{background:var(--accent)}
-  .btn-pri.st-save{height:38.5px;padding:0 21px;border-radius:9.5px;font-size:13px;gap:8px;transition:filter .2s,opacity .2s,transform .2s var(--ease)}
+  .btn-pri.st-save{height:38.5px;padding:0 21px;border-radius:calc(9.5px*var(--rk,1));font-size:13px;gap:8px;transition:filter .2s,opacity .2s,transform .2s var(--ease)}
   .st-save svg{width:15px;height:15px;stroke-width:2.6}
   .btn-pri.st-save:disabled{opacity:.45;cursor:not-allowed}
   .btn-pri.st-save:not(:disabled):hover{filter:brightness(1.08);transform:translateY(-1px)}
@@ -3671,9 +3728,9 @@ $ReportTemplate = @'
   .modal:has(> .fr-box){overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
   .modal:has(> .fr-box)::-webkit-scrollbar{display:none}
   .modal > .modal-box.fr-box{margin:auto;max-height:none;flex:none}
-  .fr-card{position:relative;padding:21px 22.5px;border-radius:16px;border:1px solid var(--accent);background:var(--card);box-shadow:var(--hl-lg);display:flex;flex-direction:column;gap:16px}
+  .fr-card{position:relative;padding:21px 22.5px;border-radius:calc(16px*var(--rk,1));border:1px solid var(--accent);background:var(--card);box-shadow:var(--hl-lg);display:flex;flex-direction:column;gap:16px}
   .fr-addc{width:100%}
-  .fr-x{position:absolute;top:13px;right:13px;width:32px;height:32px;border-radius:9.5px;border:1px solid var(--accent)}
+  .fr-x{position:absolute;top:13px;right:13px;width:32px;height:32px;border-radius:calc(9.5px*var(--rk,1));border:1px solid var(--accent)}
   .fr-hd{display:flex;align-items:center;gap:17.5px}
   .fr-hi{width:35px;height:35px;flex:none;color:var(--primary)}
   .fr-hi svg{width:100%;height:100%}
@@ -3682,20 +3739,20 @@ $ReportTemplate = @'
   .fr-add{display:flex;gap:9.5px}
   .fr-inp{position:relative;flex:1;min-width:0}
   .fr-inp > svg{position:absolute;left:14.5px;top:50%;width:17.5px;height:17.5px;transform:translateY(-50%);color:var(--fg-50);pointer-events:none}
-  .fr-inp .inp{width:100%;height:45px;padding:0 13px 0 45px;font-size:13.5px;border-radius:9.5px}
-  .btn-pri.fr-send{height:45px;padding:0 21px;border-radius:9.5px;font-size:13px;gap:8px;flex:none}
+  .fr-inp .inp{width:100%;height:45px;padding:0 13px 0 45px;font-size:13.5px;border-radius:calc(9.5px*var(--rk,1))}
+  .btn-pri.fr-send{height:45px;padding:0 21px;border-radius:calc(9.5px*var(--rk,1));font-size:13px;gap:8px;flex:none}
   .fr-send svg{width:17.5px;height:17.5px}
   .fr-or{display:flex;align-items:center;gap:13px;font-size:12px;color:var(--fg-50)}
   .fr-or::before,.fr-or::after{content:"";flex:1;height:1px;background:var(--accent)}
-  .fr-info{display:flex;align-items:center;gap:11px;padding:13px 16px;border-radius:9.5px;border:1px solid var(--accent);background:color-mix(in oklab,var(--accent) 20%,transparent);font-size:12px;color:var(--fg-75)}
+  .fr-info{display:flex;align-items:center;gap:11px;padding:13px 16px;border-radius:calc(9.5px*var(--rk,1));border:1px solid var(--accent);background:color-mix(in oklab,var(--accent) 20%,transparent);font-size:12px;color:var(--fg-75)}
   .fr-info > svg{width:17.5px;height:17.5px;flex:none;color:var(--primary)}
   .fr-info span{flex:1}
   .fr-info b{color:var(--primary);font-weight:600}
-  .fr-copy{display:inline-flex;align-items:center;gap:5.5px;height:27px;padding:0 9.5px;border-radius:7px;border:1px solid var(--accent);background:none;color:var(--fg-75);font:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:color .15s,background .15s}
+  .fr-copy{display:inline-flex;align-items:center;gap:5.5px;height:27px;padding:0 9.5px;border-radius:calc(7px*var(--rk,1));border:1px solid var(--accent);background:none;color:var(--fg-75);font:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:color .15s,background .15s}
   .fr-copy svg{width:12px;height:12px}
   .fr-copy:hover{color:var(--fg);background:var(--accent)}
   .fr-top{display:flex;align-items:center;justify-content:space-between;gap:13px;flex-wrap:wrap}
-  .fr-tabs{display:flex;border:1px solid var(--accent);border-radius:11px;overflow:hidden}
+  .fr-tabs{display:flex;border:1px solid var(--accent);border-radius:calc(11px*var(--rk,1));overflow:hidden}
   .fr-tab{position:relative;display:flex;align-items:center;gap:8px;height:46.5px;padding:0 21px;border:0;background:none;color:var(--fg-75);font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:color .2s,background .2s}
   .fr-tab + .fr-tab{border-left:1px solid var(--accent)}
   .fr-tab svg{width:17.5px;height:17.5px}
@@ -3705,13 +3762,13 @@ $ReportTemplate = @'
   .fr-tab.on{color:var(--primary);background:color-mix(in oklab,var(--primary) 10%,transparent)}
   .fr-tab.on em{background:color-mix(in oklab,var(--primary) 25%,transparent);color:var(--fg)}
   .fr-tab.on::after{transform:none}
-  .fr-list{display:flex;flex-direction:column;border:1px solid var(--accent);border-radius:11px;overflow:visible}
+  .fr-list{display:flex;flex-direction:column;border:1px solid var(--accent);border-radius:calc(11px*var(--rk,1));overflow:visible}
   .ol-row.fr-row{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,176px) auto;gap:17.5px;padding:14.5px 17.5px;margin:0;border-radius:0;
                  background:color-mix(in oklab,var(--accent) 12%,transparent)}
   .fr-row + .fr-row{border-top:1px solid var(--accent)}
-  .fr-row:first-child{border-radius:11px 11px 0 0}
-  .fr-row:last-child{border-radius:0 0 11px 11px}
-  .fr-row:only-child{border-radius:11px}
+  .fr-row:first-child{border-radius:calc(11px*var(--rk,1)) calc(11px*var(--rk,1)) 0 0}
+  .fr-row:last-child{border-radius:0 0 calc(11px*var(--rk,1)) calc(11px*var(--rk,1))}
+  .fr-row:only-child{border-radius:calc(11px*var(--rk,1))}
   .ol-row.fr-row:hover{background:color-mix(in oklab,var(--accent) 30%,transparent)}
   /* a friend's namecard shows faintly at the right end of their row */
   .ol-row.fr-row.nc{--rt:color-mix(in oklab,var(--accent) 12%,transparent);
@@ -3727,7 +3784,7 @@ $ReportTemplate = @'
   .fr-dot.on{color:var(--good-t)}
   .fr-dot.on i{background:var(--good-t);box-shadow:0 0 0 3px color-mix(in oklab,var(--good-t) 20%,transparent)}
   .fr-row .ol-act{gap:9.5px;align-items:center}
-  .fr-ib{display:inline-flex;align-items:center;justify-content:center;gap:6.5px;height:41.5px;padding:0 14.5px;border-radius:9.5px;border:1px solid var(--accent);background:color-mix(in oklab,var(--card) 60%,transparent);
+  .fr-ib{display:inline-flex;align-items:center;justify-content:center;gap:6.5px;height:41.5px;padding:0 14.5px;border-radius:calc(9.5px*var(--rk,1));border:1px solid var(--accent);background:color-mix(in oklab,var(--card) 60%,transparent);
          color:var(--fg-75);font:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:color .15s,background .15s,border-color .15s}
   .fr-ib svg{width:17.5px;height:17.5px}
   .fr-ib.sq{width:46.5px;padding:0}
@@ -3736,12 +3793,12 @@ $ReportTemplate = @'
   .fr-ib.go:hover{filter:brightness(1.08);background:var(--primary)}
   .fr-ib.warn{color:var(--bad-t);border-color:color-mix(in oklab,var(--bad-t) 50%,transparent)}
   .fr-mw{position:relative;display:inline-flex}
-  .fr-menu{position:absolute;right:0;top:calc(100% + 5px);z-index:5;min-width:152px;padding:5px;border-radius:9.5px;border:1px solid var(--accent);background:var(--card);box-shadow:var(--hl-lg);
+  .fr-menu{position:absolute;right:0;top:calc(100% + 5px);z-index:5;min-width:152px;padding:5px;border-radius:calc(9.5px*var(--rk,1));border:1px solid var(--accent);background:var(--card);box-shadow:var(--hl-lg);
            opacity:0;transform:translateY(-3px) scale(.97);transform-origin:top right;pointer-events:none;transition:opacity .15s,transform .2s var(--ease)}
   .fr-mw.open .fr-menu{opacity:1;transform:none;pointer-events:auto}
   .fr-mw.up .fr-menu{top:auto;bottom:calc(100% + 5px);transform:translateY(3px) scale(.97);transform-origin:bottom right}
   .fr-mw.up.open .fr-menu{transform:none}
-  .fr-menu button{width:100%;display:flex;align-items:center;gap:8px;height:32px;padding:0 9.5px;border:0;border-radius:6.5px;background:none;color:var(--bad-t);font:inherit;font-size:12px;font-weight:600;cursor:pointer;text-align:left}
+  .fr-menu button{width:100%;display:flex;align-items:center;gap:8px;height:32px;padding:0 9.5px;border:0;border-radius:calc(6.5px*var(--rk,1));background:none;color:var(--bad-t);font:inherit;font-size:12px;font-weight:600;cursor:pointer;text-align:left}
   .fr-menu button svg{width:14.5px;height:14.5px}
   .fr-menu button:hover{background:color-mix(in oklab,var(--bad-t) 12%,transparent)}
   .fr-menu button.warn{background:color-mix(in oklab,var(--bad-t) 16%,transparent)}
@@ -3768,7 +3825,7 @@ $ReportTemplate = @'
   .ol-form .field small.bad{color:var(--bad-t)}
   .ol-form-b{display:flex;gap:8px;justify-content:flex-end}
   .ol-form-b .btn-sm{height:32px;padding:0 16px;font-size:13px}
-  .ol-me{display:flex;align-items:center;gap:14px;padding:14px;border:1px solid var(--accent);border-radius:12px;
+  .ol-me{display:flex;align-items:center;gap:14px;padding:14px;border:1px solid var(--accent);border-radius:calc(12px*var(--rk,1));
          background:color-mix(in oklab,var(--accent) 22%,transparent)}
   .ol-me .av{--s:48px}
   .ol-who{display:flex;flex-direction:column;min-width:0;flex:1}
@@ -3783,7 +3840,7 @@ $ReportTemplate = @'
   .ol-h em{font-style:normal;min-width:18px;height:18px;padding:0 5px;border-radius:99px;display:inline-grid;place-items:center;font-size:11px;
            background:var(--accent);color:var(--fg-75)}
   .ol-h em.new{background:var(--primary);color:var(--on-primary)}
-  .ol-row{display:flex;align-items:center;gap:12px;padding:8px;margin:0 -8px;border-radius:10px;transition:background .15s}
+  .ol-row{display:flex;align-items:center;gap:12px;padding:8px;margin:0 -8px;border-radius:calc(10px*var(--rk,1));transition:background .15s}
   .ol-row:hover{background:color-mix(in oklab,var(--accent) 35%,transparent)}
   .ol-row .av{--s:36px}
   .ol-row .ol-who b{font-size:14px}
@@ -3807,12 +3864,12 @@ $ReportTemplate = @'
           background:color-mix(in oklab,var(--primary) 14%,transparent);color:var(--fg-75);font-size:11.5px;font-weight:600;line-height:1}
   .lb-own > span{overflow:hidden;text-overflow:ellipsis}
   /* profile cards */
-  .fr-pc{grid-column:1/3;display:grid;grid-template-columns:auto minmax(0,1fr);gap:17.5px;align-items:center;min-width:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;border-radius:10px}
+  .fr-pc{grid-column:1/3;display:grid;grid-template-columns:auto minmax(0,1fr);gap:17.5px;align-items:center;min-width:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;border-radius:calc(10px*var(--rk,1))}
   .fr-pc:hover .ol-who b,.fr-pc:focus-visible .ol-who b{color:var(--primary)}
   .fr-pc:focus-visible{outline:2px solid var(--primary);outline-offset:4px}
   .lb-own[data-pcid]{cursor:pointer} .lb-own[data-pcid]:hover{box-shadow:0 0 0 1px var(--primary)}
   .pc-box{width:min(620px,100%)} .pc-box.pc-wide{width:min(880px,100%)}
-  .pc-hero{position:relative;aspect-ratio:4.2/1;border-radius:14px;overflow:hidden;background:linear-gradient(135deg,oklch(32% .05 260),oklch(22% .03 260))}
+  .pc-hero{position:relative;aspect-ratio:4.2/1;border-radius:calc(14px*var(--rk,1));overflow:hidden;background:linear-gradient(135deg,oklch(32% .05 260),oklch(22% .03 260))}
   .pc-hero.plain{aspect-ratio:auto;height:150px}
   .pc-nc{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 30%;animation:pcIn .6s var(--ease) both}
   .pc-bgh{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap} .pc-bgh .seg-b{height:32px;padding:0 18px}
@@ -3829,24 +3886,24 @@ $ReportTemplate = @'
   .pc-chip{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 12px;border-radius:99px;background:var(--bg);border:1px solid var(--accent);font-size:13px;white-space:nowrap}
   .pc-chip small{color:var(--fg-50);font-size:12.5px} .pc-chip b{font-variant-numeric:tabular-nums}
   .pc-chip > svg{width:15px;height:15px;color:var(--primary)}
-  .pc-copy{display:grid;place-items:center;width:24px;height:24px;margin-right:-6px;padding:0;border:0;border-radius:6px;background:none;color:var(--fg-50);cursor:pointer}
+  .pc-copy{display:grid;place-items:center;width:24px;height:24px;margin-right:-6px;padding:0;border:0;border-radius:calc(6px*var(--rk,1));background:none;color:var(--fg-50);cursor:pointer}
   .pc-copy:hover{background:var(--accent);color:var(--fg)} .pc-copy svg{width:14px;height:14px}
   .pc-sec h3{margin:14px 0 8px;font-size:13px;font-weight:700}
   .pc-favs{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
-  .pc-fav{position:relative;isolation:isolate;aspect-ratio:696/960;padding:0;border:0;font:inherit;text-align:center;border-radius:12px;overflow:hidden;background:#1f1f29}
+  .pc-fav{position:relative;isolation:isolate;aspect-ratio:696/960;padding:0;border:0;font:inherit;text-align:center;border-radius:calc(12px*var(--rk,1));overflow:hidden;background:#1f1f29}
   .pc-fav > img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 8%;transform-origin:50% 100%;transition:transform .4s var(--ease)}
   .pc-fav img.po{object-position:50% 15%}
   .pc-fav:hover > img{transform:scale(1.04)}
   .pc-fav span{position:absolute;left:0;right:0;bottom:0;padding:34px 8px 11px;color:#fff;font-size:14px;line-height:18px;font-weight:700;background:linear-gradient(to top,rgb(8 8 12 / .86),rgb(8 8 12 / .55) 45%,transparent);text-wrap:balance}
   .pc-two{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
   .pc-tops{display:flex;flex-direction:column;gap:6px}
-  .pc-top{display:flex;align-items:center;gap:10px;min-width:0;padding:5px 10px;border-radius:10px;background:var(--bg)}
+  .pc-top{display:flex;align-items:center;gap:10px;min-width:0;padding:5px 10px;border-radius:calc(10px*var(--rk,1));background:var(--bg)}
   .pc-top .av{--s:30px;flex:none}
   .pc-ec{flex:none;width:30px;height:30px;border-radius:50%;overflow:hidden;background:var(--accent)} .pc-ec img{width:100%;height:100%;object-fit:cover}
   .pc-tn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;flex:1;min-width:0}
   .pc-tn b{font-size:13.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .pc-tn small{font-size:12px;color:var(--fg-50)}
   .pc-pct{font-size:16px;font-weight:800;font-variant-numeric:tabular-nums;flex:none} .pc-pct small{font-size:11px;margin-left:1px}
-  .pc-none{padding:14px;border-radius:10px;background:var(--bg);color:var(--fg-50);font-size:13px;text-align:center}
+  .pc-none{padding:14px;border-radius:calc(10px*var(--rk,1));background:var(--bg);color:var(--fg-50);font-size:13px;text-align:center}
   .pc-foot{display:flex;align-items:center;justify-content:flex-end;gap:14px;margin-top:14px;flex-wrap:wrap}
   .pc-foot .btn-pri{display:inline-flex;align-items:center;gap:7px} .pc-foot .btn-pri svg{width:14px;height:14px}
   .pc-hedit{position:absolute;top:10px;right:10px;z-index:2;display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:99px;border:1px solid rgb(255 255 255 / .25);
@@ -3879,7 +3936,7 @@ $ReportTemplate = @'
   .pc-ed{display:flex;flex-direction:column;gap:18px}
   .pc-ncs[hidden],.pc-tts[hidden]{display:none}
   .pc-ncs{display:grid;grid-auto-rows:max-content;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;max-height:272px;overflow:auto;padding:3px}
-  .pc-nco,.pc-tto{position:relative;padding:0;border-radius:9px;border:2px solid transparent;background:var(--bg);cursor:pointer;overflow:hidden;transition:border-color .15s,box-shadow .15s,transform .15s}
+  .pc-nco,.pc-tto{position:relative;padding:0;border-radius:calc(9px*var(--rk,1));border:2px solid transparent;background:var(--bg);cursor:pointer;overflow:hidden;transition:border-color .15s,box-shadow .15s,transform .15s}
   .pc-nco{aspect-ratio:728/360} .pc-nco img{width:100%;height:100%;object-fit:cover;display:block}
   .pc-nco > span,.pc-tto > span:only-child{display:grid;place-items:center;height:100%;color:var(--fg-50);font-size:13px;font-weight:600}
   .pc-nco:hover,.pc-tto:hover{border-color:var(--accent);transform:translateY(-1px)}
@@ -3913,7 +3970,7 @@ $ReportTemplate = @'
   #profBox.ol-new::after{content:"";position:absolute;top:4px;right:4px;width:8px;height:8px;border-radius:50%;background:var(--primary);
                          box-shadow:0 0 0 2px var(--bg);pointer-events:none;animation:pop .4s var(--ease) backwards}
   @media (max-width:560px){.pf-row{grid-template-columns:1fr 1fr}.pf-act{grid-column:1/-1}}
-
+  .st-card.own .st-bgs{opacity:.45} .st-card.own :is(.st-bgo,.st-bgw button){cursor:default}
   /* ---------- custom controls (never the browser's own) */
   *{scrollbar-color:var(--accent) transparent;scrollbar-width:thin}
   input[type=number]{-moz-appearance:textfield;appearance:textfield}
@@ -4023,6 +4080,7 @@ $ReportTemplate = @'
   /* forms */
   .form{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:16px}
   .field{display:flex;flex-direction:column;gap:6px;min-width:0}
+  .field[hidden]{display:none}
   .field > span{font-size:12px;line-height:16px;font-weight:600;color:var(--fg-75);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .field small,.note{font-size:12px;line-height:18px;color:var(--fg-50)}
   .inp{height:36px;width:100%;min-width:0;padding:0 10px;border-radius:var(--r);border:1px solid var(--input);background:color-mix(in oklab,var(--input) 20%,transparent);
@@ -4045,14 +4103,14 @@ $ReportTemplate = @'
   .adv-ck > span{display:flex;align-items:baseline;gap:8px;min-width:0}
   .adv-ck b{color:var(--fg);font-weight:700}
   .adv-ck small{color:var(--fg-50);font-size:12px}
-  @media (max-width:640px){.adv-chk{display:grid;grid-template-columns:1fr 1fr} .adv-ck > span{flex-direction:column;gap:0} .adv-ck{border-radius:16px;padding-right:12px;min-width:0}}
+  @media (max-width:640px){.adv-chk{display:grid;grid-template-columns:1fr 1fr} .adv-ck > span{flex-direction:column;gap:0} .adv-ck{border-radius:calc(16px*var(--rk,1));padding-right:12px;min-width:0}}
   .g8-btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px 0 5px;border-radius:99px;flex:none;
           border:1px solid color-mix(in oklab,var(--primary) 50%,transparent);background:color-mix(in oklab,var(--primary) 14%,transparent);
           color:var(--fg);font-size:13px;font-weight:600;text-decoration:none;white-space:nowrap;
           transition:background .2s,border-color .2s,transform .2s var(--ease),box-shadow .2s}
   .g8-btn:hover{background:color-mix(in oklab,var(--primary) 24%,transparent);border-color:var(--primary);transform:translateY(-1px);
                 box-shadow:0 4px 14px color-mix(in oklab,var(--primary) 25%,transparent)}
-  .g8-btn img{width:22px;height:22px;border-radius:6px;flex:none;transition:transform .25s var(--ease)}
+  .g8-btn img{width:22px;height:22px;border-radius:calc(6px*var(--rk,1));flex:none;transition:transform .25s var(--ease)}
   .g8-btn:hover img{transform:rotate(-8deg) scale(1.08)}
   .g8-btn svg{width:12px;height:12px;opacity:.6}
   /* the official one in the game's gold */
@@ -4068,7 +4126,7 @@ $ReportTemplate = @'
   .btn-sm.go:disabled{opacity:.45;cursor:not-allowed}
   .btn-sm.warn:hover{background:transparent}
   #undoBar{position:fixed;left:50%;bottom:24px;z-index:70;display:flex;align-items:center;gap:16px;padding:10px 10px 10px 16px;overflow:hidden;
-           border-radius:10px;background:var(--card);border:1px solid var(--accent);box-shadow:var(--hl-lg);color:var(--fg);font-size:13.5px;font-weight:500;
+           border-radius:calc(10px*var(--rk,1));background:var(--card);border:1px solid var(--accent);box-shadow:var(--hl-lg);color:var(--fg);font-size:13.5px;font-weight:500;
            transform:translate(-50%,calc(100% + 40px));opacity:0;pointer-events:none;transition:transform .35s var(--ease),opacity .25s}
   #undoBar.in{transform:translate(-50%,0);opacity:1;pointer-events:auto}
   #undoBar.out{transform:translate(-50%,calc(100% + 40px));opacity:0}
@@ -4091,7 +4149,7 @@ $ReportTemplate = @'
   .cnx .up-tag.el,.ux .up-tag.el,:root.light :is(.cnx,.ux) .up-tag.el{color:color-mix(in oklab,var(--ec) 75%,var(--fg));background:color-mix(in oklab,var(--ec) 22%,rgba(10,10,14,.5))}
   .cnx .up-tag,.ux .up-tag{background:rgba(60,60,72,.6)}
   .cnx-g{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:10px}
-  .cnx{position:relative;display:flex;min-height:256px;padding:0;border:1px solid color-mix(in oklab,var(--ec) 34%,transparent);border-radius:14px;overflow:hidden;font:inherit;text-align:left;cursor:pointer;isolation:isolate;
+  .cnx{position:relative;display:flex;min-height:256px;padding:0;border:1px solid color-mix(in oklab,var(--ec) 34%,transparent);border-radius:calc(14px*var(--rk,1));overflow:hidden;font:inherit;text-align:left;cursor:pointer;isolation:isolate;
     background:linear-gradient(115deg,color-mix(in oklab,var(--ec) 16%,#121218),#121218 70%);transition:transform .22s var(--ease),border-color .2s}
   .cnx:hover{transform:translateY(-2px);border-color:color-mix(in oklab,var(--ec) 70%,transparent)}
   .cnx-art{position:absolute;z-index:-1;right:0;top:0;width:68%;max-width:380px;height:100%;object-fit:cover;object-position:50% 17%;--mk:linear-gradient(90deg,transparent 2%,rgba(0,0,0,.08) 14%,rgba(0,0,0,.35) 30%,rgba(0,0,0,.8) 48%,#000 60%);-webkit-mask-image:var(--mk);mask-image:var(--mk);transition:transform .6s var(--ease)}
@@ -4104,11 +4162,11 @@ $ReportTemplate = @'
   .cnx-d{display:flex;flex-direction:column;gap:1px;margin-top:2px}
   .cnx-d b{font-size:14px;line-height:20px;font-weight:600}
   .cnx-d small{font-size:12.5px;line-height:18px;color:var(--fg-75)}
-  .cnx-d u{text-decoration:underline dotted;text-underline-offset:3px;cursor:help}
+  .cnx-d u{text-decoration:none;font-weight:600;color:var(--fg);cursor:help}
   .cnx-f{display:flex;flex-direction:column;align-items:flex-start;gap:9px;margin-top:auto;padding-top:8px;max-width:62%}
   .cnx-w{display:inline-flex;align-items:center;gap:8px;font-size:13px;line-height:17px;font-weight:600;min-width:0}
   .cnx-w small{display:block;font-weight:500;font-size:12px;color:var(--fg-75)}
-  .cnx-wp{display:grid;place-items:center;width:34px;height:34px;border-radius:9px;overflow:hidden;background:#23232c;flex:none;box-shadow:0 0 0 1px rgba(255,255,255,.16)}
+  .cnx-wp{display:grid;place-items:center;width:34px;height:34px;border-radius:calc(9px*var(--rk,1));overflow:hidden;background:#23232c;flex:none;box-shadow:0 0 0 1px rgba(255,255,255,.16)}
   .cnx-wp img{width:100%;height:100%;object-fit:cover}
   .cnx-wp img.up-ico{width:20px;height:20px;object-fit:contain}
   .cnx-re{display:inline-flex;align-items:center;gap:8px}
@@ -4116,19 +4174,19 @@ $ReportTemplate = @'
   .cnx-re > span{display:inline-flex}
   .cnx-re img{width:30px;height:30px;border-radius:50%;object-fit:cover;background:#23232c;box-shadow:0 0 0 2px #17171d}
   .cnx-re img + img{margin-left:-8px}
-  .cnx-tz{display:block;width:100%;padding:12px 14px 14px;border:1px dashed var(--accent);border-radius:14px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:border-color .2s,transform .22s var(--ease)}
+  .cnx-tz{display:block;width:100%;padding:12px 14px 14px;border:1px dashed var(--accent);border-radius:calc(14px*var(--rk,1));background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:border-color .2s,transform .22s var(--ease)}
   .cnx-tz:hover{border-color:color-mix(in oklab,var(--primary) 55%,var(--accent));transform:translateY(-2px)}
   .cnx-th{display:flex;align-items:baseline;gap:10px;margin-bottom:10px}
   .cnx-th b{font-size:14px;font-weight:600;white-space:nowrap} .cnx-th small{font-size:12.5px;color:var(--fg-75)} .cnx-th svg{margin-left:auto;align-self:center;color:var(--fg-50);flex:none}
   .cnx-ps{display:flex;gap:8px}
-  .cnx-p{position:relative;flex:1 1 0;min-width:0;height:168px;border-radius:10px;overflow:hidden;background:#17171d;transition:flex-grow .35s var(--ease)}
+  .cnx-p{position:relative;flex:1 1 0;min-width:0;height:168px;border-radius:calc(10px*var(--rk,1));overflow:hidden;background:#17171d;transition:flex-grow .35s var(--ease)}
   .cnx-p img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 16%}
   .cnx-p b{position:absolute;inset:auto 0 0;padding:22px 8px 7px;font-size:12.5px;line-height:16px;font-weight:600;text-align:center;background:linear-gradient(transparent,rgba(10,10,14,.88));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   @media (hover:hover){.cnx-p:hover{flex-grow:1.5}}
   .ux-l{display:grid;gap:14px}
-  .ux{position:relative;display:flex;gap:20px;padding:16px;border-radius:16px;overflow:hidden;isolation:isolate;background:linear-gradient(115deg,color-mix(in oklab,var(--ec) 20%,#121218),#121218 75%)}
+  .ux{position:relative;display:flex;gap:20px;padding:16px;border-radius:calc(16px*var(--rk,1));overflow:hidden;isolation:isolate;background:linear-gradient(115deg,color-mix(in oklab,var(--ec) 20%,#121218),#121218 75%)}
   .ux-bg{position:absolute;z-index:-1;right:0;top:0;width:78%;height:100%;object-fit:cover;object-position:60% 35%;opacity:.5;-webkit-mask-image:linear-gradient(90deg,transparent,#000 60%);mask-image:linear-gradient(90deg,transparent,#000 60%)}
-  .ux-po{width:200px;aspect-ratio:9/16;padding:0;border:0;background:none;border-radius:12px;overflow:hidden;flex:none;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+  .ux-po{width:200px;aspect-ratio:9/16;padding:0;border:0;background:none;border-radius:calc(12px*var(--rk,1));overflow:hidden;flex:none;box-shadow:0 10px 30px rgba(0,0,0,.45)}
   .ux-po img,.up-po img{display:block;width:100%;height:100%;object-fit:cover;transition:transform .5s var(--ease)} .ux-po img.sq,.up-po img.sq{object-position:50% 20%}
   button.ux-po,button.up-po,button.pc-fav{cursor:zoom-in} button:is(.ux-po,.up-po):hover img{transform:scale(1.04)} button:is(.ux-po,.up-po,.pc-fav):focus-visible{outline:2px solid var(--primary);outline-offset:2px}
   /* everything drawn over art is dark in every theme */
@@ -4145,7 +4203,7 @@ $ReportTemplate = @'
   .as.w img.ic{--mk:radial-gradient(circle 66px at 50% calc(8px + (100% - 42px)*.5),#000 62%,transparent);-webkit-mask-image:var(--mk);mask-image:var(--mk)}   /* a small square picture: no visible box */
   /* the banners on now */
   .hb-g{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:10px}
-  .hb{position:relative;display:flex;flex-direction:column;justify-content:space-between;height:212px;border-radius:14px;overflow:hidden;isolation:isolate;text-decoration:none;border:1px solid rgba(255,255,255,.12);transition:transform .22s var(--ease),border-color .2s}
+  .hb{position:relative;display:flex;flex-direction:column;justify-content:space-between;height:212px;border-radius:calc(14px*var(--rk,1));overflow:hidden;isolation:isolate;text-decoration:none;border:1px solid rgba(255,255,255,.12);transition:transform .22s var(--ease),border-color .2s}
   .hb::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(transparent 34%,rgba(12,12,17,.72) 64%,rgba(12,12,17,.94))}
   .hb:hover{transform:translateY(-2px);border-color:color-mix(in oklab,var(--primary) 70%,transparent)} .hb:hover .as img,.pn-card:hover .as img{transform:scale(1.04)}
   .hb:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
@@ -4155,14 +4213,14 @@ $ReportTemplate = @'
   .hb-b{display:flex;align-items:flex-end;gap:12px;padding:0 14px 12px}
   .hb-n{display:flex;flex-direction:column;gap:1px;flex:1;min-width:0} .hb-n small{font-size:12px;line-height:16px;font-weight:600;color:var(--fg-75)} .hb-n b{font-size:16px;line-height:21px;font-weight:700;overflow-wrap:anywhere;text-wrap:balance}
   /* What to pull next: who it's about, over the card's text */
-  .pn-hero{position:relative;display:flex;flex-direction:column;justify-content:space-between;height:196px;margin:-16px -16px 2px;border-radius:11px 11px 0 0;overflow:hidden;isolation:isolate}
+  .pn-hero{position:relative;display:flex;flex-direction:column;justify-content:space-between;height:196px;margin:-16px -16px 2px;border-radius:calc(11px*var(--rk,1)) calc(11px*var(--rk,1)) 0 0;overflow:hidden;isolation:isolate}
   .pn-hero::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(transparent 36%,rgba(12,12,17,.72) 66%,rgba(12,12,17,.95))}
   .pn-hero .pn-ban{padding:10px;align-items:center} .pn-hero .pn-ban span,.pn-hero .pn-ban small{display:inline-flex;align-items:center;height:23px;padding:0 10px;border-radius:99px;font-size:11.5px;font-weight:600;letter-spacing:0;text-transform:none;white-space:nowrap;color:var(--fg)}
   .pn-hb{display:flex;align-items:flex-end;gap:10px;padding:0 14px 12px} .pn-hb .pn-nm b{font-size:18px;line-height:23px;text-wrap:balance} .pn-hb .pn-nm small{font-size:12px;line-height:16px;color:var(--fg-75)} .pn-hb .pn-nm .pn-pre{font-size:10.5px;color:var(--mid-t)}
   .pn-hero .pn-v{height:26px;padding:0 12px;font-size:12.5px} .pn-hero .pn-v.v2{color:color-mix(in oklab,var(--primary) 70%,#fff)}
   /* the build page's header */
-  .page-head.bh{position:relative;isolation:isolate;min-height:212px;padding:18px 22px 20px;border-radius:16px;box-sizing:border-box;border:1px solid color-mix(in oklab,var(--ec) 34%,transparent)}
-  .bh-art{position:absolute;inset:0;z-index:-1;border-radius:15px;overflow:hidden;background:linear-gradient(100deg,color-mix(in oklab,var(--ec) 16%,#121218),color-mix(in oklab,var(--ec) 34%,#15151c))}
+  .page-head.bh{position:relative;isolation:isolate;min-height:212px;padding:18px 22px 20px;border-radius:calc(16px*var(--rk,1));box-sizing:border-box;border:1px solid color-mix(in oklab,var(--ec) 34%,transparent)}
+  .bh-art{position:absolute;inset:0;z-index:-1;border-radius:calc(15px*var(--rk,1));overflow:hidden;background:linear-gradient(100deg,color-mix(in oklab,var(--ec) 16%,#121218),color-mix(in oklab,var(--ec) 34%,#15151c))}
   /* behind a character: their splash art, blurred, under a dark gradient; without splash art a gradient of their portrait's colours */
   .abk{position:absolute;inset:0;z-index:-2;overflow:hidden;pointer-events:none;border-radius:inherit}
   .abk > img{position:absolute;inset:-12%;width:124%;height:124%;max-width:none;object-fit:cover;object-position:50% 34%;filter:blur(var(--abb,8px)) saturate(1.4)}
@@ -4178,7 +4236,7 @@ $ReportTemplate = @'
   .bh .lnk.back{color:var(--fg-75)} .bh .lnk.back:hover{color:var(--fg)} .bh .sub{color:var(--fg-75);max-width:440px;text-wrap:balance}
   .bh .btn-sm,.bh .ch-s:not(.on),.bh .pill:not(.on){background:rgba(20,20,27,.82);border-color:rgba(255,255,255,.2);color:var(--fg)} .bh .ch-s.lit:not(.on){background:color-mix(in oklab,var(--primary) 34%,rgba(20,20,27,.9))}
   .bh .btn-sm:hover,.bh .ch-s:not(.on):hover,.bh .pill:not(.on):hover{border-color:rgba(255,255,255,.5)}
-  .gv-b{position:absolute;right:14px;bottom:14px;display:grid;place-items:center;width:34px;height:34px;padding:0;border-radius:10px;border:1px solid rgba(255,255,255,.22);background:rgba(14,14,20,.66);color:#fff;cursor:zoom-in;transition:background .15s,border-color .15s,transform .15s}
+  .gv-b{position:absolute;right:14px;bottom:14px;display:grid;place-items:center;width:34px;height:34px;padding:0;border-radius:calc(10px*var(--rk,1));border:1px solid rgba(255,255,255,.22);background:rgba(14,14,20,.66);color:#fff;cursor:zoom-in;transition:background .15s,border-color .15s,transform .15s}
   .gv-b svg{width:16px;height:16px} .gv-b:hover{background:rgba(14,14,20,.88);border-color:rgba(255,255,255,.55);transform:scale(1.06)} .gv-b:focus-visible,.gv-c:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
   /* the simulator's 5-star, full screen */
   .modal.sr{--fg:#f1f1f6;z-index:80;padding:0;overflow:hidden;cursor:pointer;outline:none;color:#fff;background:radial-gradient(75% 70% at 50% 45%,color-mix(in oklab,var(--ec) 34%,#0b0b14),#07070d 78%);user-select:none}
@@ -4186,7 +4244,7 @@ $ReportTemplate = @'
   .sr-fl{position:absolute;inset:0;z-index:2;pointer-events:none;background:radial-gradient(circle at 50% 45%,#fff6d0,rgba(255,208,0,.75) 26%,transparent 62%);animation:srFl 1s ease-out both}
   @keyframes srFl{0%{opacity:0;transform:scale(.2)}22%{opacity:1}100%{opacity:0;transform:scale(1.9)}}
   .sr-im{position:absolute;left:50%;top:47%;translate:-50% -50%;width:min(100vw,104vh);max-height:104vh;object-fit:contain;animation:srIm 1.1s .12s var(--ease) both}
-  .sr-im.po{width:auto;height:88vh;border-radius:18px} .sr-im.wp{width:min(70vw,58vh);top:43%;filter:drop-shadow(0 0 46px rgba(255,208,0,.5))}
+  .sr-im.po{width:auto;height:88vh;border-radius:calc(18px*var(--rk,1))} .sr-im.wp{width:min(70vw,58vh);top:43%;filter:drop-shadow(0 0 46px rgba(255,208,0,.5))}
   @keyframes srIm{from{opacity:0;transform:scale(1.22);filter:brightness(2.4)}}
   .modal.sr::after{content:"";position:absolute;inset:auto 0 0;height:46%;pointer-events:none;background:linear-gradient(transparent,rgba(7,7,13,.9))}
   .sr-t{position:absolute;z-index:3;left:max(28px,7vw);bottom:max(64px,9vh);right:28px;display:flex;flex-direction:column;gap:8px;text-shadow:0 2px 16px rgba(0,0,0,.7);animation:srT .7s .45s var(--ease) both}
@@ -4202,12 +4260,12 @@ $ReportTemplate = @'
   .modal.gv{z-index:80;background:rgba(6,6,10,.9);flex-direction:column;gap:12px;padding:14px 18px 18px;box-sizing:border-box}
   .modal.gv[hidden]{display:none}
   .gv-top{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:14px;width:100%;flex:none} .gv-top b{font-size:18px;line-height:24px;font-weight:700} .gv-top .gv-c{justify-self:end} #gvName{min-width:0}
-  #gvSw .seg{padding:3px;border-radius:12px} #gvSw .seg-ind{top:3px;bottom:3px;left:3px;width:calc((100% - 6px) / var(--n));border-radius:9px} #gvSw .seg-b{height:38px;padding:0 24px;font-size:15px;border-radius:9px}
+  #gvSw .seg{padding:3px;border-radius:calc(12px*var(--rk,1))} #gvSw .seg-ind{top:3px;bottom:3px;left:3px;width:calc((100% - 6px) / var(--n));border-radius:calc(9px*var(--rk,1))} #gvSw .seg-b{height:38px;padding:0 24px;font-size:15px;border-radius:calc(9px*var(--rk,1))}
   @media (max-width:640px){.gv-top{grid-template-columns:minmax(0,1fr) auto;gap:10px} #gvSw{grid-row:2;grid-column:1/-1} #gvSw:empty{display:none} #gvSw .seg{display:grid}}
   .gv-c{display:grid;place-items:center;width:40px;height:40px;padding:0;border-radius:50%;border:1px solid rgba(255,255,255,.2);background:rgba(30,30,40,.8);color:#fff;cursor:pointer;transition:background .15s,border-color .15s} .gv-c:hover{background:rgba(60,60,76,.9);border-color:rgba(255,255,255,.5)} .gv-c svg{width:20px;height:20px}
   .gv-ar{position:absolute;top:50%;margin-top:-22px;width:44px;height:44px;z-index:1} .gv-ar.l{left:18px} .gv-ar.r{right:18px}
   .gv-st{flex:1;min-height:0;width:100%;display:grid;place-items:center;grid-template:minmax(0,1fr)/minmax(0,1fr)}
-  .gv-im{display:block;max-width:100%;max-height:100%;height:100%;object-fit:contain} .gv-im.po{border-radius:14px;width:auto} .gv-im.sp{width:100%}
+  .gv-im{display:block;max-width:100%;max-height:100%;height:100%;object-fit:contain} .gv-im.po{border-radius:calc(14px*var(--rk,1));width:auto} .gv-im.sp{width:100%}
   .gv-im.gv-i{animation:gvI .3s var(--ease) both} .gv-im.gv-r{animation:gvR .3s var(--ease) both} .gv-im.gv-l{animation:gvL .3s var(--ease) both}
   @keyframes gvI{from{opacity:0;transform:scale(.97)}} @keyframes gvR{from{opacity:0;transform:translateX(36px)}} @keyframes gvL{from{opacity:0;transform:translateX(-36px)}}
   @media (max-width:640px){.page-head.bh{padding:14px 14px 16px} .bh-l{flex-basis:100%} .bh .ch-seg.sm .ch-s{min-width:0;padding:0 2px} .bh .ch-seg.sm .ch-s.no{padding:0 8px} .pn-hero .pn-ban{padding:8px} .pn-hero .pn-ban span,.pn-hero .pn-ban small{padding:0 8px;font-size:11px} .bh-art img{width:100%;opacity:.55} .bh-art img.po{width:75%;opacity:.6} .gv-b{top:12px;bottom:auto} .modal.gv{padding:10px 10px 14px} .gv-ar{top:auto;bottom:16px;margin:0;background:rgba(14,14,20,.8)} .gv-top b{font-size:15px}}
@@ -4224,8 +4282,8 @@ $ReportTemplate = @'
   .up-when{margin:6px 0 16px;font-size:13px;color:var(--fg-75)}
   .up-when b{color:var(--fg);font-weight:600}
   .up-grid{display:flex;flex-wrap:wrap;justify-content:center;gap:12px}
-  .up-po{display:block;width:100%;aspect-ratio:9/16;padding:0;border:0;border-radius:10px;overflow:hidden;background:var(--input);margin-bottom:4px}
-  .up-card{width:200px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:10px 10px 14px;border-radius:14px;background:var(--bg);box-shadow:var(--hl);min-width:0}
+  .up-po{display:block;width:100%;aspect-ratio:9/16;padding:0;border:0;border-radius:calc(10px*var(--rk,1));overflow:hidden;background:var(--input);margin-bottom:4px}
+  .up-card{width:200px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:10px 10px 14px;border-radius:calc(14px*var(--rk,1));background:var(--bg);box-shadow:var(--hl);min-width:0}
   .up-name{font-size:15px;font-weight:700}
   .up-q{font-size:12px;font-weight:700;color:var(--fg-50)}
   .up-tags{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
@@ -4271,11 +4329,11 @@ $ReportTemplate = @'
   .sc span{font-size:12px;line-height:17px;color:var(--fg-75)}
   .bd-echoes{margin-top:24px}
   /* ---------- Endstate Matrix page */
-  .mx-stale{margin:0 0 16px;padding:10px 14px;border-radius:10px;font-size:13px;color:var(--mid-t);background:color-mix(in oklab,var(--mid) 14%,transparent)}
+  .mx-stale{margin:0 0 16px;padding:10px 14px;border-radius:calc(10px*var(--rk,1));font-size:13px;color:var(--mid-t);background:color-mix(in oklab,var(--mid) 14%,transparent)}
   .mx-stage{display:grid;grid-template-columns:minmax(280px,360px) minmax(0,1fr);gap:18px;align-items:start}
   .mx-bosses{display:flex;flex-direction:column;gap:10px}
   /* a boss: a horizontal card on its art, dark in every theme */
-  .mx-boss,.mx-det{position:relative;isolation:isolate;overflow:hidden;background:#17171d;border:1px solid rgba(241,241,246,.1);border-radius:14px}
+  .mx-boss,.mx-det{position:relative;isolation:isolate;overflow:hidden;background:#17171d;border:1px solid rgba(241,241,246,.1);border-radius:calc(14px*var(--rk,1))}
   .mx-boss{display:flex;align-items:center;gap:14px;padding:12px 14px 12px 12px;cursor:pointer;transition:border-color .2s var(--ease),transform .2s var(--ease),box-shadow .2s var(--ease),opacity .25s var(--ease),filter .25s var(--ease)}
   .mx-bbg{position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
   .mx-bbg img{width:100%;height:100%;object-fit:cover;transition:transform .5s var(--ease),opacity .3s var(--ease)}
@@ -4333,7 +4391,7 @@ $ReportTemplate = @'
   .mx-buff{padding:14px 0;border-top:1px solid var(--accent)}
   .mx-buff:nth-child(-n+2){border-top:0;padding-top:2px}
   .mx-buff b{display:flex;align-items:flex-start;gap:12px;font-size:14px;font-weight:700;line-height:20px}
-  .mx-buff b img{width:34px;height:34px;border-radius:8px;object-fit:contain;flex:none}
+  .mx-buff b img{width:34px;height:34px;border-radius:calc(8px*var(--rk,1));object-fit:contain;flex:none}
   .mx-buff ul{margin:-12px 0 0 46px;padding-left:16px;font-size:12.5px;line-height:18px;color:var(--fg-75)}
   .mx-buff li+li{margin-top:3px}
   .mx-boosts{display:flex;flex-wrap:wrap;gap:14px 12px}
@@ -4352,13 +4410,13 @@ $ReportTemplate = @'
   .mx-reach{display:flex;align-items:center;gap:8px;margin-left:auto;font-size:12.5px;font-weight:600;color:var(--fg-50)} .mx-reach > span{display:inline-flex;align-items:center}
   .mx-reach .dd{min-width:200px}
   .mx-rbt{display:flex;gap:8px}
-  .mx-lg{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:14px;padding:12px;border-radius:12px;border:1px dashed color-mix(in oklab,var(--primary) 45%,var(--accent))}
+  .mx-lg{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:14px;padding:12px;border-radius:calc(12px*var(--rk,1));border:1px dashed color-mix(in oklab,var(--primary) 45%,var(--accent))}
   .mx-lg .dd{flex:1 1 180px;min-width:0}
   .mx-rl{display:flex;flex-direction:column;margin-top:10px}
   .mx-rr{display:flex;align-items:center;gap:16px;padding:10px 4px;border-top:1px solid var(--accent)} .mx-rr:first-child{border-top:0}
   .mx-rms{display:flex;gap:14px;flex:1;min-width:0;flex-wrap:wrap}
   .mx-rp{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600} .mx-rp .tm-pic{width:34px;height:34px}
-  .mx-rx{display:grid;place-items:center;width:30px;height:30px;border-radius:8px;border:0;background:none;color:var(--fg-50);cursor:pointer;transition:background .2s var(--ease),color .2s var(--ease)}
+  .mx-rx{display:grid;place-items:center;width:30px;height:30px;border-radius:calc(8px*var(--rk,1));border:0;background:none;color:var(--fg-50);cursor:pointer;transition:background .2s var(--ease),color .2s var(--ease)}
   .mx-rx:hover{background:color-mix(in oklab,var(--bad) 14%,transparent);color:var(--bad-t)}
   .mx-lh{margin-top:0}
   @media (max-width:760px){.mx-reach{margin-left:0;width:100%;justify-content:space-between} .mx-rp span:last-child{display:none} .mx-reach > span{white-space:nowrap} .mx-reach .dd{min-width:0;flex:1} .mx-rr{gap:10px} .mx-rms{gap:6px;flex-wrap:nowrap} .mx-rr .mx-pi{width:96px}}
@@ -4374,19 +4432,19 @@ $ReportTemplate = @'
     .mx-act{justify-content:space-between}}
   .mx-no{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;font-size:13px;font-weight:800;color:var(--fg-75);background:var(--fg-10);font-variant-numeric:tabular-nums}
   .mx-ms{display:flex;gap:2px}
-  .mx-m{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;width:76px;padding:6px 2px;border-radius:10px;font-size:12px;font-weight:600;line-height:15px;text-align:center;
+  .mx-m{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;width:76px;padding:6px 2px;border-radius:calc(10px*var(--rk,1));font-size:12px;font-weight:600;line-height:15px;text-align:center;
     color:inherit;text-decoration:none;transition:background .2s var(--ease)}
   .mx-m:hover{background:var(--fg-10)}
   .mx-m .tm-pic{width:46px;height:46px}
   .mx-m .mx-up{bottom:auto;top:40px}
   .mx-bf{display:flex;flex-direction:column;gap:9px;min-width:0}
   .mx-bfh{display:flex;align-items:center;gap:9px;min-width:0}
-  .mx-bfh img{width:26px;height:26px;border-radius:6px;object-fit:contain;flex:none}
+  .mx-bfh img{width:26px;height:26px;border-radius:calc(6px*var(--rk,1));object-fit:contain;flex:none}
   .mx-bfh b{font-size:14.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .mx-tag{flex:none;padding:1px 7px;border-radius:6px;font-size:11px;font-weight:700;color:var(--fg-50);border:1px solid var(--accent)}
+  .mx-tag{flex:none;padding:1px 7px;border-radius:calc(6px*var(--rk,1));font-size:11px;font-weight:700;color:var(--fg-50);border:1px solid var(--accent)}
   .mx-str{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--fg-50);white-space:nowrap} .mx-str b{color:var(--fg);font-size:13px}
   .mx-str .track{width:100%;max-width:190px}
-  .mx-str .track i{display:block;height:100%;border-radius:12px;background:var(--primary)}
+  .mx-str .track i{display:block;height:100%;border-radius:calc(12px*var(--rk,1));background:var(--primary)}
   :root[data-theme="aurora"] .mx-str .track i{background:var(--grad)}
   .mx-fcs{display:flex;flex-direction:column;gap:5px}
   .mx-fl{font-size:11px;font-weight:700;color:var(--fg-50)}
@@ -4397,7 +4455,7 @@ $ReportTemplate = @'
   .mx-fc i{position:absolute;right:-6px;bottom:-4px;padding:0 4px;border-radius:99px;font-size:9.5px;font-style:normal;font-weight:800;line-height:14px;color:var(--fg);background:var(--card);border:1px solid var(--accent)}
   .mx-ar{flex:none;opacity:.6}
   .mx-act{display:flex;align-items:center;gap:8px}
-  .mx-pi{width:92px;height:32px;padding:0 10px;font-size:13px;text-align:right;background:transparent;border:1px solid color-mix(in oklab,var(--fg) 20%,transparent);border-radius:8px}
+  .mx-pi{width:92px;height:32px;padding:0 10px;font-size:13px;text-align:right;background:transparent;border:1px solid color-mix(in oklab,var(--fg) 20%,transparent);border-radius:calc(8px*var(--rk,1))}
   .mx-pi:focus{border-color:var(--primary)}
   .mx-act .btn-sm{min-width:94px}
   .mx-act .btn-sm.on{color:var(--good-t);border-color:var(--good)}
@@ -4415,7 +4473,7 @@ $ReportTemplate = @'
   @media (max-width:760px){.mx-buffs{grid-template-columns:minmax(0,1fr)} .mx-det .mx-c,.mx-boss .mx-c{white-space:normal;height:auto;min-height:20px;padding:3px 8px;line-height:15px} .mx-buff:nth-child(2){border-top:1px solid var(--accent);padding-top:14px} .mx-stage{grid-template-columns:minmax(0,1fr)} .mx-det{padding:18px 16px} .mx-dh .mx-bp{width:72px;height:72px} .mx-str{margin-left:0}}
   /* ---------- Teams page */
   .fc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr));gap:12px}
-  .fc{position:relative;display:grid;grid-template-columns:56px minmax(0,1fr);gap:14px;padding:14px 16px 14px 14px;border-radius:12px;background:var(--input);border:1px solid var(--accent);
+  .fc{position:relative;display:grid;grid-template-columns:56px minmax(0,1fr);gap:14px;padding:14px 16px 14px 14px;border-radius:calc(12px*var(--rk,1));background:var(--input);border:1px solid var(--accent);
     color:inherit;text-decoration:none;transition:border-color .2s var(--ease),transform .2s var(--ease)}
   .fc:hover{border-color:color-mix(in oklab,var(--primary) 55%,var(--accent));transform:translateY(-2px)}
   .fc-n{position:absolute;top:10px;right:12px;font-size:12px;font-weight:800;color:var(--fg-50);font-variant-numeric:tabular-nums}
@@ -4438,14 +4496,14 @@ $ReportTemplate = @'
   .tm-who .li-l img{width:24px;height:24px;border-radius:50%;object-fit:cover;background:var(--accent)}
   .tm-count{margin:-6px 0 14px}
   .tc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr));gap:12px}
-  .tc{padding:14px 16px;border-radius:12px;background:var(--input);border:1px solid var(--accent)}
+  .tc{padding:14px 16px;border-radius:calc(12px*var(--rk,1));background:var(--input);border:1px solid var(--accent)}
   .tc-head{display:flex;align-items:center;gap:8px;margin-bottom:12px}
   .tc-head b{font-size:14px;font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .tc-link{margin-left:auto;display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--fg-50);text-decoration:none;flex:none;transition:color .2s var(--ease)}
   .tc-link:hover{color:var(--fg)}
   .tc-mems{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
   .tc-aka{margin-top:10px;font-size:11.5px;color:var(--fg-50)}
-  .tm-mem{display:flex;flex-direction:column;align-items:center;text-align:center;gap:3px;padding:8px 4px;border-radius:10px;color:inherit;text-decoration:none;transition:background .2s var(--ease)}
+  .tm-mem{display:flex;flex-direction:column;align-items:center;text-align:center;gap:3px;padding:8px 4px;border-radius:calc(10px*var(--rk,1));color:inherit;text-decoration:none;transition:background .2s var(--ease)}
   a.tm-mem:hover{background:var(--fg-10)}
   .tm-mem .tm-pic{width:52px;height:52px;margin-bottom:4px}
   .tm-pic.miss{opacity:.35;filter:grayscale(1)}
@@ -4456,7 +4514,7 @@ $ReportTemplate = @'
   .tm-sets span{display:inline-flex;align-items:center;gap:2px;font-size:11px;font-weight:700;color:var(--fg-50)}
   .tm-sets img{width:18px;height:18px}
   .tm-pulls{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:10px;margin-top:14px}
-  .tm-pull{display:flex;gap:12px;align-items:center;padding:10px 12px;border-radius:12px;background:var(--input);border:1px solid var(--accent)}
+  .tm-pull{display:flex;gap:12px;align-items:center;padding:10px 12px;border-radius:calc(12px*var(--rk,1));background:var(--input);border:1px solid var(--accent)}
   .tm-pull .tm-pic{width:44px;height:44px}
   .tm-pull .note{display:block;margin-top:3px}
   .tm-pull{flex-wrap:wrap;cursor:pointer;align-self:start;transition:border-color .2s}
@@ -4467,7 +4525,7 @@ $ReportTemplate = @'
   .tm-pull>.sf-det{flex:1 1 100%;margin-top:-12px}
   .tm-pull>.sf-det.on{margin-top:0}
   .tp-list{display:flex;flex-direction:column;gap:6px;padding-top:4px}
-  .tp-t{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 8px;border-radius:10px;background:color-mix(in oklab,var(--fg) 4%,transparent)}
+  .tp-t{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 8px;border-radius:calc(10px*var(--rk,1));background:color-mix(in oklab,var(--fg) 4%,transparent)}
   .tp-t b{font-size:12.5px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .tp-m{display:flex;gap:4px;flex:none}
   .tp-m .tm-pic{width:30px;height:30px;border-width:1.5px}
@@ -4485,17 +4543,17 @@ $ReportTemplate = @'
   .pn-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:12px;flex:1}
   .pn-h{display:flex;align-items:baseline;gap:8px;margin:2px 0 10px;font-size:14px;line-height:20px;font-weight:600;color:var(--fg-75)}
   .pn-h small{margin-left:auto;font-size:12px;font-weight:500;color:var(--fg-50)}
-  .pn-card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:12px;background:var(--input);border:1px solid var(--accent);min-width:0}
+  .pn-card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:calc(12px*var(--rk,1));background:var(--input);border:1px solid var(--accent);min-width:0}
   :root.light .pn-card{background:var(--bg)}
   .pn-ban{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-50)}
   .pn-ban small{font-size:10.5px;font-weight:600;letter-spacing:0;text-transform:none;white-space:nowrap}
   .pn-top{display:flex;align-items:center;gap:10px;min-width:0}
   .pn-pic{width:48px;height:48px;border-radius:50%;overflow:hidden;flex:none;background:var(--card);border:2px solid var(--accent)}
-  .pn-pic.w{border-radius:12px}
+  .pn-pic.w{border-radius:calc(12px*var(--rk,1))}
   .pn-pic img{width:100%;height:100%;object-fit:cover;display:block}
   .pn-nm{display:flex;flex-direction:column;min-width:0;flex:1}
   .pn-nm b{font-size:15px;line-height:20px;overflow-wrap:anywhere}
-  .pn-node{font-weight:600;color:var(--fg);text-decoration:underline dotted color-mix(in oklab,var(--fg) 40%,transparent);text-underline-offset:3px;cursor:help}
+  .pn-node{font-weight:600;color:var(--fg);cursor:help}
   .pn-nm small{font-size:11.5px;color:var(--fg-50)}
   .pn-v{flex:none;display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:99px;font-size:11.5px;font-weight:700;white-space:nowrap}
   .pn-v.sm{height:17px;padding:0 6px;font-size:10px;vertical-align:1px}
@@ -4510,23 +4568,23 @@ $ReportTemplate = @'
   .pn-pics .pn-pic + .pn-pic{margin-left:-14px}
   .pn-nm .pn-pre{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mid-t)}
   .pn-pic.xs{width:28px;height:28px;border-width:1px}
-  .pn-pic.xs.w{border-radius:8px}
+  .pn-pic.xs.w{border-radius:calc(8px*var(--rk,1))}
   .pn-or{display:flex;align-items:center;gap:10px;font-size:12.5px;line-height:18px;color:var(--fg-75)}
   .pn-or b{color:var(--fg);font-weight:600}
   .pn-keep{font-size:12px;line-height:17px;color:var(--fg-50)}
-  .pn-now{display:flex;flex-direction:column;gap:10px;margin-top:2px;padding:12px;border-radius:10px;background:color-mix(in oklab,var(--fg) 4%,transparent);border:1px solid color-mix(in oklab,var(--fg) 6%,transparent)}
+  .pn-now{display:flex;flex-direction:column;gap:10px;margin-top:2px;padding:12px;border-radius:calc(10px*var(--rk,1));background:color-mix(in oklab,var(--fg) 4%,transparent);border:1px solid color-mix(in oklab,var(--fg) 6%,transparent)}
   .pn-now-h{display:flex;align-items:center;gap:8px;min-width:0;font-size:12.5px;line-height:18px;color:var(--fg-50)}
   .pn-now-h b{color:var(--fg-75);font-weight:600}
   .pn-now .pn-why{color:var(--fg-50)}
   .pn-why b{color:var(--fg);font-weight:600}
-  .nx-each{font-size:12.5px;color:var(--fg-50);cursor:help;text-decoration:underline dotted color-mix(in oklab,var(--fg) 30%,transparent);text-underline-offset:3px}
+  .nx-each{font-size:12.5px;color:var(--fg-50);cursor:help;}
   .cm-sum.nx-sum{margin:0 0 14px}
   .nx-sum b{display:inline}
   .nx-list{columns:560px 2;column-gap:24px}
   .nx-list > .nx-row{break-inside:avoid;margin-bottom:6px}
   .nx-kind{grid-column:span 2;justify-self:end;font-size:12.5px;font-weight:600;color:var(--fg-75);padding:3px 10px;border-radius:999px;background:var(--accent);white-space:nowrap}
   .nx-kind.team{color:var(--good-t);background:color-mix(in oklab,var(--good) 16%,transparent)}
-  .nx-row{display:grid;grid-template-columns:22px 28px minmax(140px,1.3fr) minmax(50px,1fr) 62px 66px;align-items:center;gap:12px;padding:8px 12px;border-radius:10px;background:var(--input);border:1px solid transparent;min-width:0;transition:border-color .25s,background-color .25s}
+  .nx-row{display:grid;grid-template-columns:22px 28px minmax(140px,1.3fr) minmax(50px,1fr) 62px 66px;align-items:center;gap:12px;padding:8px 12px;border-radius:calc(10px*var(--rk,1));background:var(--input);border:1px solid transparent;min-width:0;transition:border-color .25s,background-color .25s}
   :root.light .nx-row{background:var(--bg)}
   .nx-row.on{border-color:color-mix(in oklab,var(--good) 65%,var(--accent))}
   .nx-n{font-size:13px;font-weight:700;color:var(--fg-50);text-align:right;font-variant-numeric:tabular-nums}
@@ -4571,7 +4629,7 @@ $ReportTemplate = @'
   .adv-lead b{font-weight:700}
   .adv-grade{color:var(--g)} :root.light .adv-grade{color:color-mix(in oklab,var(--g) 55%,var(--fg))}
   .adv-echoes{display:flex;flex-direction:column;gap:10px;margin-top:14px}
-  .adv-echo{display:grid;grid-template-columns:auto minmax(0,1fr) 52px;gap:16px;align-items:center;padding:12px 16px 12px 12px;border-radius:12px;background:var(--input);border:1px solid var(--accent);transition:border-color .25s var(--ease)}
+  .adv-echo{display:grid;grid-template-columns:auto minmax(0,1fr) 52px;gap:16px;align-items:center;padding:12px 16px 12px 12px;border-radius:calc(12px*var(--rk,1));background:var(--input);border:1px solid var(--accent);transition:border-color .25s var(--ease)}
   .adv-echo.worst{border-color:color-mix(in oklab,var(--primary) 45%,var(--accent))}
   .adv-echo .bd-slot{width:56px;height:56px}
   .adv-top{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
@@ -4580,7 +4638,7 @@ $ReportTemplate = @'
   .adv-tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;margin-right:6px;border-radius:99px;font-size:11px;font-weight:700;color:var(--primary);background:color-mix(in oklab,var(--primary) 14%,transparent)}
   .adv-tag.bad{color:var(--bad-t);background:color-mix(in oklab,var(--bad) 16%,transparent)}
   .sk-rows{display:flex;flex-direction:column;gap:6px}
-  .sk-row{display:grid;grid-template-columns:minmax(0,1fr) auto 64px 104px;gap:14px;align-items:center;padding:9px 14px;border-radius:10px;background:color-mix(in oklab,var(--input) 30%,transparent);border:1px solid var(--accent)}
+  .sk-row{display:grid;grid-template-columns:minmax(0,1fr) auto 64px 104px;gap:14px;align-items:center;padding:9px 14px;border-radius:calc(10px*var(--rk,1));background:color-mix(in oklab,var(--input) 30%,transparent);border:1px solid var(--accent)}
   .sk-name{font-size:14px;font-weight:600}
   .sk-stars{color:var(--five);font-size:13px;letter-spacing:1px;white-space:nowrap}
   .sk-stars i{font-style:normal;color:color-mix(in oklab,var(--fg) 24%,transparent)}
@@ -4591,8 +4649,8 @@ $ReportTemplate = @'
   .sk-row > span:last-child{text-align:right}
   @media (max-width:640px){.sk-row{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"n s" "t l";gap:6px 10px}.sk-name{grid-area:n}.sk-stars{grid-area:s;text-align:right}.sk-lv{grid-area:l}.sk-row > span:last-child{grid-area:t;text-align:left}}
   .adv-tag.dim{color:var(--fg-50);background:var(--fg-10)}
-  .adv-bar{height:6px;margin-top:9px;border-radius:6px;background:var(--fg-10);overflow:hidden}
-  .adv-bar i{display:block;height:100%;border-radius:6px;background:var(--c);transition:width .7s var(--ease)}
+  .adv-bar{height:6px;margin-top:9px;border-radius:calc(6px*var(--rk,1));background:var(--fg-10);overflow:hidden}
+  .adv-bar i{display:block;height:100%;border-radius:calc(6px*var(--rk,1));background:var(--c);transition:width .7s var(--ease)}
   .adv-bar.good{--c:var(--good)} .adv-bar.mid{--c:var(--mid)} .adv-bar.bad{--c:var(--bad)}
   .tiles.goals{grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:10px;margin:0 0 18px}
   .tile.goal{padding:12px 14px}
@@ -4604,14 +4662,14 @@ $ReportTemplate = @'
   .adv-list li{margin-top:3px}
   .adv-list b{color:var(--fg);font-weight:600}
   .adv-w{display:inline-flex;align-items:center;gap:10px}
-  .adv-w img{width:32px;height:32px;border-radius:8px;object-fit:cover;background:var(--input)}
+  .adv-w img{width:32px;height:32px;border-radius:calc(8px*var(--rk,1));object-fit:cover;background:var(--input)}
   .adv-w .qi{margin-left:8px}
   .wl{display:flex;flex-direction:column;gap:6px}
   .wl-row,.wl-head{display:grid;grid-template-columns:28px 40px minmax(0,1fr) auto 84px;align-items:center;gap:12px}
   .wl.norank .wl-row{grid-template-columns:40px minmax(0,1fr) auto 84px}
   .wl-head{grid-template-columns:minmax(0,1fr) auto 84px;padding:0 14px;font-size:12px;font-weight:600;color:var(--fg-50);white-space:nowrap}
   .wl-head.sub{margin-top:14px}
-  .wl-row{padding:8px 14px;border-radius:10px;border:1px solid var(--accent);background:color-mix(in oklab,var(--input) 30%,transparent);transition:background .2s,border-color .2s}
+  .wl-row{padding:8px 14px;border-radius:calc(10px*var(--rk,1));border:1px solid var(--accent);background:color-mix(in oklab,var(--input) 30%,transparent);transition:background .2s,border-color .2s}
   .wl-row:hover{border-color:color-mix(in oklab,var(--primary) 40%,var(--accent))}
   .wl-row.cur{border-color:color-mix(in oklab,var(--primary) 55%,transparent);background:color-mix(in oklab,var(--primary) 8%,transparent)}
   .wl-rank{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;font-size:13px;font-weight:700;color:var(--fg-75);background:var(--fg-10);font-variant-numeric:tabular-nums}
@@ -4619,7 +4677,7 @@ $ReportTemplate = @'
   .adv-lv{display:flex;align-items:flex-start;gap:8px}
   .adv-lv .up{width:16px;height:16px;flex:none;margin-top:2px;padding:2px;border-radius:50%;color:var(--primary);background:color-mix(in oklab,var(--primary) 16%,transparent)}
   .ss-list{display:flex;flex-direction:column;gap:6px}
-  .ss-row{display:grid;grid-template-columns:26px minmax(0,1fr) minmax(0,auto) auto;align-items:center;gap:12px;padding:8px 12px;border-radius:10px;
+  .ss-row{display:grid;grid-template-columns:26px minmax(0,1fr) minmax(0,auto) auto;align-items:center;gap:12px;padding:8px 12px;border-radius:calc(10px*var(--rk,1));
     background:var(--bg);box-shadow:var(--hl);border:1px solid transparent;transition:border-color .25s}
   .ss-row.cur{border-color:color-mix(in oklab,var(--primary) 50%,transparent)}
   .ss-row .adv-tag{margin:0;height:18px;font-size:10.5px}
@@ -4634,7 +4692,7 @@ $ReportTemplate = @'
   @media (max-width:640px){.ss-row{grid-template-columns:26px minmax(0,1fr) auto}.ss-echo{grid-column:2/-1;grid-row:2}}
   .wl-rank.top{color:var(--bg);background:var(--five)}
   :root.light .wl-rank.top{color:#fff}
-  .wl-ic{width:40px;height:40px;border-radius:9px;overflow:hidden;background:var(--input);border:2px solid transparent}
+  .wl-ic{width:40px;height:40px;border-radius:calc(9px*var(--rk,1));overflow:hidden;background:var(--input);border:2px solid transparent}
   .wl-ic.q5{border-color:var(--five)}.wl-ic.q4{border-color:var(--four)}.wl-ic.q3{border-color:var(--three)}
   .wl-ic img{width:100%;height:100%;object-fit:cover;display:block}
   .wl-main{display:flex;flex-direction:column;gap:4px;min-width:0}
@@ -4689,7 +4747,7 @@ $ReportTemplate = @'
   .modal{position:fixed;inset:0;z-index:60;background:rgba(5,5,8,.72);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:24px}
   .modal[hidden]{display:none}
   .modal-box{width:min(780px,100%);max-height:min(86vh,840px);display:flex;flex-direction:column;background:var(--card);border:1px solid var(--accent);
-             border-radius:12px;box-shadow:0 24px 64px rgba(0,0,0,.6)}
+             border-radius:calc(12px*var(--rk,1));box-shadow:0 24px 64px rgba(0,0,0,.6)}
   .modal-head{display:flex;align-items:center;justify-content:space-between;padding:18px 20px 0}
   .modal-head h2{margin:0;font-size:18px;font-weight:600}
   .modal-x{width:32px;height:32px;border-radius:var(--r);border:1px solid var(--accent);background:var(--bg);color:var(--fg-75);font-size:20px;line-height:1;cursor:pointer}
@@ -4712,16 +4770,16 @@ $ReportTemplate = @'
   .step{display:flex;align-items:center;justify-content:space-between;height:36px;padding:0 4px;border-radius:var(--r);border:1px solid var(--input);
         background:color-mix(in oklab,var(--input) 30%,transparent)}
   .step b{font-size:15px;font-variant-numeric:tabular-nums}
-  .step-n{width:3ch;min-width:0;height:26px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--fg);font:inherit;font-size:15px;font-weight:700;
+  .step-n{width:3ch;min-width:0;height:26px;padding:0;border:0;border-radius:calc(6px*var(--rk,1));background:transparent;color:var(--fg);font:inherit;font-size:15px;font-weight:700;
     text-align:center;font-variant-numeric:tabular-nums;cursor:text;transition:background-color .15s,box-shadow .15s}
   .step-n:hover{background:color-mix(in oklab,var(--accent) 60%,transparent)}
   .step-n:focus{outline:none;background:var(--input);box-shadow:0 0 0 2px var(--primary)}
   .step-n.bump{animation:bump .3s var(--ease)}
-  .step button{width:28px;height:28px;border-radius:6px;border:0;background:none;color:var(--fg-75);font-size:17px;line-height:1;cursor:pointer}
+  .step button{width:28px;height:28px;border-radius:calc(6px*var(--rk,1));border:0;background:none;color:var(--fg-75);font-size:17px;line-height:1;cursor:pointer}
   .step button:hover:not(:disabled){background:var(--accent);color:var(--fg)}
   .step button:disabled{opacity:.3;cursor:default}
   .erow.two{grid-template-columns:max-content minmax(0,1fr)}
-  .bd-eico{width:32px;height:32px;border-radius:8px;background:var(--accent);object-fit:contain;margin-right:4px}
+  .bd-eico{width:32px;height:32px;border-radius:calc(8px*var(--rk,1));background:var(--accent);object-fit:contain;margin-right:4px}
   .bd-echoes .panel-head{margin-bottom:20px}
   .bd-echoes h2{font-size:17px}
   .skills{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:16px}
@@ -4738,7 +4796,7 @@ $ReportTemplate = @'
   .st-node i{display:grid;place-items:center;width:40px;height:40px;margin-bottom:6px;border-radius:50%;border:2px dashed color-mix(in oklab,var(--fg) 28%,transparent);
              transition:border-color .2s,background .2s,box-shadow .2s}
   .st-node i::before{content:"";width:9px;height:9px;transform:rotate(45deg);border:1.5px solid currentColor;border-radius:1px;transition:background .2s,border-color .2s}
-  .st-node.dia i{width:32px;height:32px;margin:4px 0 10px;border-radius:7px;transform:rotate(45deg)}
+  .st-node.dia i{width:32px;height:32px;margin:4px 0 10px;border-radius:calc(7px*var(--rk,1));transform:rotate(45deg)}
   .st-node.dia i::before{transform:none}
   .st-node span{max-width:100%;font-size:11px;line-height:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .st-node b{font-size:12px;line-height:16px;font-weight:700;font-variant-numeric:tabular-nums}
@@ -4760,10 +4818,10 @@ $ReportTemplate = @'
   .st-node.ic:hover i{border-color:var(--primary);color:var(--fg-75)}
   .st-node.ic.on i{color:var(--card);background:var(--fg);border-color:var(--fg);box-shadow:0 0 0 3px color-mix(in oklab,var(--fg) 13%,transparent),0 0 16px color-mix(in oklab,var(--fg) 22%,transparent)}
   .st-node.ic.on:hover i{box-shadow:0 0 0 3px color-mix(in oklab,var(--primary) 45%,transparent),0 0 16px color-mix(in oklab,var(--fg) 22%,transparent)}
-  .st-node.dia.ic i{width:34px;height:34px;margin:4px 0;border-radius:6px}
+  .st-node.dia.ic i{width:34px;height:34px;margin:4px 0;border-radius:calc(6px*var(--rk,1))}
   .st-node.dia.ic .fi{transform:rotate(-45deg);width:74%;height:74%}
   .st-wrap.gm .st-lk{width:1px;margin:4px 0;background:linear-gradient(var(--fg-25,color-mix(in oklab,var(--fg) 25%,transparent)),color-mix(in oklab,var(--fg) 8%,transparent))}
-  .st-sk{position:relative;display:grid;place-items:center;width:44px;height:44px;margin:6px auto 12px;border-radius:7px;transform:rotate(45deg);color:var(--card);background:var(--fg);cursor:default;
+  .st-sk{position:relative;display:grid;place-items:center;width:44px;height:44px;margin:6px auto 12px;border-radius:calc(7px*var(--rk,1));transform:rotate(45deg);color:var(--card);background:var(--fg);cursor:default;
          box-shadow:0 0 0 3px color-mix(in oklab,var(--fg) 15%,transparent),0 0 20px color-mix(in oklab,var(--fg) 24%,transparent);transition:transform .2s var(--ease)}
   .st-sk .fi{transform:rotate(-45deg);width:76%;height:76%}
   .st-sk:hover{transform:rotate(45deg) scale(1.06)}
@@ -4819,7 +4877,7 @@ $ReportTemplate = @'
   /* Collection Edit: a card opens its chain / rank window */
   .cv[data-cho]{cursor:pointer;transition:transform .15s,box-shadow .15s}
   .cv[data-cho]:hover,.cv[data-cho]:focus-visible{transform:translateY(-3px);box-shadow:var(--hl-lg),0 0 0 2px var(--primary);outline:none}
-  .cv .ci-pen{position:absolute;top:8px;left:8px;z-index:2;width:26px;height:26px;border-radius:7px;display:grid;place-items:center;color:#fff;background:rgb(0 0 0 / .55);
+  .cv .ci-pen{position:absolute;top:8px;left:8px;z-index:2;width:26px;height:26px;border-radius:calc(7px*var(--rk,1));display:grid;place-items:center;color:#fff;background:rgb(0 0 0 / .55);
         backdrop-filter:blur(4px);transition:background .15s,color .15s}
   .cv .ci-pen svg{width:13px;height:13px}
   .cv[data-cho]:hover .ci-pen,.cv[data-cho]:focus-visible .ci-pen{background:var(--primary);color:var(--on-primary)}
@@ -4828,7 +4886,7 @@ $ReportTemplate = @'
   .ch-hd{display:flex;align-items:center;gap:12px;margin:0;min-width:0} .ch-hd .av{--s:44px;flex:none}
   .ch-t{display:flex;flex-direction:column;min-width:0} .ch-t b{font-size:17px;line-height:22px} .ch-t small{font-size:12.5px;font-weight:500;color:var(--fg-50)}
   .ch-seg{display:flex;gap:4px;flex-wrap:wrap}
-  .ch-s{position:relative;flex:1 1 0;min-width:42px;height:38px;padding:0 8px;border-radius:9px;border:1px solid var(--accent);background:var(--bg);color:var(--fg-75);
+  .ch-s{position:relative;flex:1 1 0;min-width:42px;height:38px;padding:0 8px;border-radius:calc(9px*var(--rk,1));border:1px solid var(--accent);background:var(--bg);color:var(--fg-75);
         font:inherit;font-size:13.5px;font-weight:700;cursor:pointer;transition:background .15s,border-color .15s,color .15s,transform .15s}
   .ch-s.no{flex:none;padding:0 14px;font-weight:600;white-space:nowrap}
   .ch-gap{visibility:hidden;pointer-events:none}
@@ -4837,10 +4895,10 @@ $ReportTemplate = @'
   .ch-s.lit{background:color-mix(in oklab,var(--primary) 14%,var(--bg));border-color:color-mix(in oklab,var(--primary) 30%,transparent);color:var(--fg)}
   .ch-s.on{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
   .ch-s.pop{animation:pop .35s var(--ease) both}
-  .ch-seg.sm .ch-s{height:30px;min-width:36px;font-size:12.5px;border-radius:8px}
+  .ch-seg.sm .ch-s{height:30px;min-width:36px;font-size:12.5px;border-radius:calc(8px*var(--rk,1))}
   .ch-seg.sm .ch-s.no{padding:0 12px}
   .ch-list{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:14px}
-  .ch-r{display:flex;align-items:center;gap:10px;min-width:0;padding:8px 10px;border-radius:9px;border:1px solid transparent;background:var(--bg);color:var(--fg-50);
+  .ch-r{display:flex;align-items:center;gap:10px;min-width:0;padding:8px 10px;border-radius:calc(9px*var(--rk,1));border:1px solid transparent;background:var(--bg);color:var(--fg-50);
         font:inherit;font-size:13px;text-align:left;cursor:pointer;transition:background .15s,color .15s,border-color .15s}
   .ch-r i{flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:12px;font-weight:800;border:1.5px solid var(--accent);color:var(--fg-50);transition:inherit}
   .ch-r i.ic{width:34px;height:34px} .ch-r i.ic .fi{width:74%;height:74%} .ch-r small{margin-left:auto;padding-left:6px;font-size:12px;font-weight:700;color:var(--fg-50)}
@@ -4852,9 +4910,9 @@ $ReportTemplate = @'
   .ch-els{display:flex;flex-direction:column;gap:10px}
   .ch-el{display:grid;grid-template-columns:92px 1fr;align-items:center;gap:10px}
   .ch-eln{display:flex;align-items:center;gap:7px;font-size:13.5px;font-weight:700} .ch-eln img{width:20px;height:20px}
-  .ch-sp{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding:10px 12px;border-radius:9px;background:var(--bg);font-size:13.5px}
+  .ch-sp{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding:10px 12px;border-radius:calc(9px*var(--rk,1));background:var(--bg);font-size:13.5px}
   .ch-sp .adj{display:flex;align-items:center;gap:8px;font-variant-numeric:tabular-nums}
-  .ch-sp .adj button{width:28px;height:28px;border-radius:7px;border:1px solid var(--accent);background:var(--card);color:var(--fg);font:inherit;font-size:15px;cursor:pointer;padding:0}
+  .ch-sp .adj button{width:28px;height:28px;border-radius:calc(7px*var(--rk,1));border:1px solid var(--accent);background:var(--card);color:var(--fg);font:inherit;font-size:15px;cursor:pointer;padding:0}
   .ch-sp .adj button:hover{background:var(--accent)} .ch-sp .adj button:disabled{opacity:.35;cursor:default}
   .bd-chain{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin:10px 0 4px;max-width:560px}
   .bd-chain[hidden]{display:none}
@@ -4884,7 +4942,7 @@ $ReportTemplate = @'
   .sw small{display:block;font-weight:400;color:var(--fg-50)}
   .sw:focus-visible i{outline:2px solid var(--primary);outline-offset:2px}
   /* view mode: big portrait cards */
-  .coll.big{grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:16px}
+  .coll.big{grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:16px;overflow:visible}   /* .big (banner text) hides what sticks out, like the outline on hover */
   .cv{position:relative;aspect-ratio:3/4;border-radius:var(--r);overflow:hidden;box-shadow:var(--hl);min-width:0;
       background:radial-gradient(120% 80% at 50% 25%,oklch(27% .03 285),var(--bg) 75%);transition:transform .15s,box-shadow .15s}
   .cv.q5{background:radial-gradient(120% 80% at 50% 25%,oklch(32% .06 80 / .9),var(--bg) 75%)}
@@ -4968,7 +5026,7 @@ $ReportTemplate = @'
   .ev-right{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px 14px;min-width:0}
   .ev-mode{flex:none}
   .ev-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(196px,1fr));gap:12px}
-  .ev-card{display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:12px;background:var(--bg);box-shadow:var(--hl);border:1px solid transparent;cursor:pointer;min-width:0;
+  .ev-card{display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:calc(12px*var(--rk,1));background:var(--bg);box-shadow:var(--hl);border:1px solid transparent;cursor:pointer;min-width:0;
     transition:border-color .2s,transform .22s var(--ease),box-shadow .22s}
   .ev-card:hover,.ev-card:focus-visible{border-color:color-mix(in oklab,var(--primary) 55%,var(--accent));transform:translateY(-2px);box-shadow:var(--hl-lg);outline:none}
   .ev-card.empty{align-items:center;justify-content:center;gap:6px;min-height:220px;background:transparent;box-shadow:none;border:1px dashed var(--accent);color:var(--fg-50);font-size:13px}
@@ -4978,12 +5036,12 @@ $ReportTemplate = @'
   .ev-name{display:flex;flex-direction:column;min-width:0}
   .ev-name b{font-size:13.5px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .ev-name span{font-size:11.5px;line-height:16px;color:var(--fg-50);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .ev-main{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;background:var(--fg-10);font-size:13px;font-weight:600}
+  .ev-main{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border-radius:calc(8px*var(--rk,1));background:var(--fg-10);font-size:13px;font-weight:600}
   .ev-main.want{background:color-mix(in oklab,var(--primary) 16%,transparent)}
   .ev-main.off{background:color-mix(in oklab,var(--bad) 14%,transparent);color:var(--bad-t)}
   .ev-main.sec{margin-top:-8px;padding:2px 8px;background:none;color:var(--fg-50);font-size:12px;font-weight:500}
   .ev-subs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
-  .ev-sub{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 8px;border-radius:6px;font-size:12.5px;line-height:18px;color:var(--fg-50)}
+  .ev-sub{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 8px;border-radius:calc(6px*var(--rk,1));font-size:12.5px;line-height:18px;color:var(--fg-50)}
   .ev-sub.want{color:var(--fg);background:color-mix(in oklab,var(--primary) 12%,transparent)}
   .ev-sub.none{font-style:italic;opacity:.6}
   .ev-sub .k{display:flex;align-items:center;gap:5px;min-width:0;white-space:nowrap}
@@ -5029,7 +5087,7 @@ $ReportTemplate = @'
   @keyframes evFlash{0%,55%{outline-color:var(--primary)}100%{outline-color:transparent}}
   /* Rarest echoes: a podium for the top three, then a ranked list */
   .rk-pod{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:end;margin:22px 0 18px}
-  .rk-card{position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;gap:9px;padding:26px 14px 16px;border-radius:14px;min-width:0;cursor:pointer;
+  .rk-card{position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;gap:9px;padding:26px 14px 16px;border-radius:calc(14px*var(--rk,1));min-width:0;cursor:pointer;
     background:linear-gradient(180deg,color-mix(in oklab,var(--m) 10%,var(--bg)),var(--bg) 55%);box-shadow:var(--hl);border:1px solid color-mix(in oklab,var(--m) 35%,transparent);
     transition:transform .25s var(--ease),border-color .25s,box-shadow .25s}
   .rk-card:hover,.rk-card:focus-visible{transform:translateY(-3px);border-color:color-mix(in oklab,var(--m) 70%,transparent);outline:none}
@@ -5062,7 +5120,7 @@ $ReportTemplate = @'
   .rk-sub.t3 b{color:var(--five)} .rk-sub.t2 b{color:var(--four)}
   :root.light .rk-sub.t3 b{color:color-mix(in oklab,var(--five) 55%,var(--fg))} :root.light .rk-sub.t2 b{color:color-mix(in oklab,var(--four) 70%,var(--fg))}
   .rk-list{display:flex;flex-direction:column;gap:6px}
-  .rk-row{display:grid;grid-template-columns:30px 46px minmax(0,1.2fr) minmax(0,1fr) minmax(0,2fr) 120px;align-items:center;gap:12px;padding:8px 12px;border-radius:10px;cursor:pointer;
+  .rk-row{display:grid;grid-template-columns:30px 46px minmax(0,1.2fr) minmax(0,1fr) minmax(0,2fr) 120px;align-items:center;gap:12px;padding:8px 12px;border-radius:calc(10px*var(--rk,1));cursor:pointer;
     background:var(--bg);box-shadow:var(--hl);border:1px solid transparent;transition:border-color .2s,transform .2s var(--ease)}
   .rk-row:hover,.rk-row:focus-visible{border-color:var(--accent);transform:translateX(3px);outline:none}
   .rk-row.ur{border-color:color-mix(in oklab,var(--five) 30%,transparent)}
@@ -5089,7 +5147,7 @@ $ReportTemplate = @'
   .bd-slot.bg-add{border-style:dashed;background:transparent}
   .bd-slot.bg-add:hover{border-color:var(--primary)}
   .bg-fits{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:6px 10px}
-  .bg-fr{display:grid;grid-template-columns:subgrid;grid-column:1/-1;align-items:center;padding:8px 14px 8px 10px;border-radius:12px;background:color-mix(in oklab,var(--fg) 5%,transparent);font-size:13.5px;transition:opacity .2s}
+  .bg-fr{display:grid;grid-template-columns:subgrid;grid-column:1/-1;align-items:center;padding:8px 14px 8px 10px;border-radius:calc(12px*var(--rk,1));background:color-mix(in oklab,var(--fg) 5%,transparent);font-size:13.5px;transition:opacity .2s}
   .bg-fr .av{--s:34px} .bg-fr.off{opacity:.5;cursor:help}
   .bg-fr > .sim-grade,.bg-fr > small{justify-self:end} .bg-fr > small{font-size:13px;font-weight:700;color:var(--fg-75);font-variant-numeric:tabular-nums}
   .bg-fm{display:flex;flex-direction:column;gap:1px;min-width:0;line-height:18px}
@@ -5133,7 +5191,7 @@ $ReportTemplate = @'
   .tdr-st{flex-direction:column;align-items:flex-start;gap:3px;padding:9px 14px 10px}
   .tdr-st b{font-size:16px} .tdr-st small{font-size:11.5px;color:var(--fg-50)}
   .tdr-list{display:flex;flex-direction:column;gap:8px;container-type:inline-size}
-  .td-row{display:grid;grid-template-columns:30px 46px minmax(0,1fr) 112px 128px 124px;align-items:center;gap:10px 20px;padding:10px 12px;border-radius:10px;cursor:pointer;
+  .td-row{display:grid;grid-template-columns:30px 46px minmax(0,1fr) 112px 128px 124px;align-items:center;gap:10px 20px;padding:10px 12px;border-radius:calc(10px*var(--rk,1));cursor:pointer;
           background:var(--bg);box-shadow:var(--hl);border:1px solid transparent;transition:border-color .2s,transform .2s var(--ease)}
   .td-row:hover,.td-row:focus-visible{border-color:color-mix(in oklab,var(--primary) 40%,transparent);transform:translateX(2px);outline:none}
   .td-row .bd-slot{width:44px;height:44px}
@@ -5163,7 +5221,7 @@ $ReportTemplate = @'
   @media (max-width:640px){.td-row{grid-template-columns:26px 42px minmax(0,1fr) 80px}.td-gain,.td-cost{display:none}}
   /* swap finder */
   .sf-list{display:flex;flex-direction:column;gap:12px}
-  .sf-card{display:grid;grid-template-columns:minmax(0,1fr) 140px minmax(0,1fr);gap:16px;align-items:center;padding:16px;border-radius:14px;background:var(--bg);box-shadow:var(--hl);
+  .sf-card{display:grid;grid-template-columns:minmax(0,1fr) 140px minmax(0,1fr);gap:16px;align-items:center;padding:16px;border-radius:calc(14px*var(--rk,1));background:var(--bg);box-shadow:var(--hl);
            border:1px solid transparent;transition:border-color .25s,transform .25s var(--ease)}
   .sf-card:hover{border-color:color-mix(in oklab,var(--primary) 35%,transparent)}
   .sf-card>.sf-side{align-self:start}
@@ -5175,9 +5233,9 @@ $ReportTemplate = @'
   .sf-det{display:grid;grid-template-rows:0fr;opacity:0;margin-top:-8px;transition:grid-template-rows .28s var(--ease),opacity .2s,margin .28s var(--ease)}
   .sf-det>div{overflow:hidden;min-height:0}
   .sf-det.on{grid-template-rows:1fr;opacity:1;margin-top:0}
-  .sf-det .ecs{padding:8px 8px 10px;border-radius:10px;border:1px solid var(--accent);background:color-mix(in oklab,var(--fg) 3%,transparent)}
+  .sf-det .ecs{padding:8px 8px 10px;border-radius:calc(10px*var(--rk,1));border:1px solid var(--accent);background:color-mix(in oklab,var(--fg) 3%,transparent)}
   .ecs-top{font-size:11.5px;color:var(--fg-50);padding:0 8px 6px}
-  .ecs-row{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12.5px;line-height:18px;padding:3px 8px;border-radius:6px;transition:opacity .2s}   /* spaced like Collection's echo cards */
+  .ecs-row{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12.5px;line-height:18px;padding:3px 8px;border-radius:calc(6px*var(--rk,1));transition:opacity .2s}   /* spaced like Collection's echo cards */
   .ecs-row span{color:var(--fg-75);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .ecs-row b{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
   .ecs-row.main{background:color-mix(in oklab,var(--primary) 12%,transparent)} .ecs-row.main span{color:var(--fg)}
@@ -5189,7 +5247,7 @@ $ReportTemplate = @'
   .ecs-row.want{background:color-mix(in oklab,var(--primary) 12%,transparent)} .ecs-row.want span{color:var(--fg)}
   .ecs-row.off span,.ecs-row.off b{color:var(--fg-50)}
   .ecs-note{font-size:11px;color:var(--fg-50);padding:3px 6px 0}
-  .ecp{position:fixed;z-index:95;left:0;top:0;width:260px;padding:12px;border-radius:14px;background:var(--card);border:1px solid var(--accent);
+  .ecp{position:fixed;z-index:95;left:0;top:0;width:260px;padding:12px;border-radius:calc(14px*var(--rk,1));background:var(--card);border:1px solid var(--accent);
        box-shadow:0 14px 34px rgba(0,0,0,.35);pointer-events:none;opacity:0;transform:translateY(4px);transition:opacity .15s,transform .2s var(--ease)}
   .ecp.on{opacity:1;transform:none}
   :root.light .ecp{box-shadow:0 14px 34px rgba(0,0,0,.14)}
@@ -5215,11 +5273,11 @@ $ReportTemplate = @'
   .sf-nm{display:flex;flex-direction:column;min-width:0;flex:1}
   .sf-nm b{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .sf-nm small{font-size:12px;color:var(--fg-50);font-variant-numeric:tabular-nums;width:max-content;cursor:help}
-  .sf-d{flex:none;font-weight:800;font-size:15px;font-variant-numeric:tabular-nums;padding:3px 9px;border-radius:8px}
+  .sf-d{flex:none;font-weight:800;font-size:15px;font-variant-numeric:tabular-nums;padding:3px 9px;border-radius:calc(8px*var(--rk,1))}
   .sf-d.up,.sf-tot.up{color:var(--good-t,var(--good))} .sf-d.up{background:color-mix(in oklab,var(--good) 14%,transparent)}
   .sf-d.dn,.sf-tot.dn{color:var(--bad-t,var(--bad))} .sf-d.dn{background:color-mix(in oklab,var(--bad) 14%,transparent)}
   .sf-d.eq,.sf-tot.eq{color:var(--fg-50)} .sf-d.eq{background:color-mix(in oklab,var(--fg) 6%,transparent)}
-  .sf-ec{display:flex;align-items:center;gap:10px;padding:6px 10px 6px 6px;border-radius:10px;background:color-mix(in oklab,var(--fg) 4%,transparent);min-width:0}
+  .sf-ec{display:flex;align-items:center;gap:10px;padding:6px 10px 6px 6px;border-radius:calc(10px*var(--rk,1));background:color-mix(in oklab,var(--fg) 4%,transparent);min-width:0}
   .sf-ec.in{background:color-mix(in oklab,var(--primary) 10%,transparent)}
   .sf-ec .bd-slot{width:42px;height:42px;flex:none}
   .sf-en{display:flex;flex-direction:column;min-width:0;flex:1}
@@ -5238,7 +5296,7 @@ $ReportTemplate = @'
   @media (prefers-reduced-motion:reduce){.sf-swap svg{transition:none}}
   .rk-tot{display:flex;align-items:baseline;gap:6px;padding:8px 14px 8px 2px;margin-right:4px;border-right:1px solid var(--accent);font-size:12px;color:var(--fg-50)}
   .rk-tot b{font-size:22px;font-weight:800;color:var(--fg);font-variant-numeric:tabular-nums;line-height:1}
-  .rk-st{position:relative;display:flex;align-items:center;gap:9px;padding:8px 12px 10px;border-radius:10px;overflow:hidden;cursor:default;
+  .rk-st{position:relative;display:flex;align-items:center;gap:9px;padding:8px 12px 10px;border-radius:calc(10px*var(--rk,1));overflow:hidden;cursor:default;
          background:color-mix(in oklab,var(--fg) 4%,transparent);border:1px solid color-mix(in oklab,var(--fg) 7%,transparent);animation:rkStIn .35s ease both;animation-delay:var(--d)}
   .rk-st .ev-rar{margin-left:0}
   .rk-st b{font-size:18px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1}
@@ -5248,11 +5306,11 @@ $ReportTemplate = @'
   .sc-pills.off,.fb-g.off{visibility:hidden;opacity:0}
   .fb-g.in{animation:scIn .25s ease both}
   .panel-head.fb-head{margin-bottom:14px}
-  .fbar{display:flex;align-items:center;flex-wrap:wrap;gap:10px 0;margin-bottom:26px;padding:8px 6px;border-radius:12px;background:color-mix(in oklab,var(--bg) 55%,transparent);border:1px solid var(--accent)}
+  .fbar{display:flex;align-items:center;flex-wrap:wrap;gap:10px 0;margin-bottom:26px;padding:8px 6px;border-radius:calc(12px*var(--rk,1));background:color-mix(in oklab,var(--bg) 55%,transparent);border:1px solid var(--accent)}
   .fb-g{display:flex;align-items:center;gap:10px;padding:0 16px;min-width:0}
   .fb-g + .fb-g{border-left:1px solid var(--accent)} .fb-g.pin{margin-left:auto;border-left:0}
-  .fbar .seg,.seg.lg{padding:3px;border-radius:11px} :is(.fbar .seg,.seg.lg) .seg-ind{top:3px;bottom:3px;left:3px;width:calc((100% - 6px) / var(--n));border-radius:8px} .fbar .seg-b{height:34px;padding:0 20px;font-size:14.5px;border-radius:8px}
-  .seg.lg .seg-b{height:40px;padding:0 30px;font-size:16px;border-radius:8px}
+  .fbar .seg,.seg.lg{padding:3px;border-radius:calc(11px*var(--rk,1))} :is(.fbar .seg,.seg.lg) .seg-ind{top:3px;bottom:3px;left:3px;width:calc((100% - 6px) / var(--n));border-radius:calc(8px*var(--rk,1))} .fbar .seg-b{height:34px;padding:0 20px;font-size:14.5px;border-radius:calc(8px*var(--rk,1))}
+  .seg.lg .seg-b{height:40px;padding:0 30px;font-size:16px;border-radius:calc(8px*var(--rk,1))}
   .fb-l{display:inline-flex;align-items:center;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-50);white-space:nowrap}
   @media (max-width:640px){.fbar{flex-direction:column;align-items:stretch;padding:4px 0}.fb-g{justify-content:space-between;padding:6px 12px}.fb-g + .fb-g{border-left:0;border-top:1px solid var(--accent)}.fb-g.off{display:none}.fb-g.pin{margin-left:0}.fbar .seg-b{padding:0 11px;font-size:13.5px}.seg.lg{display:grid}#lbTabs{width:100%}}
   @keyframes scIn{from{opacity:0;transform:translateX(-6px)}to{opacity:1;transform:none}}
@@ -5275,7 +5333,7 @@ $ReportTemplate = @'
   .bb-big small{font-size:12px;font-weight:600;color:var(--fg-50)}
   .bb-tags{display:flex;gap:6px;justify-content:center}
   .bb-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;width:100%;max-width:420px;margin-top:8px}
-  .bb-st{display:flex;flex-direction:column;align-items:center;gap:1px;padding:7px 4px;border-radius:8px;min-width:0;background:color-mix(in oklab,var(--fg) 5%,transparent)}
+  .bb-st{display:flex;flex-direction:column;align-items:center;gap:1px;padding:7px 4px;border-radius:calc(8px*var(--rk,1));min-width:0;background:color-mix(in oklab,var(--fg) 5%,transparent)}
   .bb-st small{font-size:10.5px;font-weight:600;color:var(--fg-50);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
   .bb-st b{font-size:14.5px;font-weight:700;font-variant-numeric:tabular-nums}
   .bb-tags .ev-rar{margin-left:0}
@@ -5284,8 +5342,8 @@ $ReportTemplate = @'
   .bb-hd{padding-block:0 4px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-50)}
   .bb-hd > span:first-child{text-align:center}
   .bb-h-sc,.bb-h-cv{text-align:right}
-  .bb-hd [data-tip]{justify-self:end;cursor:help;text-decoration:underline dotted color-mix(in oklab,var(--fg) 30%,transparent);text-underline-offset:3px}
-  .bb-row{border-radius:10px;cursor:pointer;
+  .bb-hd [data-tip]{justify-self:end;cursor:help;}
+  .bb-row{border-radius:calc(10px*var(--rk,1));cursor:pointer;
     background:var(--bg);box-shadow:var(--hl);border:1px solid transparent;transition:border-color .2s,transform .2s var(--ease)}
   .bb-row:hover,.bb-row:focus-visible{border-color:var(--accent);transform:translateX(3px);outline:none}
   .bb-pc .av{--s:60px} .bb-pc.p1 .av{--s:76px}
@@ -5360,7 +5418,7 @@ $ReportTemplate = @'
   @media (max-width:767px){
     .layout{grid-template-columns:minmax(0,1fr)}
     .rail{position:relative;top:0}
-    .rail-scroll{height:16rem;max-height:20rem}
+    #banners{margin-inline:-14px;padding-inline:14px} .rail-scroll{height:16rem;max-height:20rem}
   }
   /* narrower windows: the brand and the full nav only fit side by side from ~1100px. Below that the nav gets tighter
      (then scrolls sideways if it still doesn't fit), and the sub bar drops words before its labels would wrap */
@@ -5419,7 +5477,7 @@ $ReportTemplate = @'
   .hm-wal.pulls{border-color:color-mix(in oklab,var(--primary) 45%,transparent)}
   .hm-wal-n{width:8px;height:8px;border-radius:50%;background:var(--mid-t);align-self:center;margin-left:-2px}
   .inv-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
-  .inv-tile{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;background:var(--input);border:1px solid var(--accent);cursor:text;min-width:0;transition:border-color .2s,box-shadow .2s}
+  .inv-tile{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:calc(12px*var(--rk,1));background:var(--input);border:1px solid var(--accent);cursor:text;min-width:0;transition:border-color .2s,box-shadow .2s}
   :root.light .inv-tile{background:var(--bg)}
   .inv-tile:hover{border-color:color-mix(in oklab,var(--primary) 35%,var(--accent))}
   .inv-tile:focus-within{border-color:color-mix(in oklab,var(--primary) 70%,var(--accent));box-shadow:0 0 0 3px color-mix(in oklab,var(--primary) 18%,transparent)}
@@ -5465,7 +5523,7 @@ $ReportTemplate = @'
   .hm-grid .panel-head,#hmAcct .panel-head{margin-bottom:18px}
   .hm-sec{margin:24px 0 12px;font-size:14px;line-height:20px;font-weight:600;color:var(--fg-75)}
   .hn-list,.td-list{display:grid;gap:8px}
-  .hn-up,.td{display:grid;align-items:center;gap:14px;padding:10px 14px;border-radius:12px;background:var(--input);border:1px solid var(--accent);color:inherit;text-decoration:none;min-width:0;
+  .hn-up,.td{display:grid;align-items:center;gap:14px;padding:10px 14px;border-radius:calc(12px*var(--rk,1));background:var(--input);border:1px solid var(--accent);color:inherit;text-decoration:none;min-width:0;
     transition:border-color .2s,transform .22s var(--ease),background-color .2s}
   :root.light .hn-up,:root.light .td{background:var(--bg)}
   .hn-up{grid-template-columns:auto minmax(0,1fr) auto;background:transparent;border-style:dashed}
@@ -5484,26 +5542,26 @@ $ReportTemplate = @'
   .hn-pity b{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--five)}
   .hn-pity b small{font-size:12px;font-weight:600;color:var(--fg-50)}
   .hn-pity span{font-size:11px;font-weight:600;color:var(--fg-50)}
-  .hn-chance{display:flex;align-items:center;gap:16px;margin-top:12px;padding:14px 16px;border-radius:12px;background:var(--bg);box-shadow:var(--hl);color:inherit;text-decoration:none;
+  .hn-chance{display:flex;align-items:center;gap:16px;margin-top:12px;padding:14px 16px;border-radius:calc(12px*var(--rk,1));background:var(--bg);box-shadow:var(--hl);color:inherit;text-decoration:none;
     transition:transform .22s var(--ease),box-shadow .22s}
   :root.light .hn-chance{background:color-mix(in oklab,var(--primary) 6%,var(--card));box-shadow:inset 0 0 0 1px var(--accent)}
   .hn-chance:hover{transform:translateY(-2px);box-shadow:var(--hl-lg)}
   .hn-chance .v{font-size:28px;line-height:34px;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
   .hn-chance .td-go{margin-left:auto}
   .hn-sub{margin-top:10px;gap:14px} .hn-sub .hn-cm{flex:1}
-  .hn-subp{display:grid;place-items:center;flex:none;width:52px;height:52px;border-radius:12px;background:color-mix(in oklab,var(--primary) 14%,transparent);color:var(--primary)} .hn-subp img{width:46px;height:46px;object-fit:contain}
+  .hn-subp{display:grid;place-items:center;flex:none;width:52px;height:52px;border-radius:calc(12px*var(--rk,1));background:color-mix(in oklab,var(--primary) 14%,transparent);color:var(--primary)} .hn-subp img{width:46px;height:46px;object-fit:contain}
   .hn-cm .hn-subb{display:block;height:6px;margin-top:6px;border-radius:99px;background:var(--fg-10);overflow:hidden} .hn-subb i{display:block;height:100%;border-radius:99px;background:var(--primary);transition:width .5s var(--ease)}
   .hn-subd{flex:none;display:flex;flex-direction:column;align-items:center;min-width:58px;line-height:1.1} .hn-subd b{font-size:28px;line-height:30px;font-weight:800;font-variant-numeric:tabular-nums} .hn-subd small{font-size:12px;font-weight:600;color:var(--fg-75);white-space:nowrap}
   .hn-sub.low .hn-subd b{color:var(--mid-t)} .hn-sub.low .hn-subb i{background:var(--mid-t)} .hn-sub.low{box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--mid) 45%,transparent)}
-  .hn-none{font-size:13px;line-height:20px;color:var(--fg-75);padding:12px 14px;border-radius:12px;border:1px dashed var(--accent)}
+  .hn-none{font-size:13px;line-height:20px;color:var(--fg-75);padding:12px 14px;border-radius:calc(12px*var(--rk,1));border:1px dashed var(--accent)}
   .td{grid-template-columns:36px minmax(0,1fr) auto;gap:12px}
-  .td-ic{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;overflow:hidden;color:var(--primary);background:color-mix(in oklab,var(--primary) 15%,transparent)}
+  .td-ic{width:36px;height:36px;border-radius:calc(10px*var(--rk,1));display:grid;place-items:center;overflow:hidden;color:var(--primary);background:color-mix(in oklab,var(--primary) 15%,transparent)}
   .td-ic.pic{border-radius:50%;background:var(--card);border:2px solid var(--accent)}
   .td-ic img{width:100%;height:100%;object-fit:cover;display:block}
   .td-ic.it-pic{padding:5px} .td-ic.it-pic img{object-fit:contain;filter:drop-shadow(0 1px 1px rgba(0,0,0,.35))}
   .td-go{display:grid;place-items:center;color:var(--fg-50);transition:transform .2s,color .2s}
   .td:hover .td-go,.hn-chance:hover .td-go{color:var(--primary);transform:translateX(2px)}
-  .td-done{display:flex;align-items:center;gap:10px;padding:16px;border-radius:12px;font-weight:600;color:var(--good-t);background:color-mix(in oklab,var(--good) 12%,transparent)}
+  .td-done{display:flex;align-items:center;gap:10px;padding:16px;border-radius:calc(12px*var(--rk,1));font-weight:600;color:var(--good-t);background:color-mix(in oklab,var(--good) 12%,transparent)}
   .td-done svg{width:18px;height:18px}
   .hm-tiles{margin-bottom:0}
   .hm-tiles a.tile{color:inherit;text-decoration:none;cursor:pointer}
@@ -5529,12 +5587,12 @@ $ReportTemplate = @'
   :root.light #pageBg .gl::after{content:"";position:absolute;inset:0;background:color-mix(in srgb,var(--bg) 45%,transparent)}
   /* Settings > Background: a small picture of each look */
   .st-bgs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px}
-  .st-bgo{position:relative;display:flex;flex-direction:column;gap:9px;padding:7px 7px 10px;border-radius:11px;border:1px solid var(--accent);background:color-mix(in oklab,var(--card) 70%,transparent);
+  .st-bgo{position:relative;display:flex;flex-direction:column;gap:9px;padding:7px 7px 10px;border-radius:calc(11px*var(--rk,1));border:1px solid var(--accent);background:color-mix(in oklab,var(--card) 70%,transparent);
           color:var(--fg-75);font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:border-color .2s,background .2s,color .2s,box-shadow .2s,transform .2s var(--ease)}
   .st-bgo:hover{color:var(--fg);transform:translateY(-1px)}
   .st-bgo.on{color:var(--fg);border-color:var(--primary);background:color-mix(in oklab,var(--primary) 10%,transparent);box-shadow:inset 0 0 0 1px var(--primary),0 0 14.5px color-mix(in oklab,var(--primary) 22%,transparent)}
   .st-bgo.on .st-tick{opacity:1;transform:none}
-  .st-bgp{position:relative;display:block;aspect-ratio:16/9;border-radius:7px;overflow:hidden;background:var(--bg);box-shadow:inset 0 0 0 1px var(--fg-10)}
+  .st-bgp{position:relative;display:block;aspect-ratio:16/9;border-radius:calc(7px*var(--rk,1));overflow:hidden;background:var(--bg);box-shadow:inset 0 0 0 1px var(--fg-10)}
   .st-bgp i{position:absolute;inset:0} .st-bgp .bl img{position:absolute;inset:-12%;width:124%;height:124%;max-width:none;object-fit:cover;object-position:50% 34%;filter:blur(7px) saturate(1.45)}
   .st-bgp .bl::after{content:"";position:absolute;inset:0;background:color-mix(in srgb,var(--bg) 40%,transparent)}
   :root.light .st-bgp :is(.bl,.gl)::after{content:"";position:absolute;inset:0;background:color-mix(in srgb,var(--bg) 50%,transparent)}
@@ -5551,7 +5609,7 @@ $ReportTemplate = @'
   .hm-wel h2{margin:0 44px 18px 0;font-size:20px;line-height:28px;font-weight:700}
   .hm-x{position:absolute;top:18px;right:18px}
   .hm-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(164px,1fr));gap:12px}
-  .hm-step{display:flex;flex-direction:column;gap:8px;padding:14px;border-radius:12px;background:var(--bg);box-shadow:var(--hl);transition:box-shadow .25s}
+  .hm-step{display:flex;flex-direction:column;gap:8px;padding:14px;border-radius:calc(12px*var(--rk,1));background:var(--bg);box-shadow:var(--hl);transition:box-shadow .25s}
   :root.light .hm-step{background:var(--card);box-shadow:inset 0 0 0 1px var(--accent)}
   .hm-step b{font-size:14px;line-height:20px}
   .hm-step p{margin:0;font-size:12.5px;line-height:18px;color:var(--fg-75)}
@@ -5602,9 +5660,138 @@ $ReportTemplate = @'
     .hm-tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
     .hm-tiles .tile .v{font-size:20px;line-height:28px}
   }
+  /* ---------- the game's own themes: Resonance (dark) and Homebound (light), after the official site. <html> has the class ww.
+     Sound waves for bars, gold corner brackets, faction crests. Pictures come from official/theme (Get-ThemeArt); without them it's colours only */
+  :root[data-theme="resonance"]{--bg:#11151b;--card:#191e26;--header:#0c0f14;--accent:#2a303a;--input:#383e49;--fg:#ece7db;--primary:#d3b57c;--on-primary:#17140d;--five:#f0cb74;--four:#c79bea;
+    --gold:#d3b57c;--gold-t:#d3b57c;--ln:rgba(211,181,124,.34);--ln2:rgba(236,231,219,.13);--pan:linear-gradient(160deg,rgba(28,34,43,.88),rgba(22,23,25,.82));--veil:rgba(25,29,36,.62);--solid:#1a1f27;--inset:rgba(9,11,15,.38)}
+  :root[data-theme="homebound"]{--bg:#e9e3d8;--card:#f6f2ea;--header:#f6f2ea;--accent:#ddd4c4;--input:#b9ac96;--fg:#22303a;--primary:#1f6f78;--on-primary:#ffffff;--five:#99630c;--four:#7b48ad;
+    --gold:#b98a3c;--gold-t:#85560a;--ln:rgba(160,106,18,.42);--ln2:rgba(34,48,58,.16);--pan:linear-gradient(160deg,rgba(250,247,241,.95),rgba(243,236,225,.92));--veil:rgba(246,242,234,.6);--solid:#f8f4ec;--inset:rgba(255,253,248,.6)}
+  :root.ww{--r:2px;--rk:.2;--title:Philosopher,"Palatino Linotype",Georgia,serif;--gbtn:linear-gradient(90deg,#c39d58,#f0d9a4);
+    --ww-bg:url(official/theme/bg.jpg);--ww-land:url(official/theme/land.jpg);--ww-line:url(official/theme/line.png);--ww-logo:url(official/theme/logo.png);
+    --c1:url(official/theme/crest-1.webp);--c2:url(official/theme/crest-2.png);--c3:url(official/theme/crest-3.png);--c4:url(official/theme/crest-4.webp);--c5:url(official/theme/crest-5.webp);--c6:url(official/theme/crest-6.webp);--c7:url(official/theme/crest-7.webp);--c8:url(official/theme/crest-8.png);--c9:url(official/theme/crest-9.webp);--c10:url(official/theme/crest-10.png);--c11:url(official/theme/crest-11.webp);
+    --wv:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='22' viewBox='0 0 240 22'%3E%3Cpath fill='none' stroke='%23000' stroke-opacity='1' stroke-width='3' stroke-linecap='round' d='M2.5 10v2M7.5 7v8M12.5 6.5v9M17.5 6v10M22.5 5v12M27.5 6.5v9M32.5 8v6M37.5 8v6M42.5 8.5v5M47.5 8v6M52.5 7v8M57.5 7v8M62.5 7.5v7M67.5 9.5v3M72.5 9v4M77.5 6v10M82.5 4v14M87.5 5.5v11M92.5 4v14M97.5 6v10M102.5 7v8M107.5 9v4M112.5 10v2M117.5 10v2M122.5 10v2M127.5 10v2M132.5 10v2M137.5 9v4M142.5 7v8M147.5 5v12M152.5 5v12M157.5 4.5v13M162.5 3.5v15M167.5 7v8M172.5 9v4M177.5 9.5v3M182.5 8v6M187.5 7.5v7M192.5 7v8M197.5 8v6M202.5 8.5v5M207.5 8v6M212.5 8v6M217.5 7v8M222.5 5.5v11M227.5 5v12M232.5 6v10M237.5 8v6'/%3E%3C/svg%3E");
+    --wv5:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='22' viewBox='0 0 240 22'%3E%3Cpath fill='none' stroke='%23f0cb74' stroke-opacity='1' stroke-width='3' stroke-linecap='round' d='M2.5 10v2M7.5 7v8M12.5 6.5v9M17.5 6v10M22.5 5v12M27.5 6.5v9M32.5 8v6M37.5 8v6M42.5 8.5v5M47.5 8v6M52.5 7v8M57.5 7v8M62.5 7.5v7M67.5 9.5v3M72.5 9v4M77.5 6v10M82.5 4v14M87.5 5.5v11M92.5 4v14M97.5 6v10M102.5 7v8M107.5 9v4M112.5 10v2M117.5 10v2M122.5 10v2M127.5 10v2M132.5 10v2M137.5 9v4M142.5 7v8M147.5 5v12M152.5 5v12M157.5 4.5v13M162.5 3.5v15M167.5 7v8M172.5 9v4M177.5 9.5v3M182.5 8v6M187.5 7.5v7M192.5 7v8M197.5 8v6M202.5 8.5v5M207.5 8v6M212.5 8v6M217.5 7v8M222.5 5.5v11M227.5 5v12M232.5 6v10M237.5 8v6'/%3E%3C/svg%3E");--wv0:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='22' viewBox='0 0 240 22'%3E%3Cpath fill='none' stroke='%23ece7db' stroke-opacity='0.24' stroke-width='3' stroke-linecap='round' d='M2.5 10v2M7.5 7v8M12.5 6.5v9M17.5 6v10M22.5 5v12M27.5 6.5v9M32.5 8v6M37.5 8v6M42.5 8.5v5M47.5 8v6M52.5 7v8M57.5 7v8M62.5 7.5v7M67.5 9.5v3M72.5 9v4M77.5 6v10M82.5 4v14M87.5 5.5v11M92.5 4v14M97.5 6v10M102.5 7v8M107.5 9v4M112.5 10v2M117.5 10v2M122.5 10v2M127.5 10v2M132.5 10v2M137.5 9v4M142.5 7v8M147.5 5v12M152.5 5v12M157.5 4.5v13M162.5 3.5v15M167.5 7v8M172.5 9v4M177.5 9.5v3M182.5 8v6M187.5 7.5v7M192.5 7v8M197.5 8v6M202.5 8.5v5M207.5 8v6M212.5 8v6M217.5 7v8M222.5 5.5v11M227.5 5v12M232.5 6v10M237.5 8v6'/%3E%3C/svg%3E");
+    --br:linear-gradient(var(--gold),var(--gold));--brs:var(--br) 0 0/16px 2px no-repeat,var(--br) 0 0/2px 16px no-repeat,var(--br) 100% 100%/16px 2px no-repeat,var(--br) 100% 100%/2px 16px no-repeat}
+  .ww :is(h1,h2,h3,.big,.bname,.btn-pri,.kv b,.meter .top b,.modal-box .mt),.ww .topbar :is(.nav > a,.brand > span,.gh-b > span),.ww .pill{font-family:var(--title);font-weight:700}
+
+  /* the page background: the site's own picture, waves flowing across it and a field of dots at the bottom (wwBg) */
+  #wwBg{display:none}
+  .ww #wwBg{display:block;position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;background:var(--ww-bg) 50% 0/cover no-repeat,var(--bg)}
+  .ww.light #wwBg{background:var(--bg)}
+  .ww.light #wwBg::before{content:"";position:absolute;inset:0 0 26%;background:linear-gradient(90deg,rgba(246,240,229,.88) 12%,rgba(246,240,229,.62) 42%,rgba(246,240,229,.12) 75%),var(--ww-land) 50% 40%/cover no-repeat;-webkit-mask-image:linear-gradient(#000 25%,transparent);mask-image:linear-gradient(#000 25%,transparent)}
+  #wwBg canvas{position:absolute;left:0;animation:wwFlow 110s linear infinite;will-change:transform}
+  #wwBg canvas.dt{bottom:0;animation-duration:75s;animation-direction:reverse}
+  @keyframes wwFlow{to{transform:translateX(-50%)}}
+  .ww:not(.light) #wwBg::after{content:"";position:absolute;inset:0;background:radial-gradient(90% 60% at 50% 30%,transparent,rgba(9,11,15,.45))}
+  @media (prefers-reduced-motion:reduce){#wwBg canvas{animation:none}}
+
+  /* top bar: dark in both, with its menus */
+  .ww :is(.topbar,.nav-pop){--bg:#0c0f14;--card:#171b22;--header:#0c0f14;--accent:#2c323c;--input:#4b505a;--fg:#ece7db;--fg-75:rgba(236,231,219,.76);--fg-50:rgba(236,231,219,.56);--fg-10:rgba(236,231,219,.1);--primary:#d3b57c;--on-primary:#17140d;--five:#f0cb74;
+    --solid:#171b22;--hl:inset 0 0 0 1px rgba(236,231,219,.1);--hl-lg:inset 0 0 0 1px rgba(211,181,124,.28),0 14px 34px rgba(0,0,0,.5);--good-t:#7fd6a0;color-scheme:dark;color:var(--fg)}
+  .ww .topbar{background:linear-gradient(#07090c,rgba(12,15,20,.96));box-shadow:0 1px 0 rgba(211,181,124,.45),0 12px 30px -10px rgba(0,0,0,.5)}
+  .ww .topbar .nav > a{font-size:16px} .ww .topbar .nav > a.on{color:#e8cd97}
+  .ww .nav-ink{height:2px;background:linear-gradient(90deg,transparent,#e8cd97 20%,#e8cd97 80%,transparent)}
+  @media (min-width:1101px){.ww.ww-l :is(.brand,.gh-b) > .mark{display:none}
+    .ww.ww-l .brand span:not(.gh-m *){width:96px;height:36px;font-size:0;background:var(--ww-logo) -3px -3px/132px auto no-repeat}}   /* the picture has more empty space right and below: this centres the lettering */
+  /* game switcher: no box around the logo, it lights up instead; the game you're in has the gold bar */
+  .ww .gh-b{gap:6px;padding:0 6px 0 8px} .ww :is(.gh-b:hover,.gh.open .gh-b){background:none}
+  .ww .gh-b > :is(span,.mark){transition:filter .2s,color .2s} .ww :is(.gh-b:hover,.gh.open .gh-b) > span{filter:drop-shadow(0 0 7px rgba(232,205,151,.75))} .ww :is(.gh-b:hover,.gh.open .gh-b) > .mark{color:#e8cd97}
+  .ww .gh-c{transition:transform .2s var(--ease),color .2s,opacity .2s} .ww :is(.gh-b:hover,.gh.open .gh-b) .gh-c{color:#e8cd97;opacity:1}
+  .ww .gh-m{left:0;padding:8px 0;box-shadow:inset 0 2px 0 #d3b57c,var(--hl-lg)}
+  .ww .gh-m a{position:relative;padding:10px 16px;border-radius:0} .ww .gh-m .mark{color:var(--fg-75)}
+  .ww .gh-m a[href]:hover{background:rgba(211,181,124,.1)} .ww .gh-m a[href]:hover .mark{color:#e8cd97}
+  .ww .gh-m a.on{background:linear-gradient(90deg,rgba(211,181,124,.2),transparent)} .ww .gh-m a.on :is(b,.mark){color:#e8cd97} .ww .gh-m a.on small{color:var(--fg-50)}
+  .ww .gh-m a.on::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:#d3b57c}
+
+  /* page title: gold, with the site's bundle of lines running off to the right */
+  .ww .view > .page-head:not(.bh){position:relative}
+  .ww .view > .page-head:not(.bh) h1{font-size:38px;line-height:44px;color:var(--gold-t)} .ww.light .view > .page-head:not(.bh) h1{color:var(--fg)}
+  .ww .view > .page-head:not(.bh) .sub{color:var(--fg-75)}
+  .ww.light .view > .page-head:not(.bh) :is(h1,.sub){text-shadow:0 0 3px #f6f0e5,0 0 10px #f6f0e5,0 0 18px #f6f0e5} .ww.light .view > .page-head:not(.bh) .sub{color:var(--fg);font-weight:500}
+  .ww .view > .page-head .seg{background:color-mix(in srgb,var(--card) 88%,transparent)}
+  @media (min-width:1000px){.ww .view > .page-head:not(.bh)::before{content:"";position:absolute;z-index:-1;left:min(520px,40%);right:0;top:-6px;height:56px;background:var(--ww-line) 100% 50%/100% 100% no-repeat;pointer-events:none}
+    .ww.light .view > .page-head:not(.bh)::before{filter:brightness(.25)}}
+  @media (max-width:640px){.ww .view > .page-head:not(.bh) h1{font-size:31px;line-height:36px}}
+  .ww .chip{border-radius:99px;background:color-mix(in srgb,var(--card) 82%,transparent);border-color:var(--ln)}
+
+  /* page tabs: a ruled strip with a gold bar under the open one */
+  @media (min-width:861px){
+    .ww .gtabs:not([hidden]),.ww .head-right:has(> #ecTabs){gap:0 14px;align-items:center;border-top:1px solid var(--ln2);border-bottom:1px solid var(--ln2)}
+    .ww #ecTabs{gap:0 14px}
+    .ww.light :is(.gtabs,.head-right:has(> #ecTabs)){background:linear-gradient(90deg,rgba(248,243,234,.94),rgba(248,243,234,.74));padding:0 10px}
+    .ww :is(.gtabs,#ecTabs) .pill,.ww :is(.gtabs,#ecTabs) .pill.on{position:relative;height:46px;padding:0 6px;border:0;border-radius:0;background:none;color:var(--fg-75);font-size:16px}
+    .ww :is(.gtabs,#ecTabs) .pill:hover{color:var(--fg)}
+    .ww :is(.gtabs,#ecTabs) .pill.on{color:var(--gold-t)}
+    .ww :is(.gtabs,#ecTabs) .pill::before{content:"";position:absolute;left:0;right:0;bottom:-1px;height:4px;background:var(--gold);transform:scaleX(0);transition:transform .3s var(--ease)}
+    .ww :is(.gtabs,#ecTabs) .pill.on::before{transform:none}
+    .ww .gtabs .pill.on .gt-n{background:var(--accent)}
+    .ww :is(.gtabs,.head-right) > .ec-bag{height:34px;border-color:var(--ln);border-radius:99px;background:transparent;font-size:14px} .ww :is(.gtabs,.head-right) > .ec-bag:hover{background:color-mix(in oklab,var(--gold) 14%,transparent)}
+    .ww .ec-bag.on{border-color:var(--gold);box-shadow:none}
+  }
+
+  @media (max-width:860px){.ww :is(.gtabs,#ecTabs) .pill:not(.on){background:color-mix(in srgb,var(--card) 88%,transparent)}}
+  .ww .wr-top .pill:not(.on){background:color-mix(in srgb,var(--card) 88%,transparent)}
+
+  /* panels: corner brackets, and a faction crest behind the content */
+  :where(.ww) .panel,:where(.ww .art-bg .view) .panel{border-radius:0;box-shadow:inset 0 0 0 1px var(--ln2),0 14px 34px -16px rgba(0,0,0,.45);background:var(--brs),linear-gradient(var(--veil),var(--veil)),var(--crest,none) calc(100% - 8px) 100%/auto min(245px,96%) no-repeat,var(--pan)}
+  :where(.ww) .panel:hover{box-shadow:inset 0 0 0 1px var(--ln),0 14px 34px -14px rgba(0,0,0,.5)}
+  .ww .panel{--crest:var(--c6)} .ww .panel:nth-child(5n+2){--crest:var(--c1)} .ww .panel:nth-child(5n+3){--crest:var(--c2)} .ww .panel:nth-child(5n+4){--crest:var(--c3)} .ww .panel:nth-child(5n){--crest:var(--c5)}
+  .ww .panel.lk{--crest:var(--c7)}
+  :where(.ww.light) .panel{background-blend-mode:normal,normal,normal,normal,normal,difference,normal}
+  .ww .panel .panel{--crest:none;box-shadow:inset 0 0 0 1px var(--ln2);background:var(--inset)}
+  .ww .panel h2{font-size:21px}
+  .ww .panel > .panel-head > h2:first-child::before{content:"";display:inline-block;width:22px;height:13px;margin-right:10px;vertical-align:-1px;background:var(--gold);-webkit-mask:var(--wv) 0 50%/auto 100%;mask:var(--wv) 0 50%/auto 100%}
+
+  /* bars drawn as a sound wave */
+  .ww .track{height:14px;border-radius:0;background:color-mix(in oklab,var(--fg) 20%,transparent);-webkit-mask:var(--wv) 0 50%/auto 100% repeat-x;mask:var(--wv) 0 50%/auto 100% repeat-x}
+  .ww .track i{border-radius:0} .ww .meter .track{height:19px} .ww .meter{gap:2px;margin-bottom:8px}
+  .ww .pbar{height:18px;margin:3px 0 0;border-radius:0;background:var(--wv0) 0 50%/auto 100% repeat-x}
+  .ww .pbar .pb-fill{border-radius:0;background:var(--wv5) 0 50%/auto 100% repeat-x}
+  .ww .pbar .pb-fill::after{right:-1px;width:2px;height:24px;margin-top:-12px;border-radius:0;background:#ffe9b5;box-shadow:0 0 9px 2px rgba(240,203,116,.6)}
+  .ww .pbar .pb-soft{border-radius:0;background:linear-gradient(90deg,rgba(240,203,116,.3),rgba(240,203,116,.1))} .ww .pbar .pb-med{display:none}
+
+  /* banner cards: dark in both, like the game's */
+  .ww .bcard{--fg:#ece7db;--fg-75:rgba(236,231,219,.8);--fg-50:rgba(236,231,219,.62);--five:#f0cb74;--four:#cfa6f0;--primary:#d3b57c;--crest:var(--c8);color:var(--fg);aspect-ratio:auto;min-height:204px;border-radius:0;overflow:hidden;
+    background:var(--crest) 96% 40%/62% auto no-repeat,linear-gradient(115deg,#1b212b 20%,#2c2721);box-shadow:inset 0 0 0 1px rgba(236,231,219,.14),0 12px 26px -12px rgba(0,0,0,.6)}
+  .ww .bcard:nth-child(4n+2){--crest:var(--c9)} .ww .bcard:nth-child(4n+3){--crest:var(--c10)} .ww .bcard:nth-child(4n){--crest:var(--c11)}
+  .ww .bcard.on{background:var(--crest) 96% 40%/62% auto no-repeat,linear-gradient(115deg,#232a36 10%,#4a3b22);box-shadow:inset 0 0 0 1px #d3b57c,inset 4px 0 0 #d3b57c,0 0 26px -4px rgba(211,181,124,.45)}
+  .ww .bcard .bfoot{filter:drop-shadow(0 1px 5px #000)} .ww .bcard .big{font-size:22px} .ww .bname{max-width:100%;font-size:16px}
+  .ww .more{background:#0f1319;color:#ece7db;border-radius:99px;box-shadow:0 0 0 1px rgba(211,181,124,.5)}
+
+  /* cards inside a panel are sunk into it */
+  :where(.ww:not(.light)) :is(.fc,.tc,.tm-pull,.pn-card,.nx-row,.adv-echo,.sim-row,.inv-tile,.hn-up,.td){background:var(--inset);border-color:var(--ln2)}
+  .ww .wr-card{background:var(--brs),var(--pan);box-shadow:inset 0 0 0 1px var(--ln2)}
+
+  /* buttons: the site's capsules */
+  .ww .pill{border-radius:99px;border-color:var(--ln);background:transparent}
+  .ww #ecTabs .pill{border-radius:99px} .ww #histPills .pill.on:is(.q5,.q4){background:var(--gbtn);border-color:transparent;color:#1b160b}
+  .ww .pill:hover{background:color-mix(in oklab,var(--gold) 14%,transparent)}
+  .ww :is(.pill.on,.pill.on:hover){background:var(--gbtn);color:#1b160b;border-color:transparent}
+  .ww :is(.btn-pri,.btn-sm.go,.ch-s.on,.fr-ib.go,.undo-btn,.ec-bag.on .ec-bag-n){background:var(--gbtn);color:#1b160b;border-color:transparent}
+  .ww .seg{border-radius:99px;border-color:var(--ln);background:transparent} .ww .seg .seg-ind.seg-ind{border-radius:99px;background:var(--gbtn)} .ww .seg-b.on{color:#1b160b}
+  .ww :is(.pbtn,.dd-btn){border-color:var(--ln)}
+  .ww .av .img{box-shadow:0 0 0 1px var(--ln)} .ww .av .badge{border-radius:3px}
+
+  /* anything floating over the page is solid */
+  .ww :is(.modal-box,#tip,.nav-pop,.gh-m,.dd-menu,.ctx){background-color:var(--solid)}
+  .ww .modal-box{border-radius:0;box-shadow:inset 0 0 0 1px var(--ln),0 24px 70px rgba(0,0,0,.5)}
+
+  /* the theme list: the game's two first, then the plain ones */
+  .theme-dd li[data-v="discord"]{border-top:1px solid var(--accent);margin-top:4px}
+  /* ================= Share card: its button and window */
+  .sc-win{width:min(940px,100%)} .sc-win .modal-head{margin-bottom:18px}
+  .sc-t{display:flex;flex-direction:column;min-width:0} .sc-t small{margin-top:2px;font-size:13px;font-weight:500;color:var(--fg-50)}
+  .sc-f{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px} .sc-f .field:only-child,.sc-f .field[hidden]{display:none} .sc-f .dd,.sc-f .dd-btn{width:100%} .sc-f :is(.inp,.dd-btn){height:40px;font-size:14px}
+  .sc-win.one .sc-f{grid-template-columns:1fr}
+  .sc-pic{border-radius:calc(8px*var(--rk,1));overflow:hidden;background:#0c0d14;aspect-ratio:16/9;box-shadow:0 0 0 1px var(--accent)} .sc-pic canvas{display:block;width:100%;height:auto;opacity:0;transition:opacity .3s} .sc-win.ready .sc-pic canvas{opacity:1}
+  .sc-b{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:16px} .sc-b button{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:40px;padding:0 18px;font-size:14px} .sc-b svg{width:16px;height:16px;flex:none} .sc-n{margin-right:auto;font-size:13px;line-height:18px;color:var(--fg-75)}
+  .panel-head:has(> .btn-share){flex-wrap:nowrap} .btn-share{flex:none;display:inline-flex;align-items:center;gap:7px} .btn-share svg{width:14px;height:14px;flex:none}
+  @media (max-width:640px){.sc-f{grid-template-columns:1fr;gap:12px} .sc-b{flex-wrap:wrap} .sc-n{width:100%} .sc-b button{flex:1;padding:0 10px}}
+  body:has(#scModal:not([hidden])) #status{z-index:90;top:12px}   /* "Picture copied" shows above the window */
 </style>
 </head>
 <body>
+<div id="wwBg" aria-hidden="true"></div>
 <div id="loadbar"></div>
 <div class="status hidden" id="status" role="status" aria-live="polite"><span class="spin"></span><span id="statusMsg"></span><button class="st-x" type="button" aria-label="Close">&times;</button><i class="st-time"></i></div>
 <header class="topbar">
@@ -5660,6 +5847,7 @@ $ReportTemplate = @'
   </div></div>
 </header>
 <div class="nav-pop np-rich" id="navPop" role="menu"></div>
+  <div class="modal" id="scModal" hidden></div>
   <div class="modal" id="pfModal" hidden>
     <div class="modal-box st-box" role="dialog" aria-modal="true" aria-labelledby="stTitle">
       <aside class="st-side">
@@ -5788,7 +5976,7 @@ $ReportTemplate = @'
     <div class="col">
       <div class="row2">
         <div class="panel ov">
-          <div class="panel-head"><h2 id="ovTitle">Overview</h2></div>
+          <div class="panel-head"><h2 id="ovTitle">Overview</h2><button class="btn-sm btn-share" type="button" id="ovShare"></button></div>
           <div id="overview"></div>
         </div>
         <div class="panel lk">
@@ -5859,8 +6047,8 @@ $ReportTemplate = @'
       </div>
       <div class="pl-have" id="plHave"></div>
       <div class="form">
-        <label class="field"><span class="hq"><i class="it" data-ico="ast"></i><b>Astrites per day</b><i class="qi" tabindex="0" role="img" aria-label="Help" data-tip="About 60 from the daily activities. Don't count the Lunite Subscription here: it's in your Inventory and counted on its own.">?</i></span><input class="inp" id="plDaily" type="number" min="0" step="1"></label>
         <label class="field"><span class="hq"><b>Days of saving</b><i class="qi" tabindex="0" role="img" aria-label="Help" data-tip="How many days you'll keep saving before you pull. 0 = pulling now.&#10;&#10;Counted from tomorrow: each day is one daily reset, and you pull after that day's dailies. So update your Astrites after today's dailies and Lunite Subscription, and nothing is counted twice.">?</i></span><input class="inp" id="plDays" type="number" min="0" step="1"><small id="plDaysH"></small></label>
+        <div class="field"><span class="hq"><b>Daily Activity</b><i class="qi" tabindex="0" role="img" aria-label="Help" data-tip="On: you finish your daily activities every day, so each day of saving adds 60 Astrites.&#10;&#10;Off: none of that is counted. The Lunite Subscription in your Inventory still is, as long as you log in to claim it.">?</i></span><button type="button" class="sw" role="switch" id="plPlay" aria-checked="true"><i></i><span>I play every day<small id="plPlayH"></small></span></button></div>
         <label class="field"><span class="hq"><b>Current 5&#10022; pity</b><i class="qi" tabindex="0" role="img" aria-label="Help" id="plPityQ" data-tip="">?</i></span><input class="inp" id="plPity" type="number" min="0" max="79" step="1"><small id="plPityH"></small></label>
         <div class="field" id="plGuarF"><span>Next 5&#10022;</span><div id="plGuarBox"></div></div>
         <div class="field"><span>Goal</span><div id="plGoalBox"></div></div>
@@ -6482,12 +6670,12 @@ playMotion($("chips"), mChips);
 // ---------- colour theme picker (top bar); the choice is saved and applied before the page paints
 (function themes() {
   // [value, name, background, main colour]
-  const T = [["discord", "Discord", "#2b2d31", "#5865f2"], ["navy", "Navy", "#111f38", "#f5c451"],
+  const T = [["resonance", "Resonance", "#141920", "#d3b57c"], ["homebound", "Homebound", "#f6f2ea", "#b98a3c"], ["discord", "Discord", "#2b2d31", "#5865f2"], ["navy", "Navy", "#111f38", "#f5c451"],
     ["abyss", "Abyss", "#111827", "#6ea8ff"], ["midnight", "Midnight", "#0d1119", "#8fb4ff"], ["obsidian", "Obsidian", "#000000", "#ffd000"],
     ["graphite", "Graphite", "#18191c", "#f1f1f1"], ["tidal", "Tidal", "#111d20", "#4fd1c5"], ["twilight", "Twilight", "#181424", "#a98bff"],
     ["aurora", "Aurora", "#1b1638", "aurora"],
     ["light", "Light", "#ffffff", "#5865f2"], ["paper", "Paper", "#fbf8f2", "#a86a12"], ["frost", "Frost", "#f9fbfd", "#2b78d0"], ["blossom", "Blossom", "#fffafc", "#c94f86"]];
-  const LIGHT = ["light", "paper", "frost", "blossom"];
+  const LIGHT = ["homebound", "light", "paper", "frost", "blossom"];
   // a little round swatch: the background with the main colour as a ring (Aurora gets its gradient)
   const swatch = v => {
     const t = T.find(x => x[0] === v) || T[0];
@@ -6496,7 +6684,7 @@ playMotion($("chips"), mChips);
       `<circle cx="10" cy="10" r="8" fill="${t[2]}" stroke="${ring}" stroke-width="3.5"/>${LIGHT.includes(t[0]) ? `<circle cx="10" cy="10" r="6.25" fill="none" stroke="#000" stroke-opacity=".12" stroke-width=".75"/>` : ""}</svg>`;
     return "data:image/svg+xml," + encodeURIComponent(svg);
   };
-  const cur = document.documentElement.dataset.theme || "discord";   // the head script already checked the saved one
+  const cur = document.documentElement.dataset.theme || "resonance";   // the head script already checked the saved one
   $("themeBox").innerHTML = csel('id="theme" title="Colour theme"', T.map(x => [x[0], x[1]]), cur, { cls: "srv-dd theme-dd", icon: swatch, search: false });
   window.THEME_SW = { T, swatch };
   window.themePick = v => {   // same as choosing it in the dropdown
@@ -6511,7 +6699,7 @@ playMotion($("chips"), mChips);
   $("theme").addEventListener("change", e => {
     const root = document.documentElement;
     if (!REDUCED) { root.classList.add("theme-fade"); clearTimeout(themes.t); themes.t = setTimeout(() => root.classList.remove("theme-fade"), 450); }
-    root.dataset.theme = e.target.value; root.classList.toggle("light", LIGHT.includes(e.target.value)); store.set("wuwa.theme", e.target.value); onpSync();
+    root.dataset.theme = e.target.value; root.classList.toggle("light", LIGHT.includes(e.target.value)); root.classList.toggle("ww", WW_TH.includes(e.target.value)); store.set("wuwa.theme", e.target.value); onpSync(); wwBg(); pageBg(); if ($("stBg")) { $("stBg").outerHTML = stBgHtml(); segGo($("stBg")); }
     homeWelcomeSync();
     document.querySelectorAll("#pfBody .st-th").forEach(b => b.classList.toggle("on", b.dataset.theme === e.target.value));
     stDirty();
@@ -6766,6 +6954,8 @@ const PITY_CAP = { 5: 50, 7: 1 };   // Novice Convene: 50, Giveback (selector): 
 const FREE_POOLS = [7];
 const astOf = p => FREE_POOLS.includes(p.type) ? 0 : p.total * 160;
 const allAst = () => pools.reduce((a, p) => a + astOf(p), 0);
+// The Novice and Beginner's Choice Convenes close for good with the first 5-star (or their last pull), and the Giveback one after its only pull
+const CLOSES = { 5: 50, 6: 80, 7: 1 }, poolDone = p => !!CLOSES[p.type] && (p.fives.length > 0 || p.total >= CLOSES[p.type]);
 const DEFAULT_ART = { 3: "Encore", 4: "Lustrous Razor", 5: "Jianxin", 6: "Calcharo" };
 function bannerInfo(type) { const b = (DATA && DATA.banners) || {}; return b[type] || b[String(type)] || null; }
 function timeLeft(end, official) {
@@ -6844,7 +7034,7 @@ function renderBanners() {
       const lastArt = [...p.fives].reverse().find(r => ART[r.n]) || [...p.fours].reverse().find(r => ART[r.n]);
       if (lastArt) arts = [ART[lastArt.n]];
     }
-    const left = end ? timeLeft(end, live.length > 0) : "";
+    const fin = poolDone(p), left = fin ? "Finished" : end ? timeLeft(end, live.length > 0) : "";
     const cap = PITY_CAP[p.type] || 80;
     const multi = slides.length > 1, cur = multi ? (bnSlide[g] || 0) % slides.length : 0;
     const art = multi
@@ -6852,11 +7042,11 @@ function renderBanners() {
       : arts.map(src => `<img class="art ${/weapon-/.test(src) ? "wp" : ""}" src="${esc(src)}" alt="" loading="lazy">`).join("");
     const who = multi ? `<div class="bwho" aria-hidden="true"><span class="bdots">${slides.map((n, i) => `<i data-i="${i}" class="${i === cur ? "cur" : ""}"></i>`).join("")}</span>
       <span class="bwn">${slides.map((n, i) => `<span class="${i === cur ? "cur" : ""}">${esc(n)}</span>`).join("")}</span></div>` : "";
-    const tip = bannerTip(p.name, feat, left, isWpn) + pityTip(p.p5, cap);
+    const tip = bannerTip(p.name, feat, fin ? "" : left, isWpn) + (fin ? `<div class="bt-pity"><small>${p.type === 7 ? "You've picked your 5" + STAR + "." : `This banner closed after ${p.fives.length ? "your 5" + STAR : "its last pull"}, so it has no pity any more.`}</small></div>` : pityTip(p.p5, cap));
     return `<button class="bcard ${p.type === state.pool ? "on" : ""}" data-t="${p.type}" data-g="${g}" data-tiph="${esc(tip)}" aria-label="${esc([p.name, feat.join(", "), left].filter(Boolean).join(", "))}">
       <div class="pity">
-        <div class="g"><div class="big">${p.p5}/${cap}</div><div class="lbl">5${STAR} Pity</div>${pityBar(p.p5, cap)}</div>
-        <div class="p"${p.type === 7 ? ' style="visibility:hidden" aria-hidden="true"' : ""}><div class="big">${p.p4}/10</div><div class="lbl">4${STAR} Pity</div></div>
+        <div class="g">${fin ? `<div class="big">${p.total}</div><div class="lbl">${p.total === 1 ? "Pull" : "Pulls"} Used</div>` : `<div class="big">${p.p5}/${cap}</div><div class="lbl">5${STAR} Pity</div>${pityBar(p.p5, cap)}`}</div>
+        <div class="p"${p.type === 7 ? ' style="visibility:hidden" aria-hidden="true"' : ""}><div class="big">${fin ? p.fours.length : p.p4 + "/10"}</div><div class="lbl">4${STAR} ${fin ? "Pulled" : "Pity"}</div></div>
       </div>
       <div class="bfoot"><div class="bname">${esc(p.name)}</div>${who}${left ? `<div class="bleft">${left}</div>` : ""}</div>
       ${art}
@@ -6895,9 +7085,10 @@ function renderPanels() {
     <div class="kv"><span>Total Astrites</span><span class="kv-v">${FREE_POOLS.includes(p.type) ? "" : `<i class="it" data-ico="ast"></i>`}<b>${FREE_POOLS.includes(p.type) ? "Free" : fmt(astOf(p))}</b></span></div>
     <div class="kv g"><span>5${STAR} Pulls</span><b>${p.fives.length}</b></div>
     <div class="kv p"><span>4${STAR} Pulls</span><b>${p.fours.length}</b></div>
-    <div class="ov-foot">Next 5${STAR} <b>${p.type === FEATURED_RES ? (p.guaranteed ? "Guaranteed" : "50/50") : "-"}</b></div>`;
+    <div class="ov-foot">${poolDone(p) ? "Finished" : `Next 5${STAR} <b>${p.type === FEATURED_RES ? (p.guaranteed ? "Guaranteed" : "50/50") : "-"}</b>`}</div>`;
 
   const free = FREE_POOLS.includes(p.type), q = free ? 5 : state.luck;   // the free selector has no luck to rate, and no 4-stars
+  const none = poolDone(p) ? "Not in your history" : "Pull more to unlock";
   itemIcons($("overview"));
   $("luckTitle").innerHTML = `${q}&#10022; Luck Rating`;
   $("luckPrev").innerHTML = ICON.prev; $("luckNext").innerHTML = ICON.next;
@@ -6911,19 +7102,19 @@ function renderPanels() {
     const rate = p.total ? p.fives.length / p.total * 100 : 0;
     html = meter(p.type === FEATURED_RES ? "Average Featured Pity" : "Average 5" + STAR + " Pity", avg == null ? "???" : avg.toFixed(2),
       avg == null ? 0 : (1 - (avg - 1) / 79) * 100,
-      pities.length ? `Best ${Math.min(...pities)} \u00b7 Worst ${Math.max(...pities)}` : "Pull more to unlock", false, "",
+      pities.length ? `Best ${Math.min(...pities)} \u00b7 Worst ${Math.max(...pities)}` : none, false, "",
       "How many pulls your 5" + STAR + "s on this banner took, on average. Lower is luckier.\n\nWith the official odds (1.8% a pull on average, soft pity included) a 5" + STAR + " takes about 56 pulls.");
     html += meter("Pull Ratio", p.fives.length ? rate.toFixed(2) + "%" : "???", rate / 2.5 * 100,
-      p.fives.length ? `${p.fives.length} in ${fmt(p.total)} pulls` : "Pull more to unlock", false, "",
+      p.fives.length ? `${p.fives.length} in ${fmt(p.total)} pulls` : none, false, "",
       "The share of your pulls on this banner that were 5" + STAR + ". Higher is luckier.\n\nThe official average is 1.8%, about 1 in every 56 pulls. The bar is full at 2.5%.");
     if (p.type === FEATURED_RES) {
       const n = p.won + p.lost, wr = n ? p.won / n * 100 : 0;
-      html += meter("50/50 Wins", n ? wr.toFixed(1) + "%" : "???", wr, n ? `${p.won} won \u00b7 ${p.lost} lost` : "Pull more to unlock", false, "",
+      html += meter("50/50 Wins", n ? wr.toFixed(1) + "%" : "???", wr, n ? `${p.won} won \u00b7 ${p.lost} lost` : none, false, "",
         "How many of your 50/50s you won: the featured 5" + STAR + " instead of a standard one. The odds are 50%.\n\nThe 5" + STAR + " after a lost 50/50 is guaranteed, so it isn't counted.");
     } else {
       html += meter("5" + STAR + " Pulled", String(p.fives.length), Math.min(100, p.fives.length * 10),
-        p.type === 7 ? "Every pull is a 5" + STAR + " of your choice" : `${(PITY_CAP[p.type] || 80) - p.p5} pulls until hard pity`, true, "",
-        p.type === 7 ? "How many 5" + STAR + "s you picked on this banner." : "How many 5" + STAR + "s you got on this banner. Below: how many pulls are left until the next one is certain.");
+        p.type === 7 ? "Every pull is a 5" + STAR + " of your choice" : poolDone(p) ? "Finished" : `${(PITY_CAP[p.type] || 80) - p.p5} pulls until hard pity`, true, "",
+        poolDone(p) && p.type !== 7 ? "How many 5" + STAR + "s you got on this banner. It closed after that, so there's no next one." : p.type === 7 ? "How many 5" + STAR + "s you picked on this banner." : "How many 5" + STAR + "s you got on this banner. Below: how many pulls are left until the next one is certain.");
     }
     const lp = poolLuck(p);
     if (lp != null) {
@@ -6939,13 +7130,13 @@ Worked out exactly from the official odds: 0.8% a pull, 1.8% on average with sof
     const rate4 = p.total ? p.fours.length / p.total * 100 : 0;
     const chars = p.fours.filter(f => /resonator/i.test(f.k)).length;
     html = meter("Average 4" + STAR + " Pity", avg4 == null ? "???" : avg4.toFixed(2), avg4 == null ? 0 : (1 - (avg4 - 1) / 9) * 100,
-      pities.length ? `Best ${Math.min(...pities)} \u00b7 Worst ${Math.max(...pities)}` : "Pull more to unlock", false, "p",
+      pities.length ? `Best ${Math.min(...pities)} \u00b7 Worst ${Math.max(...pities)}` : none, false, "p",
       "How many pulls your 4" + STAR + "s on this banner took, on average. Lower is luckier.\n\nA 4" + STAR + " or better is certain at least every 10 pulls.");
     html += meter("Pull Ratio", p.fours.length ? rate4.toFixed(2) + "%" : "???", rate4 / 15 * 100,
-      p.fours.length ? `${p.fours.length} in ${fmt(p.total)} pulls` : "Pull more to unlock", false, "p",
+      p.fours.length ? `${p.fours.length} in ${fmt(p.total)} pulls` : none, false, "p",
       "The share of your pulls on this banner that were 4" + STAR + ". Higher is luckier. The bar is full at 15%.");
     html += meter("Resonators", p.fours.length ? (chars / p.fours.length * 100).toFixed(1) + "%" : "???", p.fours.length ? chars / p.fours.length * 100 : 0,
-      p.fours.length ? `${chars} resonators \u00b7 ${p.fours.length - chars} weapons` : "Pull more to unlock", false, "p",
+      p.fours.length ? `${chars} resonators \u00b7 ${p.fours.length - chars} weapons` : none, false, "p",
       "The share of your 4" + STAR + "s that were resonators rather than weapons.");
   }
   $("luck").innerHTML = html;
@@ -6962,10 +7153,10 @@ function renderRecent() {
   state.recentPage = Math.min(state.recentPage, pages - 1);
   const slice = list.slice(state.recentPage * state.recentPer, (state.recentPage + 1) * state.recentPer);
   $("recent").innerHTML = slice.map(r => `
-    <div class="cell q${r.q}">
+    <button class="cell q${r.q}" type="button" data-i="${r.no - 1}" aria-label="${esc(`${r.n}, ${pityLbl(r)}. Share this pull`)}">
       ${avatar(r.n, r.q, { pity: r.pity, spark: r.status === "won",
-        title: `${r.n}\n${r.t}\n${pityLbl(r)}${r.status === "lost" ? " \u00b7 lost 50/50" : r.status === "won" ? " \u00b7 won 50/50" : r.status === "guar" ? " \u00b7 guaranteed" : ""}` })}
-    </div>`).join("") || `<div class="empty">(no records to show)</div>`;
+        title: `${r.n}\n${r.t}\n${pityLbl(r)}${r.status === "lost" ? " \u00b7 lost 50/50" : r.status === "won" ? " \u00b7 won 50/50" : r.status === "guar" ? " \u00b7 guaranteed" : ""}\n\nClick to share it` })}
+    </button>`).join("") || `<div class="empty">(no records to show)</div>`;
   pager($("recentPager"), list.length, state.recentPage, state.recentPer, [20, 40, 80],
     pg => { state.recentPage = pg; renderRecent(); }, per => { state.recentPer = per; state.recentPage = 0; saveFilters(); renderRecent(); }, "Items per page");
 }
@@ -7064,7 +7255,7 @@ const wantedFives = p => p.type === FEATURED_RES ? p.fives.filter(f => f.status 
 const poolLuck = p => p && LUCK_POOLS.includes(p.type) ? luckPct(p.total, wantedFives(p), p.type !== FEATURED_RES) : null;
 const luckWord = v => v >= .9 ? "Blessed" : v >= .7 ? "Lucky" : v >= .4 ? "Average" : v >= .15 ? "Unlucky" : "Cursed";
 // wGoal: on the resonator banner, how many copies of their signature weapon you also want (0 = none)
-const plan = Object.assign({ b: 1, ast: "", lun: "", tides: "", tidesW: "", daily: "", days: "", goal: 1, wGoal: 0, oscB: {}, subEnd: 0, renew: true, agUse: true }, JSON.parse(store.get("wuwa.plan") || "{}"));
+const plan = Object.assign({ b: 1, ast: "", lun: "", tides: "", tidesW: "", days: "", play: true, goal: 1, wGoal: 0, oscB: {}, subEnd: 0, renew: true, agUse: true }, JSON.parse(store.get("wuwa.plan") || "{}"));
 plan.pity = 0; plan.pityW = 0; plan.guar = false; plan.mine = true;   // pity follows your history until you edit it
 function planFromHistory() {
   const p = pools.find(x => x.type === plan.b), w = pools.find(x => x.type === 2);
@@ -7215,6 +7406,7 @@ function pullMoment(D) {
 }
 // the most days you can save and still pull before a banner ends (the daily resets before its end)
 const daysBefore = endB => endB ? Math.max(0, Math.floor((srvToMs(endB) - pullMoment(1)) / 864e5) + 1) : -1;
+const DAILY_AST = 60;   // what a day's Activity gives, the same for everyone
 function planCalc() {
   const W = plan.b === 2;
   const live = liveBanners(plan.b), endB = live.length ? live.map(b => b.end).sort()[0] : "";
@@ -7228,7 +7420,7 @@ function planCalc() {
   const renewals = plan.subEnd && plan.renew && D > subLeft ? Math.ceil((D - subLeft) / 30) : 0;
   const subAst = plan.subEnd ? 90 * (plan.renew ? D : Math.min(D, subLeft)) + 300 * renewals : 0;
   const codeAst = rcUnclaimed();   // codes not redeemed yet
-  const ast = Math.max(0, num(plan.ast)) + Math.max(0, num(plan.lun)) + Math.max(0, num(plan.daily)) * D + subAst + codeAst;
+  const ast = Math.max(0, num(plan.ast)) + Math.max(0, num(plan.lun)) + (plan.play !== false ? DAILY_AST * D : 0) + subAst + codeAst;
   // with a signature weapon too, both kinds of Tides are in the plan (each only for its own banner)
   const tidesR = Math.max(0, Math.floor(num(plan.tides))), tidesW = wGoal ? Math.max(0, Math.floor(num(plan.tidesW))) : 0;
   const fromAst = Math.floor(ast / 160), base = (W ? Math.max(0, Math.floor(num(plan.tidesW))) : tidesR + tidesW) + fromAst;
@@ -7283,7 +7475,7 @@ function renderPlanner() {
   $("plBanner").querySelectorAll(".pill").forEach(x => x.classList.toggle("on", +x.dataset.b === plan.b));
   $("plGuarF").style.display = W ? "none" : "";
   const setv = (id, v) => { if (document.activeElement !== $(id)) $(id).value = v; };
-  setv("plDaily", plan.daily); setv("plDays", plan.days);
+  setv("plDays", plan.days);
   setv("plPity", plan.pity);
   // "save until the banner ends" shortcut, from the official end date
   const live = liveBanners(plan.b), endB = live.length ? live.map(b => b.end).sort()[0] : "";
@@ -7308,6 +7500,8 @@ function renderPlanner() {
 
   const { pity, guar, goal, wGoal, D, subLeft, subAst, codeAst, ast, fromAst, fromOsc, fromAg, agUse, agHave, have, rHave, tidesR, tidesW, worst, worstR, worstW, P, chance, chR, chW, avg, need } = planCalc();
   $("plAgUse").setAttribute("aria-checked", String(agUse));
+  $("plPlay").setAttribute("aria-checked", String(plan.play !== false));
+  $("plPlayH").textContent = plan.play === false ? "Dailies not counted" : D ? "+" + fmt(DAILY_AST * D) + " Astrites" : "";
   renderPlHave(W, subLeft, subAst);
   itemIcons($("view-planner").querySelector(".form"));   // the pictures on the form's labels (Astrites, Afterglow Coral)
   const agNow = invAg() || 0;
@@ -7357,16 +7551,16 @@ function renderPlanner() {
   $("plOut").innerHTML = html;
   playMotion($("plOut"), mP);
 
-  store.set("wuwa.plan", JSON.stringify({ b: plan.b, ast: plan.ast, lun: plan.lun, tides: plan.tides, tidesW: plan.tidesW, daily: plan.daily, days: plan.days, goal: plan.goal, wGoal: plan.wGoal, oscB: plan.oscB, subEnd: plan.subEnd, renew: plan.renew, agUse: plan.agUse }));
+  store.set("wuwa.plan", JSON.stringify({ b: plan.b, ast: plan.ast, lun: plan.lun, tides: plan.tides, tidesW: plan.tidesW, days: plan.days, play: plan.play, goal: plan.goal, wGoal: plan.wGoal, oscB: plan.oscB, subEnd: plan.subEnd, renew: plan.renew, agUse: plan.agUse }));
 }
 $("plBanner").querySelectorAll(".pill").forEach(b => b.onclick = () => { plan.b = +b.dataset.b; planFromHistory(); renderPlanner(); });
 // typing stays instant: the Planner works it out once you pause
 let _plT = 0;
 const planSoon = () => { clearTimeout(_plT); _plT = setTimeout(renderPlanner, 180); };
-[["plDaily", "daily"], ["plDays", "days"]].forEach(([id, k]) =>
-  $(id).addEventListener("input", e => { plan[k] = e.target.value; planSoon(); }));
+$("plDays").addEventListener("input", e => { plan.days = e.target.value; planSoon(); });
 $("plPity").addEventListener("input", e => { plan.pity = e.target.value; plan.mine = false; planSoon(); });
 $("plPityW").addEventListener("input", e => { plan.pityW = e.target.value; plan.mine = false; planSoon(); });
+$("plPlay").onclick = () => { plan.play = plan.play === false; renderPlanner(); };
 $("plAgUse").onclick = () => { plan.agUse = plan.agUse === false; renderPlanner(); };
 // days left -> the end date (at a daily reset), so the count goes down by itself
 function setSubDays(v) {
@@ -12382,11 +12576,11 @@ function pageBgWho(any) {   // any: not the build page's own (for the pictures i
   }
   return liveBanners(FEATURED_RES).flatMap(b => arr(b.five)).find(ok) || "";
 }
-function pageBg() {
+function pageBg() {   // the game's own themes bring their own background
   if (!DATA) return;
   let L = $("pageBg");
   if (!L) { L = document.createElement("div"); L.id = "pageBg"; L.setAttribute("aria-hidden", "true"); document.body.prepend(L); }
-  const n = hbg.k === "solid" ? "" : pageBgWho(), sp = hbg.k === "blur" && n ? artsOf(n).sp : "", key = hbg.k + "|" + n; if (hbg.key === key) return; hbg.key = key;
+  const n = hbg.k === "solid" || wwOn() ? "" : pageBgWho(), sp = hbg.k === "blur" && n ? artsOf(n).sp : "", key = hbg.k + "|" + n; if (hbg.key === key) return; hbg.key = key;
   const add = (cls, html, P) => {   // the new one fades in over the old one
     if (hbg.key !== key) return;
     const i = document.createElement("i"); i.className = cls; i.innerHTML = html; if (P) P.forEach((c, j) => i.style.setProperty("--g" + (j + 1), c));
@@ -12401,9 +12595,10 @@ function pageBg() {
 function stBgHtml() {
   const n = pageBgWho(true), sp = n && artsOf(n).sp;
   if (n) artColors(n).then(P => { const g = document.querySelector("#pfBody .st-bgp .gl"); if (P && g) P.forEach((c, i) => g.style.setProperty("--g" + (i + 1), c)); });
-  return `<div class="st-card" id="stBg">${stHead("pic", "Background", "What shows behind every page")}
-      <div class="st-bgs" role="group" aria-label="Background">${BG_K.map(([k, l]) => `<button type="button" class="st-bgo${k === hbg.k ? " on" : ""}" data-bgk="${k}" aria-pressed="${k === hbg.k}"><span class="st-bgp">${k === "blur" && sp ? `<i class="bl"><img src="${esc(sp)}" alt=""></i>` : k === "glow" ? `<i class="gl"></i>` : ""}</span>${l}<span class="st-tick">${ST_IC.check}</span></button>`).join("")}</div>
-      <div class="st-bgw${hbg.k === "solid" ? " off" : ""}"><span>Whose art${qi(BG_TIP)}</span>${segSw("stBgW", [["ban", "Banner on now"], ["me", "Your resonator"]], hbg.w, "data-bgw")}</div></div>`;
+  const own = wwOn(), dis = own ? " disabled" : "";
+  return `<div class="st-card${own ? " own" : ""}" id="stBg">${stHead("pic", "Background", own ? "This theme has its own background" : "What shows behind every page")}
+      <div class="st-bgs" role="group" aria-label="Background">${BG_K.map(([k, l]) => `<button type="button" class="st-bgo${k === hbg.k ? " on" : ""}" data-bgk="${k}" aria-pressed="${k === hbg.k}"${dis}><span class="st-bgp">${k === "blur" && sp ? `<i class="bl"><img src="${esc(sp)}" alt=""></i>` : k === "glow" ? `<i class="gl"></i>` : ""}</span>${l}<span class="st-tick">${ST_IC.check}</span></button>`).join("")}</div>
+      <div class="st-bgw${own || hbg.k === "solid" ? " off" : ""}"><span>Whose art${qi(BG_TIP)}</span>${segSw("stBgW", [["ban", "Banner on now"], ["me", "Your resonator"]], hbg.w, "data-bgw")}</div></div>`;
 }
 function bgPick(k, w) {
   if (k) hbg.k = k; if (w) hbg.w = w;
@@ -13304,6 +13499,15 @@ const WN_ICON = {
   fix: wnSvg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>')
 };
 const WHATS_NEW = [
+  { v: "1.5.15", items: [
+    ["Two themes from the game itself", "Resonance and Homebound use the official site's pictures, colours and moving sound waves. Resonance is what you see if you never picked a theme. The menu at the top right has them all.", "", "new"],
+    ["Gacha Hub", "A new app for all your gacha games. If you use it, the name at the top left opens a list to jump between your games. Without it nothing changes here.", "", "new"],
+    ["Daily Activity in the Pull Planner", "The 60 Astrite a day is counted for you now. Switch it off if you don't play every day.", "#planner", "imp"],
+    ["Pull Planner", "The signature weapon's pity only shows when you're saving for the weapon too.", "#planner", "fix"],
+    ["Share your pulls", "Click anyone in Recent Convenes for a picture of that pull: who it was, the pity and how it went. Share, above it, makes one of the whole banner. Copy it or save it.", "#tracker", "new"],
+    ["Beginner banners", "Novice, Beginner's Choice and Giveback Convenes show as finished once they've closed, instead of a pity that can't come up any more.", "#tracker", "fix"],
+    ["Signing in", "Signing in or out in another tab, or in Gacha Hub, shows here right away.", "", "imp"]
+  ] },
   { v: "1.5.14", items: [
     ["Signature weapon in the Pull Planner", "Saving for a resonator and their signature weapon? Pick R1 to R5 next to Goal to see the chance of getting both, with your weapon pity and both kinds of Tides. Each on its own shows the two chances apart.", "#planner", "new"],
     ["This run", "Log the teams you actually bring to the Endstate Matrix, any three characters, and the lineup is rebuilt from who's left. Every Rover shares one Vigor.", "#matrix", "new"],
@@ -14774,7 +14978,7 @@ async function olAdd() {
 }
 
 // ---- the window
-const OL_HELP = "Sign in with Google to compare builds with friends: theirs show up next to yours in Best Builds and Best Echoes.\n\nWhat's shared: your builds (echoes, stats and weapon), only with friends you've accepted. Your UID, pulls, Collection, plans and settings stay on this PC.\n\nFriends add you by your username. Your Google email is never shown to anyone.\n\nEach profile on this PC signs in on its own.";
+const OL_HELP = "Sign in with Google to compare builds with friends: theirs show up next to yours in Best Builds and Best Echoes.\n\nWhat's shared: your builds (echoes, stats and weapon), only with friends you've accepted. Your pulls, Collection, plans and settings stay on this PC, and so does your UID unless you turn it on for your friend card.\n\nFriends add you by your username. Your Google email is never shown to anyone.\n\nEach profile on this PC signs in on its own.";
 const OL_G = '<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
 const OL_PPL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9" r="2.6"/><path d="M15.8 14.6c2.4-.3 4.3 1.2 4.8 4.4"/></svg>';
 function olFormHtml() {
@@ -14934,8 +15138,18 @@ $("olModal").addEventListener("keydown", e => {
   ol.s = olGet("ol"); ol.me = ol.s ? olGet("olme") || undefined : undefined; ol.fr = ol.s ? olGet("olfr") : null;
   const w = olGet("olw");
   if (!ol.s && w && w.pair && Date.now() - w.t < 10 * 60e3) { ol.wait = w; olPoll(); } else olPut("olw", null);
-  if (ol.s) { olRefresh(true); setInterval(() => { if (!document.hidden) olRefresh(true); }, 5 * 60e3); }
+  if (ol.s) olRefresh(true);
+  setInterval(() => { if (ol.s && !document.hidden) olRefresh(true); }, 5 * 60e3);
 })();
+// signed in or out somewhere else (another tab, or the Gacha Hub, which uses the same login): follow along
+addEventListener("storage", e => {
+  if (e.key !== olK("ol")) return;
+  const x = olGet("ol"), same = x && ol.s && x.id === ol.s.id;
+  if (same) { ol.s = x; return; }
+  if (!x) { if (ol.s) olDrop(""); return; }
+  clearTimeout(olPoll.t); ol.wait = null; ol.s = x; ol.me = undefined; ol.fr = null; ol.view = ""; ol.form = null; olSay("");
+  renderOl(); olRefresh(true);
+});
 // ---- sharing builds: every build with echo substats goes up a few seconds after it changes, unless it's set to Not shared
 // (wuwa.olHide). What goes up: the build as saved, plus who wears it as this PC sees them (element, sequence, weapon rank),
 // so a friend's app grades it the same way. wuwa._olsync remembers what's up there, so only changes are sent.
@@ -15383,7 +15597,7 @@ $("pfModal").addEventListener("input", e => {
 function setData(d) {
   if (upd.on && d && d.app && d.app.version && d.app.version !== upd.from) { sessionStorage.removeItem("wuwa.upd"); location.reload(); return; }   // the new version is in
   DATA = d;
-  officialTimes(); kitsFill();
+  officialTimes(); kitsFill(); if (!wwPics.ok) wwPics(true);
   try { ecTabIc(); const ni = document.querySelector(".nav .nav-ei"); if (ni && DATA.echoIc && !ni.querySelector(".ic-echo")) ni.innerHTML = ECHO_I(); gtabsSync(); } catch (e) { }
   if (profOnData()) return;   // switching to the account that was just fetched
   computePools();
@@ -15442,12 +15656,276 @@ function stTimed(el, key, ms) {
   go();
 }
 $("status").querySelector(".st-x").onclick = () => { clearTimeout(toastTimer); $("status").classList.add("hidden"); };
+// The Gacha Hub (a separate app) leaves hub.js here when it's on this PC: the app's name then opens a list of the games.
+// Without it nothing changes.
+window.__gachaHub = h => {
+  const box = document.querySelector(".brand"); if (!h || !h.hub || !box || box.querySelector(".gh-b")) return;
+  const MK = { hub: '<path d="M8.5 5 15 11.5 8.5 18 2 11.5Z"/><path d="M15.5 6 22 12.5 15.5 19 9 12.5Z" fill="currentColor" stroke="none" opacity=".8"/>', sp: '<path d="M12 2 21 12 12 22 3 12Z"/><path d="M12 7v10M8.5 12h7M12 7l-2 2.5M12 7l2 2.5"/>' };
+  const mark = box.querySelector(".mark").outerHTML, ic = id => id === "wuwa" ? mark : '<svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">' + (MK[id] || MK.hub) + "</svg>";
+  const row = (id, name, sub, url, pic) => `<a ${url ? `href="${esc(url)}"` : 'class="on" aria-current="page" tabindex="-1"'}>${pic ? `<img class="mark pic" src="${esc(pic)}" alt="">` : ic(id)}<b>${esc(name)}<small>${esc(sub)}</small></b></a>`;
+  box.classList.add("gh");
+  box.innerHTML = `<button class="gh-b" type="button" aria-expanded="false" aria-haspopup="true" aria-label="Switch game">${box.innerHTML}<svg class="gh-c" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+    <div class="gh-m">${row("hub", "Gacha Hub", "All your games", h.hub)}${arr(h.games).map(g => row(g.id, g.name, g.id === "wuwa" ? "You're here" : "Open tracker", g.url, g.icon)).join("")}</div>`;
+  const b = box.querySelector(".gh-b"), set = o => { box.classList.toggle("open", o); b.setAttribute("aria-expanded", o); };
+  b.onclick = () => set(!box.classList.contains("open"));
+  document.addEventListener("click", e => { if (!box.contains(e.target)) set(false); });
+  box.addEventListener("keydown", e => { if (e.key === "Escape" && box.classList.contains("open")) { e.stopPropagation(); set(false); b.focus(); } });
+};
+loadScript("hub.js");
 loadScript("data.js");
 setInterval(() => loadScript("status.js"), 1000);
 loadScript("status.js");
 showView(location.hash.slice(1));
 renderAll();
 if (sessionStorage.getItem("wuwa.stOpen")) { sessionStorage.removeItem("wuwa.stOpen"); openProfiles(); }   // just added a profile
+
+// ================================================================== The game's own themes (Resonance, Homebound)
+// Their moving background: sound waves flowing across the page and a field of dots at the bottom. Each is drawn once, twice as
+// wide as the page and repeating, and then only slid sideways, so it costs next to nothing. (The Gacha Hub copies this part.)
+var WW_TH = ["resonance", "homebound"];   // var: the theme picker reads it
+var wwOn = () => document.documentElement.classList.contains("ww");
+function wwBg() {
+  const L = $("wwBg"), root = document.documentElement; if (!L) return;
+  const dk = !root.classList.contains("light"), key = wwOn() ? [innerWidth, innerHeight, dk].join() : "";
+  if (L._k === key) return; L._k = key; L.textContent = ""; if (!key) return;
+  const W = Math.max(innerWidth, 1200), H = innerHeight, T = Math.PI * 2;
+  const layer = (cls, h, draw) => { const c = document.createElement("canvas"); c.className = cls; c.width = W * 2; c.height = h; draw(c.getContext("2d"), W * 2, h); L.append(c); };
+  layer("ln", H, (x, w, h) => {
+    x.lineWidth = 1;
+    for (let k = 0; k < 30; k++) {
+      x.beginPath();
+      for (let i = 0; i <= w; i += 8) { const u = i / W, y = h * .34 + Math.sin(u * T + k * .05) * h * .13 + Math.sin(u * T * 2 + 1) * h * .03 + k * (9 + 6 * Math.sin(u * T + 2)); i ? x.lineTo(i, y) : x.moveTo(i, y); }
+      const a = Math.sin(k / 30 * Math.PI); x.strokeStyle = dk ? `rgba(211,190,150,${.04 + .1 * a})` : `rgba(60,80,88,${.03 + .06 * a})`; x.stroke();
+    }
+  });
+  layer("dt", Math.round(H * .3), (x, w, h) => {
+    for (let r = 0; r < 26; r++) {
+      const d = r / 26, n = Math.max(8, Math.round(W / (11 + d * 6))), gap = W / n;
+      x.fillStyle = dk ? `rgba(226,204,158,${.14 + .46 * d})` : `rgba(120,86,30,${.08 + .3 * d})`;
+      for (let i = 0; i < n * 2; i++) { const u = i / n, y = h * (.18 + d * .84) + Math.sin(u * T + r * .33) * 16 * (1 + d) + Math.sin(u * T * 3 - r * .5) * 6; x.beginPath(); x.arc(i * gap + (r % 2) * gap / 2, y, .9 + d * 1.1, 0, 7); x.fill(); }
+    }
+  });
+}
+addEventListener("resize", () => { clearTimeout(wwBg.t); wwBg.t = setTimeout(wwBg, 200); });
+// The pictures aren't there yet on the very first run: the app's name shows instead of the game's logo until they are,
+// and once the new data is in, they're asked for again
+function wwPics(again) {
+  const im = new Image(), root = document.documentElement;
+  im.onload = () => { root.classList.add("ww-l"); wwPics.ok = true; if (again) { const cs = getComputedStyle(root); ["bg", "land", "line", "logo"].map(k => "--ww-" + k).concat(Array.from({ length: 11 }, (_, i) => "--c" + (i + 1))).forEach(k => { const m = cs.getPropertyValue(k).match(/official[^)"']+/); if (m) root.style.setProperty(k, `url(${m[0]}?2)`); }); } };
+  im.src = "official/theme/logo.png" + (again ? "?2" : "");
+}
+wwBg(); wwPics();
+// ================================================================== Share card: one banner's pulls, or a single one, as a picture
+// Everything down to "This app's part" is shared: the Gacha Hub's trackers use a copy of it (its tools/make-css.js copies it), so it
+// only uses what both have: $, esc, fmt, dropdown, modalOpen and modalClose. An app sets SHARE.get(who), which gives
+// a banner's card, and SHARE.one(row), which gives a single pull's.
+const SHARE = { get: null, one: null, row: null, say: () => { }, name: { get: () => "", set: () => { } }, C: null, pick: "", seq: 0, best: "" };
+const SC_ST = "\u2605", SC_W = 1600, SC_H = 900, SC_SURE = "#6fb7ea";   // SC_SURE: a guaranteed one
+// bg: the background from the top left to the bottom right. line: thin lines and labels. main: the 5-stars. deco: what's drawn behind it all
+const SC_LOOK = {
+  wuwa: { bg: ["#0b0e15", "#141722", "#241c12"], line: "#d3b577", main: "#f2cb6c", glow: "rgba(224,176,92,.30)", glow2: "rgba(70,110,150,.22)", r: 4, star: "\u2726", deco: scWaves },
+  sp: { bg: ["#080a18", "#12142c", "#23213f"], line: "#ecd59c", main: "#f3cc62", glow: "rgba(236,213,156,.26)", glow2: "rgba(74,92,190,.30)", r: 5, star: SC_ST, deco: scNight },
+  zzz: { bg: ["#0b0b0b", "#121212", "#1b1b1b"], line: "#dbff00", main: "#ffb02e", glow: "rgba(219,255,0,.14)", glow2: "rgba(255,255,255,.05)", r: 16, star: "S", deco: scStreet }
+};
+// the line for a banner whose luck can't be worked out: the pities, or how many there are
+const scPity = (L, n, rank, pulls) => L.length > 1 ? { big: "Best pity " + Math.min(...L), small: "Worst pity " + Math.max(...L) } : L.length ? { big: "Pity " + L[0], small: "On your only " + rank + " here" } : n ? { big: `${n} ${rank} in ${fmt(pulls)} pulls`, small: "The history doesn't say at which pity" } : { big: "No " + rank + " yet", small: fmt(pulls) + (pulls === 1 ? " pull" : " pulls") + " so far" };
+function scBox(x, X, Y, w, h, r) { x.beginPath(); x.moveTo(X + r, Y); x.arcTo(X + w, Y, X + w, Y + h, r); x.arcTo(X + w, Y + h, X, Y + h, r); x.arcTo(X, Y + h, X, Y, r); x.arcTo(X, Y, X + w, Y, r); x.closePath(); }
+function scWaves(x, L) {   // sound waves, like the app's own background
+  for (let k = 0; k < 26; k++) {
+    x.beginPath(); for (let i = 0; i <= SC_W; i += 10) { const u = i / SC_W * Math.PI * 2, y = 170 + Math.sin(u + k * .06) * 110 + Math.sin(u * 2 + 1) * 26 + k * (11 + 7 * Math.sin(u + 2)); i ? x.lineTo(i, y) : x.moveTo(i, y); }
+    x.strokeStyle = `rgba(211,190,150,${.03 + .09 * Math.sin(k / 26 * Math.PI)})`; x.lineWidth = 1; x.stroke();
+  }
+  for (let r = 0; r < 12; r++) for (let i = 0; i < 90; i++) { const u = i / 90; x.fillStyle = `rgba(226,204,158,${.05 + .20 * r / 12})`; x.beginPath(); x.arc(i * SC_W / 90 + (r % 2) * 9, 740 + r * 15 + Math.sin(u * 6.28 + r * .33) * 14, .8 + r * .09, 0, 7); x.fill(); }
+}
+function scNight(x, L) {   // stars and a dial of thin gold rings
+  let s = 7; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647;
+  for (let i = 0; i < 150; i++) { x.fillStyle = `rgba(244,232,200,${.12 + rnd() * .5})`; x.beginPath(); x.arc(rnd() * SC_W, rnd() * SC_H * .8, .6 + rnd() * 1.5, 0, 7); x.fill(); }
+  x.lineWidth = 1; [250, 262, 330, 420, 428, 520].forEach((r, i) => { x.strokeStyle = `rgba(236,213,156,${i % 2 ? .10 : .18})`; x.beginPath(); x.arc(1250, 430, r, 0, 7); x.stroke(); });
+  for (let i = 0; i < 72; i++) { const a = i / 72 * Math.PI * 2, r = i % 6 ? 338 : 350; x.strokeStyle = "rgba(236,213,156,.2)"; x.beginPath(); x.moveTo(1250 + Math.cos(a) * 330, 430 + Math.sin(a) * 330); x.lineTo(1250 + Math.cos(a) * r, 430 + Math.sin(a) * r); x.stroke(); }
+}
+function scStreet(x, L) {   // a pin-striped wedge, a lime slash and a screen of dots
+  x.save(); x.beginPath(); x.moveTo(1190, 0); x.lineTo(1600, 0); x.lineTo(1600, 900); x.lineTo(1010, 900); x.closePath(); x.clip(); x.fillStyle = "#191919"; x.fillRect(800, 0, 800, 900); x.strokeStyle = "#232323"; x.lineWidth = 3; for (let i = -900; i < 1700; i += 9) { x.beginPath(); x.moveTo(800 + i, 900); x.lineTo(800 + i + 520, 0); x.stroke(); }
+  for (let r = 0; r < 26; r++) for (let c = 0; c < 44; c++) { x.fillStyle = "rgba(219,255,0,.16)"; x.beginPath(); x.arc(900 + c * 16 + (r % 2) * 8, 890 - r * 14, 5 * (1 - r / 26), 0, 7); x.fill(); } x.restore();
+  x.fillStyle = L.line; x.beginPath(); x.moveTo(1184, 0); x.lineTo(1196, 0); x.lineTo(1016, 900); x.lineTo(1004, 900); x.closePath(); x.fill();
+}
+// which sides a picture was cut off at (left, right, top, bottom), so they can fade out instead of ending in a straight line
+function scCut(im) {
+  try {
+    const n = 64, c = document.createElement("canvas"), q = c.getContext("2d"); c.width = c.height = n; q.drawImage(im, 0, 0, n, n); const d = q.getImageData(0, 0, n, n).data, on = f => { let k = 0; for (let i = 0; i < n; i++) if (d[f(i) * 4 + 3] > 120) k++; return k > n * .08; };
+    const s = [on(i => i * n), on(i => i * n + n - 1), on(i => i), on(i => (n - 1) * n + i)]; return s.filter(Boolean).length > 2 ? [] : s;   // on nearly every side: a round picture that fills its square, not a cut one
+  } catch (e) { return []; }
+}
+// what both cards start with: the background, who's on it and the game's name. It gives back the tools the rest is drawn with
+function scStart(cv, C) {
+  const x = cv.getContext("2d"), L = SC_LOOK[C.look], H = C.head, F = C.body, wh = a => `rgba(255,255,255,${a})`, P = 64, f = (w, s, fam) => { x.font = `${w} ${s}px ${fam || F}`; };
+  const cut = (s, w) => { s = String(s); if (x.measureText(s).width <= w) return s; while (s.length > 1 && x.measureText(s + "\u2026").width > w) s = s.slice(0, -1); return s.trimEnd() + "\u2026"; };
+  const fit = (s, w, max, min, wt, fam) => { let z = max; do f(wt, z, fam); while (x.measureText(s).width > w && (z -= 2) >= min); return cut(s, w); }, sp = v => { x.letterSpacing = v + "px"; };
+  cv.width = SC_W; cv.height = SC_H; x.textBaseline = "alphabetic"; x.textAlign = "left";
+  const g = x.createLinearGradient(0, 0, SC_W, SC_H); L.bg.forEach((c, i) => g.addColorStop(i / 2, c)); x.fillStyle = g; x.fillRect(0, 0, SC_W, SC_H);
+  const glow = (X, Y, r, c) => { const q = x.createRadialGradient(X, Y, 0, X, Y, r); q.addColorStop(0, c); q.addColorStop(1, "rgba(0,0,0,0)"); x.fillStyle = q; x.fillRect(0, 0, SC_W, SC_H); };
+  glow(1280, 380, 620, L.glow); glow(100, 860, 640, L.glow2); L.deco(x, L);
+  // the picture on the right, faded into the background at its left and bottom. A single pull's fills the whole side
+  const h = C.hero, one = !!C.one; if (h && h.img) {
+    const a = document.createElement("canvas"), q = a.getContext("2d"), W = one ? 860 : 680, HH = one ? SC_H : 820, box = one ? 560 : 460, im = h.img;
+    const k = h.item ? Math.min(box / im.width, box / im.height) : one ? Math.max((h.wide ? 0 : 720) / im.width, (h.wide ? 900 : 860) / im.height) : Math.max((h.wide ? 860 : h.solid ? 680 : 560) / im.width, (h.wide ? 0 : 800) / im.height), iw = im.width * k, ih = im.height * k;
+    a.width = W; a.height = HH; q.imageSmoothingQuality = "high"; q.drawImage(im, (W - iw) / 2, h.item ? (one ? (HH - ih) / 2 : 140) : h.wide ? (one ? 0 : 300 - ih * h.face) : Math.min(0, (one ? 300 : 250) - ih * h.face), iw, ih); q.globalCompositeOperation = "destination-in";
+    const fade = (x0, y0, x1, y1, o0, o1) => { const m = q.createLinearGradient(x0, y0, x1, y1); m.addColorStop(0, `rgba(0,0,0,${o0})`); m.addColorStop(1, `rgba(0,0,0,${o1})`); q.fillStyle = m; q.fillRect(0, 0, W, HH); };
+    if (h.item) { const l = (W - iw) / 2, t = one ? (HH - ih) / 2 : 140, c = scCut(im), e = box * .2; if (c[0]) fade(l, 0, l + e, 0, 0, 1); if (c[1]) fade(l + iw, 0, l + iw - e, 0, 0, 1); if (c[2]) fade(0, t, 0, t + e, 0, 1); if (c[3]) fade(0, t + ih, 0, t + ih - e, 0, 1); }
+    else { const l = Math.max(0, (W - iw) / 2), e = one && h.wide ? 420 : h.solid ? 190 : h.wide ? 230 : 60; fade(l, 0, l + e, 0, 0, 1); if (!one || l) fade(W - l, 0, W - l - e, 0, 0, 1); if (one && !h.wide) fade(20, 0, 190, 0, 0, 1); if (one) fade(0, HH - 260, 0, HH, 1, h.wide ? .35 : 0); else fade(0, HH - 330, 0, HH - 20, 1, 0); }
+    x.drawImage(a, SC_W - W - (one ? 0 : 10), 0);
+  }
+  // the game
+  let X = P; if (C.icon) { x.save(); scBox(x, P, 52, 44, 44, 10); x.clip(); x.drawImage(C.icon, P, 52, 44, 44); x.restore(); X += 60; }
+  f(700, 21); sp(3); x.fillStyle = L.line; x.fillText(C.game.toUpperCase(), X, 82); sp(0);
+  const tile = (X, Y, w, h) => { scBox(x, X, Y, w, h, L.r); x.fillStyle = "rgba(10,11,18,.5)"; x.fill(); x.fillStyle = wh(.045); x.fill(); x.strokeStyle = wh(.11); x.lineWidth = 1; x.stroke(); };
+  return { x, L, H, P, wh, f, cut, fit, sp, tile };
+}
+// the frame, and the last line
+function scEnd({ x, L, P, wh, f }, C) {
+  x.strokeStyle = L.line; x.globalAlpha = .55; x.lineWidth = 2; const o = 22, z = 38; [[o, o, 1, 1], [SC_W - o, o, -1, 1], [o, SC_H - o, 1, -1], [SC_W - o, SC_H - o, -1, -1]].forEach(([X, Y, a, b]) => { x.beginPath(); x.moveTo(X, Y + z * b); x.lineTo(X, Y); x.lineTo(X + z * a, Y); x.stroke(); }); x.globalAlpha = 1;
+  x.shadowColor = "rgba(6,6,14,.9)"; x.shadowBlur = C.one ? 12 : 0; f(700, 19); x.fillStyle = wh(C.one ? .85 : .7); x.textAlign = "right"; x.fillText(C.app, SC_W - P, SC_H - 52); const aw = x.measureText(C.app).width; if (C.date) { f(500, 19); x.fillStyle = wh(.5); x.fillText(C.date + "  \u00b7  ", SC_W - P - aw, SC_H - 52); } x.textAlign = "left"; x.shadowBlur = 0; x.shadowColor = "transparent";
+}
+// a banner. five: { n, img, crop: [x%, y%] | null, pity, tier: "good" | "mid" | "bad", st: "won" | "lost" | "guar" | "" }, newest first
+function scDraw(cv, C) {
+  if (C.one) return scDrawOne(cv, C);
+  const K0 = scStart(cv, C), { x, L, H, P, wh, f, cut, fit, sp, tile } = K0, LW = 900, h = C.hero;
+  // the banner and whose pulls they are
+  x.fillStyle = "#fff"; x.fillText(fit(C.title, LW, 60, 38, 700, H), P - 2, 170);
+  if (C.name) { f(500, 25); x.fillStyle = wh(.62); x.fillText("Pulls by ", P, 214); const w = x.measureText("Pulls by ").width; f(700, 25); x.fillStyle = "#fff"; x.fillText(cut(C.name, LW - w), P + w, 214); }
+  // four numbers
+  const top = C.name ? 250 : 220;
+  C.stats.forEach(([v, l, c], i) => { const w = (LW - 48) / 4, X = P + i * (w + 16); tile(X, top, w, 122); x.fillStyle = c ? L.main : "#fff"; x.fillText(fit(v, w - 40, 50, 28, 700, H), X + 20, top + 64); f(600, 19); x.fillStyle = wh(.66); x.fillText(cut(l, w - 34), X + 20, top + 98); });
+  // luck
+  const ly = top + 138, K = C.luck; tile(P, ly, LW, 124);
+  if (K && K.pct != null) {
+    const v = Math.round(K.pct * 100), bx = P + 440, bw = LW - 470, by = ly + 50, b = x.createLinearGradient(bx, 0, bx + bw, 0); [["#c8503c", 0], ["#c79a1c", .5], ["#3fae6a", 1]].forEach(([c, o]) => b.addColorStop(o, c));
+    x.fillStyle = "#fff"; x.fillText(fit(`Luckier than ${v}%`, 390, 38, 26, 700, H), P + 20, ly + 56); f(500, 19); x.fillStyle = wh(.66); x.fillText(cut(`of players after ${C.pulls}`, 400), P + 20, ly + 92);
+    scBox(x, bx, by, bw, 12, 6); x.fillStyle = b; x.fill(); const mx = bx + 12 + (bw - 24) * K.pct; x.beginPath(); x.arc(mx, by + 6, 14, 0, 7); x.fillStyle = "#0c0d14"; x.fill(); x.beginPath(); x.arc(mx, by + 6, 10, 0, 7); x.fillStyle = "#fff"; x.fill();
+    f(600, 17); x.fillStyle = wh(.6); x.fillText("Cursed", bx, by + 42); x.textAlign = "center"; x.fillText("Average", bx + bw / 2, by + 42); x.textAlign = "right"; x.fillText("Blessed", bx + bw, by + 42); x.textAlign = "left";
+  } else { x.fillStyle = "#fff"; x.fillText(fit(K ? K.big : "", LW - 40, 38, 26, 700, H), P + 20, ly + 56); f(500, 19); x.fillStyle = wh(.66); x.fillText(cut(K ? K.small : "", LW - 40), P + 20, ly + 92); }
+  // every 5-star, newest first: as big as they fit
+  const N = C.five.length, S = [[148, 5, 1], [112, 7, 1], [78, 9, 2], [54, 13, 3]].find(s => N <= s[1] * s[2]) || [54, 13, 3], max = S[1] * S[2], A = C.five.slice(0, max), hy = ly + 172, gap = (LW - S[0]) / (S[1] - 1), rowH = S[0] + (S[2] === 3 ? 20 : 26), wonLost = A.some(r => r.st === "won") || A.some(r => r.st === "lost");
+  f(700, 23, H); x.fillStyle = "#fff"; x.fillText(!N ? (C.luck && C.luck.pct != null ? `No ${C.rank} yet` : "") : N > max ? `Latest ${max} of ${N} ${C.rank}s` : `${C.rank} pulls`, P, hy);
+  if (wonLost) { f(600, 17); let R = P + LW; [["Guaranteed", SC_SURE, "guar"], ["Lost " + C.half, wh(.38), "lost"], ["Won " + C.half, L.main, "won"]].filter(l => A.some(r => r.st === l[2])).forEach(([t, c]) => { const w = x.measureText(t).width; x.fillStyle = wh(.66); x.fillText(t, R - w, hy - 1); x.beginPath(); x.arc(R - w - 15, hy - 7, 6, 0, 7); x.lineWidth = 3; x.strokeStyle = c; x.stroke(); R -= w + 46; }); }
+  A.forEach((r, i) => {
+    const s = S[0], X = P + i % S[1] * gap, Y = hy + 20 + Math.floor(i / S[1]) * rowH, cx = X + s / 2, cy = Y + s / 2;
+    x.save(); x.beginPath(); x.arc(cx, cy, s / 2, 0, 7); x.fillStyle = "#262838"; x.fill(); x.clip(); x.imageSmoothingQuality = "high";
+    if (r.img && r.crop) { const d = r.img.width / 4; x.drawImage(r.img, r.img.width * r.crop[0] / 100 - d / 2, r.img.height * r.crop[1] / 100 - d / 2, d, d, X, Y, s, s); }
+    else if (r.img) { const k = (r.item ? Math.min : Math.max)(s / r.img.width, s / r.img.height) * (r.item ? .86 : 1), w = r.img.width * k, h = r.img.height * k; x.drawImage(r.img, cx - w / 2, r.item ? cy - h / 2 : Y, w, h); }
+    else { f(700, s * .36, H); x.fillStyle = wh(.75); x.textAlign = "center"; x.fillText(r.n.replace(/^The /, "").slice(0, 1), cx, cy + s * .13); x.textAlign = "left"; }
+    x.restore(); if (s > 100) { f(600, 18); x.fillStyle = wh(.82); x.textAlign = "center"; x.fillText(cut(r.n, gap - 14), Math.max(cx, P + x.measureText(cut(r.n, gap - 14)).width / 2), Y + s + 34); x.textAlign = "left"; }
+    x.lineWidth = s > 60 ? 4 : 3; x.strokeStyle = r.st === "lost" ? "#8b8d99" : r.st === "guar" ? SC_SURE : L.main; x.beginPath(); x.arc(cx, cy, s / 2 - 1, 0, 7); x.stroke();
+    if (r.pity == null) return; const t = String(r.pity), z = s > 90 ? 21 : s > 60 ? 18 : 15; f(700, z); const w = x.measureText(t).width + z * .9, bh = z * 1.45, bx = X + s - w + 6, by = Y + s - bh + 7;
+    scBox(x, bx, by, w, bh, bh / 2); x.fillStyle = r.tier === "good" ? "#2f8f56" : r.tier === "mid" ? "#96700c" : "#b8402f"; x.fill(); x.lineWidth = 2; x.strokeStyle = "#0c0d14"; x.stroke(); x.fillStyle = "#fff"; x.fillText(t, bx + z * .45, by + bh / 2 + z * .36);
+  });
+  // who is on it
+  if (h) { x.textAlign = "right"; x.shadowColor = "rgba(6,6,14,.9)"; x.shadowBlur = 16; const R = SC_W - P; f(700, 18); sp(2); x.fillStyle = L.line; x.fillText(h.label.toUpperCase(), R, 690); sp(0); x.fillStyle = "#fff"; x.fillText(fit(h.n, 480, 48, 26, 700, H), R, 742); f(500, 22); x.fillStyle = wh(.78); x.fillText(h.sub, R, 778); x.shadowBlur = 0; x.shadowColor = "transparent"; x.textAlign = "left"; }
+  // nobody yet: how far the next one is
+  else if (C.wait) {
+    const [a, m] = C.wait, X = 1310, Y = 410, r = 150, s = -Math.PI / 2; x.lineCap = "round"; x.lineWidth = 14; x.strokeStyle = wh(.1); x.beginPath(); x.arc(X, Y, r, 0, 7); x.stroke();
+    if (a) { x.strokeStyle = L.main; x.beginPath(); x.arc(X, Y, r, s, s + Math.PI * 2 * Math.min(1, a / m)); x.stroke(); } x.lineCap = "butt"; x.textAlign = "center"; x.fillStyle = "#fff"; f(700, 84, H); x.fillText(String(a), X, Y + 22); f(600, 22); x.fillStyle = wh(.66); x.fillText("of " + m, X, Y + 60);
+    f(700, 34, H); x.fillStyle = "#fff"; x.fillText("Next " + C.rank, X, Y + r + 74); f(500, 21); x.fillStyle = wh(.7); x.fillText(C.wait[2], X, Y + r + 108); x.textAlign = "left";
+  }
+  scEnd(K0, C);
+}
+// a single pull. one: { n, q: 5 | 4, rank: how its rank is written, tag: "Won 50/50" and so on, st, pity, cap, half: the pull by which half of them have come,
+//   soon: the share of pulls of this kind that took longer (0 to 1), of: what those are called, big, side: [line, line] instead of the pity when there's none, facts: [[value, label]] }
+function scDrawOne(cv, C) {
+  const K0 = scStart(cv, C), { x, L, H, P, wh, f, fit, cut, tile } = K0, O = C.one, LW = 740, main = O.q === 5 ? L.main : "#c9a6ff";
+  x.shadowColor = "rgba(6,6,14,.75)"; x.shadowBlur = 14; x.fillStyle = "#fff"; x.fillText(fit(O.n, LW, 92, 46, 700, H), P - 3, 194); x.shadowBlur = 0;
+  f(700, 25); x.fillStyle = main; x.fillText(O.rank, P, 254); let X = P + x.measureText(O.rank).width + 22;
+  if (O.tag) { f(700, 20); const w = x.measureText(O.tag).width + 34, won = O.st === "won"; scBox(x, X, 226, w, 38, Math.min(19, L.r * 2.4)); if (won) { x.fillStyle = main; x.fill(); } else { x.fillStyle = "rgba(10,11,18,.5)"; x.fill(); x.lineWidth = 2; x.strokeStyle = O.st === "guar" ? SC_SURE : wh(.4); x.stroke(); } x.fillStyle = won ? "#14110a" : O.st === "guar" ? "#a9d8f7" : wh(.85); x.fillText(O.tag, X + 17, 252); }
+  // the number it's all about
+  const num = O.pity != null, big = num ? String(O.pity) : O.big; x.fillStyle = main; x.fillText(fit(big, 430, 230, 110, 700, H), P - 6, 484); X = P + x.measureText(big).width + 24;
+  const side = num ? [["Pity", 700, 44, "#fff", H], ["of " + O.cap, 500, 25, wh(.66)]] : [[O.side[0], 700, 44, "#fff", H], [O.side[1], 500, 25, wh(.66)]];
+  if (num && O.soon != null) { const v = Math.round(O.soon * 100), up = v >= 50; side.push([`${up ? "Sooner" : "Later"} than ${Math.min(99, up ? v : 100 - v)}%`, 700, 27, v >= 60 ? "#86dba6" : v > 40 ? "#f0cd74" : "#f5a393"], ["of " + O.of, 500, 21, wh(.66)]); }
+  let Y = side.length > 2 ? 352 : 420; side.forEach(([t, w, z, c, fam], i) => { f(w, z, fam); x.fillStyle = c; x.fillText(cut(t, P + LW - X), X, Y); Y += [38, 46, 30, 0][i]; });
+  // where it is between the first pull and the guarantee
+  let top = 552; if (num) {
+    const at = n => P + 8 + (LW - 16) * (O.cap > 1 ? (n - 1) / (O.cap - 1) : 1), by = 544, px = at(Math.min(O.pity, O.cap));
+    scBox(x, P, by, LW, 16, 8); x.fillStyle = wh(.13); x.fill(); const g = x.createLinearGradient(P, 0, P + LW, 0); g.addColorStop(0, main); g.addColorStop(1, main); x.fillStyle = g; scBox(x, P, by, Math.max(16, px - P + 8), 16, 8); x.fill();
+    f(600, 19); x.fillStyle = wh(.6); x.fillText("1", P + 3, by + 48); x.textAlign = "right"; x.fillText(String(O.cap), P + LW - 3, by + 48); x.textAlign = "center";
+    if (O.half) { const ax = at(O.half); x.fillStyle = "#fff"; scBox(x, ax - 2, by - 8, 4, 32, 2); x.fill(); x.fillStyle = wh(.8); x.fillText("Half come by " + O.half, Math.min(P + LW - 125, ax), by + 48); } x.textAlign = "left";
+    x.beginPath(); x.arc(px, by + 8, 17, 0, 7); x.fillStyle = "#0c0d14"; x.fill(); x.beginPath(); x.arc(px, by + 8, 12, 0, 7); x.fillStyle = "#fff"; x.fill(); top = 634;
+  }
+  O.facts.forEach(([v, l], i) => { const n = O.facts.length, a = n > 3 ? 38 : 0, s = (LW - 16 * (n - 1) - a) / n, w = s + (i ? 0 : a), X = P + i * (s + 16) + (i ? a : 0); tile(X, top, w, 116); x.fillStyle = "#fff"; x.fillText(fit(v, w - 34, 40, 22, 700, H), X + 18, top + 58); f(600, 19); x.fillStyle = wh(.66); x.fillText(cut(l, w - 28), X + 18, top + 92); });
+  // whose it is, and from which banner
+  if (C.name) { f(500, 27); x.fillStyle = wh(.66); x.fillText("Pulled by ", P, 808); const w = x.measureText("Pulled by ").width; f(700, 27); x.fillStyle = "#fff"; x.fillText(cut(C.name, LW - w), P + w, 808); }
+  f(500, 23); x.fillStyle = wh(.66); x.fillText(cut(C.title, LW), P, C.name ? 843 : 838); scEnd(K0, C);
+}
+// the share of 5-stars that took more pulls than k (the same number counts half). rate(k): the chance on the k-th pull since the last one
+function scSoon(rate, cap, k) { let left = 1, at = 0; for (let i = 1; i <= Math.min(k, cap); i++) { at = left * (i >= cap ? 1 : Math.min(1, rate(i))); left -= at; } return left + at / 2; }
+const scHalf = (rate, cap) => { let left = 1, k = 0; while (left > .5) { k++; left *= k >= cap ? 0 : 1 - Math.min(1, rate(k)); } return k; };
+// how many of this one there were by then, over every banner: "1st", "2nd"...
+const scNth = (rows, r) => { const n = rows.filter(y => y.n === r.n && String(y.k)[0] === String(r.k)[0] && (y.t < r.t || y.t === r.t && y.pool === r.pool && y.no <= r.no)).length || 1, e = n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th"; return n + e; };
+const scDay = t => { const d = new Date(String(t).slice(0, 10) + "T12:00"); return isNaN(d) ? String(t) : d.getDate() + " " + d.toLocaleDateString("en-US", { month: "short" }) + " " + d.getFullYear(); };
+
+// who can be on it: everyone from this banner, the luckiest first (a lost one only when there's nothing else). five: newest first
+function scOrder(five) { const by = {}; five.forEach(r => { const o = by[r.n]; if (!o || scRank(r) < scRank(o)) by[r.n] = r; }); return Object.values(by).sort((a, b) => scRank(a) - scRank(b)); }
+const scRank = r => (r.item === 2 ? 5000 : 0) + (r.st === "lost" ? 1000 : 0) + (r.pity == null ? 500 : r.pity);
+const scPeople = five => scOrder(five).map(r => ({ v: r.n, l: r.n }));
+function scHero(five, pick, rank, tags) {   // which row, and the words under the picture
+  const r = scOrder(five).find(x => x.n === pick); if (!r) return null; const P = five.filter(x => x.pity != null && x.st !== "lost").map(x => x.pity);
+  return { r, n: r.n, label: r.pity != null && r.st !== "lost" && five.length > 1 && r.pity === Math.min(...P) ? "Luckiest pull" : rank + " pull", sub: [r.pity != null && "Pity " + r.pity, tags[r.st]].filter(Boolean).join("  \u00b7  ") };
+}
+
+// ---------- its window
+async function scPaint() {
+  const n = ++SHARE.seq, C = await (SHARE.row ? SHARE.one(SHARE.row) : SHARE.get(SHARE.pick)); if (n !== SHARE.seq || !C) return; await Promise.all([700, 500].flatMap(w => [C.head, C.body].map(fm => document.fonts.load(`${w} 30px ${fm}`).catch(() => { })))); if (n !== SHARE.seq) return;
+  C.name = $("scName").value.trim(); SHARE.C = C; scDraw($("scCv"), C); $("scCv").setAttribute("aria-label", C.one ? [C.one.n, C.one.pity != null && "pity " + C.one.pity, C.one.tag, ...C.one.facts.map(s => s[1] + " " + s[0])].filter(Boolean).join(", ") : `${C.title}: ${C.stats.map(s => s[1] + " " + s[0]).join(", ")}`);
+  $("scNote").textContent = C.note || ""; $("scBox").classList.add("ready");
+}
+const scBlob = () => new Promise((ok, no) => { try { $("scCv").toBlob(b => b ? ok(b) : no(new Error("empty")), "image/png"); } catch (e) { no(e); } });
+const scIcon = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const SC_SHARE = scIcon('<circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="m8.4 10.7 7.2-4.3M8.4 13.3l7.2 4.3"/>');
+// people: [{ v, l }] for "Who's on it"; the first one is chosen. row: a single pull, instead of the whole banner
+function shareOpen(sub, people, row) {
+  SHARE.row = row || null; $("scHead").textContent = row ? "Share this pull" : "Share your pulls"; $("scBox").classList.toggle("one", !!row);
+  $("scSub").textContent = sub; $("scName").value = SHARE.name.get(); SHARE.pick = people.length ? people[0].v : ""; $("scWhoF").hidden = people.length < 2; $("scBox").classList.remove("ready"); $("scNote").textContent = "";
+  $("scWho").className = "dd"; if (people.length > 1) dropdown($("scWho"), people, SHARE.pick, v => { SHARE.pick = v; scPaint(); }, { label: "Who's on it" });
+  modalOpen("scModal"); $("scCopy").focus({ preventScroll: true }); return scPaint();
+}
+function shareInit() {
+  $("scModal").innerHTML = `<div class="modal-box sc-win" id="scBox" role="dialog" aria-modal="true" aria-labelledby="scHead"><div class="modal-head"><div class="sc-t"><h2 id="scHead">Share your pulls</h2><small id="scSub"></small></div><button class="modal-x" type="button" data-close aria-label="Close">&times;</button></div>
+    <div class="modal-body"><div class="sc-f"><label class="field"><span>Name on the card</span><input class="inp" id="scName" type="text" maxlength="28" autocomplete="off" spellcheck="false" placeholder="No name"></label><div class="field" id="scWhoF"><span>Who's on it</span><div class="dd" id="scWho"></div></div></div>
+    <div class="sc-pic"><canvas id="scCv" width="${SC_W}" height="${SC_H}" role="img"></canvas></div>
+    <div class="sc-b"><span class="sc-n" id="scNote" role="status"></span><button class="btn-sm" type="button" id="scCopy">${scIcon('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>')}Copy picture</button><button class="btn-pri" type="button" id="scSave">${scIcon('<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>')}Save picture</button></div></div></div>`;
+  let t = 0; $("scName").oninput = () => { SHARE.name.set($("scName").value.trim()); clearTimeout(t); t = setTimeout(() => { if (SHARE.C) { SHARE.C.name = $("scName").value.trim(); scDraw($("scCv"), SHARE.C); } }, 60); };
+  $("scCopy").onclick = async () => { try { await navigator.clipboard.write([new ClipboardItem({ "image/png": scBlob() })]); SHARE.say("Picture copied. Paste it anywhere.", true); } catch (e) { SHARE.say("Your browser didn't allow copying. Save the picture instead.", false); } };
+  $("scSave").onclick = async () => { try { const b = await scBlob(), a = document.createElement("a"), C = SHARE.C; a.href = URL.createObjectURL(b); a.download = `${C.game} - ${C.one ? C.one.n : C.title}.png`.replace(/[^\w .&'-]+/g, ""); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); SHARE.say("Picture saved to your downloads", true); } catch (e) { SHARE.say("Your browser didn't allow saving the picture.", false); } };
+}
+
+// ================================================================== This app's part
+SHARE.say = (msg, ok) => { const s = $("status"); clearTimeout(toastTimer); s.className = "status " + (ok ? "ok" : "err"); $("statusMsg").textContent = msg; stTimed(s, lastStatus, 5000); };
+SHARE.name = { get: () => { const v = store.get("wuwa.shareName"); return v != null ? v : (profCur() || {}).name || ""; }, set: v => store.set("wuwa.shareName", v) };
+const scFive = p => [...p.fives].reverse().map(r => ({ n: r.n, item: r.w || !resPic(r.n) || [2, 4].includes(p.type) ? 1 : 0, pity: p.type === 7 ? null : r.pity, tier: r.pity == null ? "" : { good: "good", mid: "mid", bad: "bad" }[tier(r.pity, 5)], st: r.status || "" }));
+const SC_MISS = "Some pictures aren't ready yet. Run the app once more to get them.", scPic = async s => { const r = await cardImage(s); return r.safe ? r.img : null; };
+// the big picture: splash art for 5-star resonators, else their portrait or the weapon
+const scArt = async (n, item) => { const sp = !item && artsOf(n).sp, img = sp ? await scPic(sp) : null; return img ? { img, item: 0, wide: img.width > img.height, face: (SP_FACE[nameKey(n)] || 38) / 100 } : { img: await scPic(ART[n]) || await scPic(ICONS[n] || resPic(n)), item, face: .16 }; };
+SHARE.get = async pick => {
+  const p = cur(); if (!p) return null; const five = scFive(p), lp = poolLuck(p), free = FREE_POOLS.includes(p.type), pity = pk(p.fives).map(f => f.pity), f50 = p.type === FEATURED_RES, R5 = "5\u2726", h = scHero(five, pick, R5, { won: "Won 50/50", lost: "Lost 50/50", guar: "Guaranteed" });
+  const pic = scPic; let off = false;
+  await Promise.all(five.slice(0, 39).map(async r => { const s = r.item ? ICONS[r.n] || ART[r.n] : ICONS[r.n] || resPic(r.n); r.img = await pic(s); if (s && !r.img) off = true; }));
+  if (h) { Object.assign(h, await scArt(h.n, h.r.item)); if (ART[h.n] && !h.img) off = true; }
+  return { look: "wuwa", game: "Wuthering Waves", app: "WuWa Companion", icon: await loadImage(WW_LOGO), title: p.name, rank: R5, head: getComputedStyle($("ovTitle")).fontFamily, body: CARD_FONT, half: "50/50", five, hero: h, pulls: fmt(p.total) + (p.total === 1 ? " pull" : " pulls"),
+    stats: [[fmt(p.total), p.total === 1 ? "Pull" : "Pulls"], [String(p.fives.length), R5 + " pulled", 1], free ? ["Free", "Your pick"] : [p.avg == null ? "-" : p.avg.toFixed(1), f50 ? "Avg featured pity" : "Avg " + R5 + " pity"], f50 ? [p.won + p.lost ? `${p.won} of ${p.won + p.lost}` : "-", "50/50s won"] : [fmt(p.fours.length), "4\u2726 pulled"]],
+    luck: lp != null ? { pct: lp } : free ? { big: "A 5\u2726 of your choice", small: "Given back by the game" } : scPity(pity, five.length, R5, p.total),
+    wait: poolDone(p) || free ? null : [p.p5, PITY_CAP[p.type] || 80, `Within ${fmt((PITY_CAP[p.type] || 80) - p.p5)} pulls`],
+    date: new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }), note: off ? SC_MISS : "" };
+};
+// a click on someone in Recent Convenes
+SHARE.one = async r => {
+  const five = r.q === 5, free = FREE_POOLS.includes(r.type), pity = free ? null : r.pity, cap = five ? PITY_CAP[r.type] || HARD5 : 10, item = /^Weapon/.test(r.k || "") || !resPic(r.n) ? 1 : 0, known = five && LUCK_POOLS.includes(r.type), h = { n: r.n, ...await scArt(r.n, item) }, no = "#" + fmt(r.no);
+  return { look: "wuwa", game: "Wuthering Waves", app: "WuWa Companion", icon: await loadImage(WW_LOGO), title: r.pool, head: getComputedStyle($("ovTitle")).fontFamily, body: CARD_FONT, hero: h,
+    one: { n: r.n, q: r.q, rank: "\u2726".repeat(r.q), tag: TAG[r.status] || "", st: r.status, pity, cap, half: known ? scHalf(rate5, cap) : 0, soon: known && pity != null ? scSoon(rate5, cap, pity) : null, of: "5\u2726 pulls",
+      big: free ? "Free" : no, side: free ? ["Your pick", "Given back by the game"] : ["Pull", "Pity not known"],
+      facts: [[scDay(r.t), "Pulled on"], pity != null && [no, "Banner pull"], [scNth(allRows, r), "Copy pulled"]].filter(Boolean) },
+    note: h.img ? "" : SC_MISS };
+};
+shareInit();
+$("scModal").addEventListener("click", e => { if (e.target === $("scModal") || e.target.closest("[data-close]")) modalClose("scModal"); });
+$("ovShare").innerHTML = SC_SHARE + "Share"; $("ovShare").onclick = () => { const p = cur(); if (p) shareOpen(p.name, scPeople(scFive(p))); };
+$("recent").addEventListener("click", e => { const c = e.target.closest(".cell"), p = cur(), r = c && p && p.rows[c.dataset.i]; if (r) shareOpen(r.n + " \u00b7 " + r.pool, [], r); });
 </script>
 </body>
 </html>

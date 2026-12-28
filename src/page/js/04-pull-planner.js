@@ -53,7 +53,7 @@ const wantedFives = p => p.type === FEATURED_RES ? p.fives.filter(f => f.status 
 const poolLuck = p => p && LUCK_POOLS.includes(p.type) ? luckPct(p.total, wantedFives(p), p.type !== FEATURED_RES) : null;
 const luckWord = v => v >= .9 ? "Blessed" : v >= .7 ? "Lucky" : v >= .4 ? "Average" : v >= .15 ? "Unlucky" : "Cursed";
 // wGoal: on the resonator banner, how many copies of their signature weapon you also want (0 = none)
-const plan = Object.assign({ b: 1, ast: "", lun: "", tides: "", tidesW: "", daily: "", days: "", goal: 1, wGoal: 0, oscB: {}, subEnd: 0, renew: true, agUse: true }, JSON.parse(store.get("wuwa.plan") || "{}"));
+const plan = Object.assign({ b: 1, ast: "", lun: "", tides: "", tidesW: "", days: "", play: true, goal: 1, wGoal: 0, oscB: {}, subEnd: 0, renew: true, agUse: true }, JSON.parse(store.get("wuwa.plan") || "{}"));
 plan.pity = 0; plan.pityW = 0; plan.guar = false; plan.mine = true;   // pity follows your history until you edit it
 function planFromHistory() {
   const p = pools.find(x => x.type === plan.b), w = pools.find(x => x.type === 2);
@@ -204,6 +204,7 @@ function pullMoment(D) {
 }
 // the most days you can save and still pull before a banner ends (the daily resets before its end)
 const daysBefore = endB => endB ? Math.max(0, Math.floor((srvToMs(endB) - pullMoment(1)) / 864e5) + 1) : -1;
+const DAILY_AST = 60;   // what a day's Activity gives, the same for everyone
 function planCalc() {
   const W = plan.b === 2;
   const live = liveBanners(plan.b), endB = live.length ? live.map(b => b.end).sort()[0] : "";
@@ -217,7 +218,7 @@ function planCalc() {
   const renewals = plan.subEnd && plan.renew && D > subLeft ? Math.ceil((D - subLeft) / 30) : 0;
   const subAst = plan.subEnd ? 90 * (plan.renew ? D : Math.min(D, subLeft)) + 300 * renewals : 0;
   const codeAst = rcUnclaimed();   // codes not redeemed yet
-  const ast = Math.max(0, num(plan.ast)) + Math.max(0, num(plan.lun)) + Math.max(0, num(plan.daily)) * D + subAst + codeAst;
+  const ast = Math.max(0, num(plan.ast)) + Math.max(0, num(plan.lun)) + (plan.play !== false ? DAILY_AST * D : 0) + subAst + codeAst;
   // with a signature weapon too, both kinds of Tides are in the plan (each only for its own banner)
   const tidesR = Math.max(0, Math.floor(num(plan.tides))), tidesW = wGoal ? Math.max(0, Math.floor(num(plan.tidesW))) : 0;
   const fromAst = Math.floor(ast / 160), base = (W ? Math.max(0, Math.floor(num(plan.tidesW))) : tidesR + tidesW) + fromAst;
@@ -272,7 +273,7 @@ function renderPlanner() {
   $("plBanner").querySelectorAll(".pill").forEach(x => x.classList.toggle("on", +x.dataset.b === plan.b));
   $("plGuarF").style.display = W ? "none" : "";
   const setv = (id, v) => { if (document.activeElement !== $(id)) $(id).value = v; };
-  setv("plDaily", plan.daily); setv("plDays", plan.days);
+  setv("plDays", plan.days);
   setv("plPity", plan.pity);
   // "save until the banner ends" shortcut, from the official end date
   const live = liveBanners(plan.b), endB = live.length ? live.map(b => b.end).sort()[0] : "";
@@ -297,6 +298,8 @@ function renderPlanner() {
 
   const { pity, guar, goal, wGoal, D, subLeft, subAst, codeAst, ast, fromAst, fromOsc, fromAg, agUse, agHave, have, rHave, tidesR, tidesW, worst, worstR, worstW, P, chance, chR, chW, avg, need } = planCalc();
   $("plAgUse").setAttribute("aria-checked", String(agUse));
+  $("plPlay").setAttribute("aria-checked", String(plan.play !== false));
+  $("plPlayH").textContent = plan.play === false ? "Dailies not counted" : D ? "+" + fmt(DAILY_AST * D) + " Astrites" : "";
   renderPlHave(W, subLeft, subAst);
   itemIcons($("view-planner").querySelector(".form"));   // the pictures on the form's labels (Astrites, Afterglow Coral)
   const agNow = invAg() || 0;
@@ -346,16 +349,16 @@ function renderPlanner() {
   $("plOut").innerHTML = html;
   playMotion($("plOut"), mP);
 
-  store.set("wuwa.plan", JSON.stringify({ b: plan.b, ast: plan.ast, lun: plan.lun, tides: plan.tides, tidesW: plan.tidesW, daily: plan.daily, days: plan.days, goal: plan.goal, wGoal: plan.wGoal, oscB: plan.oscB, subEnd: plan.subEnd, renew: plan.renew, agUse: plan.agUse }));
+  store.set("wuwa.plan", JSON.stringify({ b: plan.b, ast: plan.ast, lun: plan.lun, tides: plan.tides, tidesW: plan.tidesW, days: plan.days, play: plan.play, goal: plan.goal, wGoal: plan.wGoal, oscB: plan.oscB, subEnd: plan.subEnd, renew: plan.renew, agUse: plan.agUse }));
 }
 $("plBanner").querySelectorAll(".pill").forEach(b => b.onclick = () => { plan.b = +b.dataset.b; planFromHistory(); renderPlanner(); });
 // typing stays instant: the Planner works it out once you pause
 let _plT = 0;
 const planSoon = () => { clearTimeout(_plT); _plT = setTimeout(renderPlanner, 180); };
-[["plDaily", "daily"], ["plDays", "days"]].forEach(([id, k]) =>
-  $(id).addEventListener("input", e => { plan[k] = e.target.value; planSoon(); }));
+$("plDays").addEventListener("input", e => { plan.days = e.target.value; planSoon(); });
 $("plPity").addEventListener("input", e => { plan.pity = e.target.value; plan.mine = false; planSoon(); });
 $("plPityW").addEventListener("input", e => { plan.pityW = e.target.value; plan.mine = false; planSoon(); });
+$("plPlay").onclick = () => { plan.play = plan.play === false; renderPlanner(); };
 $("plAgUse").onclick = () => { plan.agUse = plan.agUse === false; renderPlanner(); };
 // days left -> the end date (at a daily reset), so the count goes down by itself
 function setSubDays(v) {

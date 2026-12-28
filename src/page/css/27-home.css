@@ -10,7 +10,7 @@
   .hm-wal.pulls{border-color:color-mix(in oklab,var(--primary) 45%,transparent)}
   .hm-wal-n{width:8px;height:8px;border-radius:50%;background:var(--mid-t);align-self:center;margin-left:-2px}
   .inv-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
-  .inv-tile{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;background:var(--input);border:1px solid var(--accent);cursor:text;min-width:0;transition:border-color .2s,box-shadow .2s}
+  .inv-tile{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:calc(12px*var(--rk,1));background:var(--input);border:1px solid var(--accent);cursor:text;min-width:0;transition:border-color .2s,box-shadow .2s}
   :root.light .inv-tile{background:var(--bg)}
   .inv-tile:hover{border-color:color-mix(in oklab,var(--primary) 35%,var(--accent))}
   .inv-tile:focus-within{border-color:color-mix(in oklab,var(--primary) 70%,var(--accent));box-shadow:0 0 0 3px color-mix(in oklab,var(--primary) 18%,transparent)}
@@ -56,7 +56,7 @@
   .hm-grid .panel-head,#hmAcct .panel-head{margin-bottom:18px}
   .hm-sec{margin:24px 0 12px;font-size:14px;line-height:20px;font-weight:600;color:var(--fg-75)}
   .hn-list,.td-list{display:grid;gap:8px}
-  .hn-up,.td{display:grid;align-items:center;gap:14px;padding:10px 14px;border-radius:12px;background:var(--input);border:1px solid var(--accent);color:inherit;text-decoration:none;min-width:0;
+  .hn-up,.td{display:grid;align-items:center;gap:14px;padding:10px 14px;border-radius:calc(12px*var(--rk,1));background:var(--input);border:1px solid var(--accent);color:inherit;text-decoration:none;min-width:0;
     transition:border-color .2s,transform .22s var(--ease),background-color .2s}
   :root.light .hn-up,:root.light .td{background:var(--bg)}
   .hn-up{grid-template-columns:auto minmax(0,1fr) auto;background:transparent;border-style:dashed}
@@ -75,26 +75,26 @@
   .hn-pity b{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--five)}
   .hn-pity b small{font-size:12px;font-weight:600;color:var(--fg-50)}
   .hn-pity span{font-size:11px;font-weight:600;color:var(--fg-50)}
-  .hn-chance{display:flex;align-items:center;gap:16px;margin-top:12px;padding:14px 16px;border-radius:12px;background:var(--bg);box-shadow:var(--hl);color:inherit;text-decoration:none;
+  .hn-chance{display:flex;align-items:center;gap:16px;margin-top:12px;padding:14px 16px;border-radius:calc(12px*var(--rk,1));background:var(--bg);box-shadow:var(--hl);color:inherit;text-decoration:none;
     transition:transform .22s var(--ease),box-shadow .22s}
   :root.light .hn-chance{background:color-mix(in oklab,var(--primary) 6%,var(--card));box-shadow:inset 0 0 0 1px var(--accent)}
   .hn-chance:hover{transform:translateY(-2px);box-shadow:var(--hl-lg)}
   .hn-chance .v{font-size:28px;line-height:34px;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
   .hn-chance .td-go{margin-left:auto}
   .hn-sub{margin-top:10px;gap:14px} .hn-sub .hn-cm{flex:1}
-  .hn-subp{display:grid;place-items:center;flex:none;width:52px;height:52px;border-radius:12px;background:color-mix(in oklab,var(--primary) 14%,transparent);color:var(--primary)} .hn-subp img{width:46px;height:46px;object-fit:contain}
+  .hn-subp{display:grid;place-items:center;flex:none;width:52px;height:52px;border-radius:calc(12px*var(--rk,1));background:color-mix(in oklab,var(--primary) 14%,transparent);color:var(--primary)} .hn-subp img{width:46px;height:46px;object-fit:contain}
   .hn-cm .hn-subb{display:block;height:6px;margin-top:6px;border-radius:99px;background:var(--fg-10);overflow:hidden} .hn-subb i{display:block;height:100%;border-radius:99px;background:var(--primary);transition:width .5s var(--ease)}
   .hn-subd{flex:none;display:flex;flex-direction:column;align-items:center;min-width:58px;line-height:1.1} .hn-subd b{font-size:28px;line-height:30px;font-weight:800;font-variant-numeric:tabular-nums} .hn-subd small{font-size:12px;font-weight:600;color:var(--fg-75);white-space:nowrap}
   .hn-sub.low .hn-subd b{color:var(--mid-t)} .hn-sub.low .hn-subb i{background:var(--mid-t)} .hn-sub.low{box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--mid) 45%,transparent)}
-  .hn-none{font-size:13px;line-height:20px;color:var(--fg-75);padding:12px 14px;border-radius:12px;border:1px dashed var(--accent)}
+  .hn-none{font-size:13px;line-height:20px;color:var(--fg-75);padding:12px 14px;border-radius:calc(12px*var(--rk,1));border:1px dashed var(--accent)}
   .td{grid-template-columns:36px minmax(0,1fr) auto;gap:12px}
-  .td-ic{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;overflow:hidden;color:var(--primary);background:color-mix(in oklab,var(--primary) 15%,transparent)}
+  .td-ic{width:36px;height:36px;border-radius:calc(10px*var(--rk,1));display:grid;place-items:center;overflow:hidden;color:var(--primary);background:color-mix(in oklab,var(--primary) 15%,transparent)}
   .td-ic.pic{border-radius:50%;background:var(--card);border:2px solid var(--accent)}
   .td-ic img{width:100%;height:100%;object-fit:cover;display:block}
   .td-ic.it-pic{padding:5px} .td-ic.it-pic img{object-fit:contain;filter:drop-shadow(0 1px 1px rgba(0,0,0,.35))}
   .td-go{display:grid;place-items:center;color:var(--fg-50);transition:transform .2s,color .2s}
   .td:hover .td-go,.hn-chance:hover .td-go{color:var(--primary);transform:translateX(2px)}
-  .td-done{display:flex;align-items:center;gap:10px;padding:16px;border-radius:12px;font-weight:600;color:var(--good-t);background:color-mix(in oklab,var(--good) 12%,transparent)}
+  .td-done{display:flex;align-items:center;gap:10px;padding:16px;border-radius:calc(12px*var(--rk,1));font-weight:600;color:var(--good-t);background:color-mix(in oklab,var(--good) 12%,transparent)}
   .td-done svg{width:18px;height:18px}
   .hm-tiles{margin-bottom:0}
   .hm-tiles a.tile{color:inherit;text-decoration:none;cursor:pointer}
@@ -120,12 +120,12 @@
   :root.light #pageBg .gl::after{content:"";position:absolute;inset:0;background:color-mix(in srgb,var(--bg) 45%,transparent)}
   /* Settings > Background: a small picture of each look */
   .st-bgs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px}
-  .st-bgo{position:relative;display:flex;flex-direction:column;gap:9px;padding:7px 7px 10px;border-radius:11px;border:1px solid var(--accent);background:color-mix(in oklab,var(--card) 70%,transparent);
+  .st-bgo{position:relative;display:flex;flex-direction:column;gap:9px;padding:7px 7px 10px;border-radius:calc(11px*var(--rk,1));border:1px solid var(--accent);background:color-mix(in oklab,var(--card) 70%,transparent);
           color:var(--fg-75);font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:border-color .2s,background .2s,color .2s,box-shadow .2s,transform .2s var(--ease)}
   .st-bgo:hover{color:var(--fg);transform:translateY(-1px)}
   .st-bgo.on{color:var(--fg);border-color:var(--primary);background:color-mix(in oklab,var(--primary) 10%,transparent);box-shadow:inset 0 0 0 1px var(--primary),0 0 14.5px color-mix(in oklab,var(--primary) 22%,transparent)}
   .st-bgo.on .st-tick{opacity:1;transform:none}
-  .st-bgp{position:relative;display:block;aspect-ratio:16/9;border-radius:7px;overflow:hidden;background:var(--bg);box-shadow:inset 0 0 0 1px var(--fg-10)}
+  .st-bgp{position:relative;display:block;aspect-ratio:16/9;border-radius:calc(7px*var(--rk,1));overflow:hidden;background:var(--bg);box-shadow:inset 0 0 0 1px var(--fg-10)}
   .st-bgp i{position:absolute;inset:0} .st-bgp .bl img{position:absolute;inset:-12%;width:124%;height:124%;max-width:none;object-fit:cover;object-position:50% 34%;filter:blur(7px) saturate(1.45)}
   .st-bgp .bl::after{content:"";position:absolute;inset:0;background:color-mix(in srgb,var(--bg) 40%,transparent)}
   :root.light .st-bgp :is(.bl,.gl)::after{content:"";position:absolute;inset:0;background:color-mix(in srgb,var(--bg) 50%,transparent)}
@@ -142,7 +142,7 @@
   .hm-wel h2{margin:0 44px 18px 0;font-size:20px;line-height:28px;font-weight:700}
   .hm-x{position:absolute;top:18px;right:18px}
   .hm-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(164px,1fr));gap:12px}
-  .hm-step{display:flex;flex-direction:column;gap:8px;padding:14px;border-radius:12px;background:var(--bg);box-shadow:var(--hl);transition:box-shadow .25s}
+  .hm-step{display:flex;flex-direction:column;gap:8px;padding:14px;border-radius:calc(12px*var(--rk,1));background:var(--bg);box-shadow:var(--hl);transition:box-shadow .25s}
   :root.light .hm-step{background:var(--card);box-shadow:inset 0 0 0 1px var(--accent)}
   .hm-step b{font-size:14px;line-height:20px}
   .hm-step p{margin:0;font-size:12.5px;line-height:18px;color:var(--fg-75)}

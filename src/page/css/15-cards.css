@@ -28,12 +28,11 @@
   .meter:last-child{margin-bottom:0}
   .meter .top{display:flex;justify-content:space-between;font-size:14px;line-height:20px}
   .meter .top b{font-weight:500;font-variant-numeric:tabular-nums}
-  .meter[data-tip]{cursor:help;margin:-6px -8px 6px;padding:6px 8px;border-radius:9px;outline:none;transition:background .15s}
+  .meter[data-tip]{cursor:help;margin:-6px -8px 6px;padding:6px 8px;border-radius:calc(9px*var(--rk,1));outline:none;transition:background .15s}
   .meter[data-tip]:last-child{margin-bottom:-6px}
   .meter[data-tip]:hover,.meter[data-tip]:focus-visible{background:var(--accent)}
-  .meter[data-tip] .top span{text-decoration:underline dotted color-mix(in oklab,var(--fg) 30%,transparent);text-underline-offset:3px}
-  .track{height:4px;background:var(--accent);border-radius:12px;overflow:hidden}
-  .track i{display:block;height:100%;border-radius:12px;background:var(--five);transition:width .7s var(--ease)}
+  .track{height:4px;background:var(--accent);border-radius:calc(12px*var(--rk,1));overflow:hidden}
+  .track i{display:block;height:100%;border-radius:calc(12px*var(--rk,1));background:var(--five);transition:width .7s var(--ease)}
   .meter.p .track i{background:var(--four)}
   .meter .cap{font-size:12px;line-height:16px;font-weight:600;color:var(--five)}
   .meter.p .cap{color:var(--four)}

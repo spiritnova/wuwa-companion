@@ -1,0 +1,10 @@
+  /* ================= Share card: its button and window */
+  .sc-win{width:min(940px,100%)} .sc-win .modal-head{margin-bottom:18px}
+  .sc-t{display:flex;flex-direction:column;min-width:0} .sc-t small{margin-top:2px;font-size:13px;font-weight:500;color:var(--fg-50)}
+  .sc-f{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px} .sc-f .field:only-child,.sc-f .field[hidden]{display:none} .sc-f .dd,.sc-f .dd-btn{width:100%} .sc-f :is(.inp,.dd-btn){height:40px;font-size:14px}
+  .sc-win.one .sc-f{grid-template-columns:1fr}
+  .sc-pic{border-radius:calc(8px*var(--rk,1));overflow:hidden;background:#0c0d14;aspect-ratio:16/9;box-shadow:0 0 0 1px var(--accent)} .sc-pic canvas{display:block;width:100%;height:auto;opacity:0;transition:opacity .3s} .sc-win.ready .sc-pic canvas{opacity:1}
+  .sc-b{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:16px} .sc-b button{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:40px;padding:0 18px;font-size:14px} .sc-b svg{width:16px;height:16px;flex:none} .sc-n{margin-right:auto;font-size:13px;line-height:18px;color:var(--fg-75)}
+  .panel-head:has(> .btn-share){flex-wrap:nowrap} .btn-share{flex:none;display:inline-flex;align-items:center;gap:7px} .btn-share svg{width:14px;height:14px;flex:none}
+  @media (max-width:640px){.sc-f{grid-template-columns:1fr;gap:12px} .sc-b{flex-wrap:wrap} .sc-n{width:100%} .sc-b button{flex:1;padding:0 10px}}
+  body:has(#scModal:not([hidden])) #status{z-index:90;top:12px}   /* "Picture copied" shows above the window */
