@@ -236,6 +236,9 @@ function nextNewRes() {
   return { names: uniqNames(S.flatMap(x => x.res)), at: d.filter(Boolean).sort()[0] || "",
     when: S.length > 1 ? S.map((x, i) => nameList(x.res) + " " + (d[i] ? (x.exp && x.phase > 1 ? "around " : "from ") + upDay(d[i]) : "later")).join(", ") : "" };
 }
+// what's expected of a new resonator until the build guide has them: key -> [what they do, who they're expected to play with].
+// Written by hand from pre-release guides that agree with each other, and only used while they're still coming
+const COMING = { lucielle: ["a healer who buffs the whole team", ["Aemeath", "Anna"]] };
 // how much an upgrade for this role moves your damage: a main DPS fully, a sub-DPS about 3/4, a support about half
 const ROLE_W = r => /sub/i.test(r) ? .75 : /support|heal/i.test(r) ? .5 : /dps/i.test(r) ? 1 : .8;
 // worked out again only when what it reads changes (it checks every limited resonator you are missing for reruns)
@@ -295,9 +298,10 @@ function pullAdvice0() {
     return { name, k, sc, why, have: n ? n - 1 : -1, doneC };
   };
   const ownedW = items.filter(x => x.weapon && x.count > 0).map(x => nameKey(x.name));
-  const wpn = name => {
+  // soon: a resonator you're told to pull but don't have yet, so their weapon counts too
+  const wpn = (name, soon) => {
     const k = nameKey(name), why = [], hits = [];
-    [...own.values()].forEach(x => {
+    [...own.values(), ...(soon ? [{ k: soon.k, name: soon.name }] : [])].forEach(x => {
       const G = g8Build(x.name); if (!G) return;
       const rank = [ownWeapon(x.name), ...G.wpn].filter(Boolean).map(nameKey).filter((v, i, a) => a.indexOf(v) === i);
       const r = rank.indexOf(k); if (r < 0 || r > 3) return;
@@ -315,15 +319,19 @@ function pullAdvice0() {
       why.push(`${h.r === 0 ? "The top pick" : "The #" + (h.r + 1) + " pick"} for ${esc(h.x.name)}${h.role ? " (" + esc(h.role) + ")" : ""}: ${bn ? `your best for them now is ${esc(bn)}, the #${h.ob + 1}` : "you own none of their recommended weapons"}${h.busy.length ? ` (${esc(h.busy[0][0])} is on ${esc(h.busy[0][1])})` : ""}`);
       if (/support|heal/i.test(h.role) && h.ob >= 0 && h.ob <= 2) why.push(`A support's weapon mostly adds a little to the team, and ${esc(bn)} already does the job`); });
     if (hits.length > 2) why.push(`Also good for ${hits.slice(2, 5).map(h => esc(h.x.name)).join(", ")}`);
-    if (!hits.length) why.push("None of your resonators needs it: they already have a weapon at least as good, or don't use it");
-    const have = ownedW.includes(k); if (have) why.push("You already own it: another copy only raises its Rank");
-    return { name, k, sc: hits.reduce((a, h, i) => a + h.v * (i ? .35 : 1), 0) * (have ? .3 : 1), why, who: uniqNames(hits.map(h => h.x.name)) };
+    const have = ownedW.includes(k), on = have ? wUsers(k, "")[0] || "" : "";
+    if (!hits.length && on) why.push(`${esc(on)} already has it: another copy only raises its Rank`);
+    else {
+      if (!hits.length) why.push("None of your resonators needs it: they already have a weapon at least as good, or don't use it");
+      if (have) why.push("You already own it: another copy only raises its Rank");
+    }
+    return { name, k, sigOf: (((DATA && DATA.wstats) || {})[name] || {}).r || "", haveW: have, on, first: soon && hits.length && hits[0].x.k === soon.k ? soon.name : "", sc: hits.reduce((a, h, i) => a + h.v * (i ? .35 : 1), 0) * (have ? .3 : 1), why, who: uniqNames(hits.map(h => h.x.name)) };
   };
   const live = t => uniqNames(liveBanners(t).flatMap(b => arr(b.five)));
   const now = srvNow().slice(0, 16), up = arr(DATA && DATA.official && DATA.official.banners).filter(b => String(b.start).slice(0, 16) > now && b.item === "resonator" && b.kind === "featured");
   const out = [], p1 = pools.find(p => p.type === FEATURED_RES);
   const upW = arr(DATA && DATA.official && DATA.official.banners).filter(b => String(b.start).slice(0, 16) > now && b.item === "weapon" && b.kind === "featured");
-  const soonAll = [...uniqNames(up.flatMap(b => arr(b.five))).map(res), ...uniqNames(upW.flatMap(b => arr(b.five))).map(wpn)].sort((a, b) => b.sc - a.sc);
+  const soonAll = [...uniqNames(up.flatMap(b => arr(b.five))).map(res), ...uniqNames(upW.flatMap(b => arr(b.five))).map(n => wpn(n))].sort((a, b) => b.sc - a.sc);
   const day = at => at ? " (from " + fmtSrv(at).replace(/, .*/, "") + ")" : "";
   const saveFor = x => { const soon = soonAll[0];
     if (soon && soon.sc > x.sc * 1.3 && soon.sc > .3) { const b = [...up, ...upW].find(y => arr(y.five).includes(soon.name)); x.save = { text: `${esc(soon.name)}${day(b && b.start)}: they'd do more for your teams`, names: [soon.name], at: b && b.start, sub: "they'd do more for your teams" }; } };
@@ -339,30 +347,56 @@ function pullAdvice0() {
     if (nn) Object.assign(o, { names: nn.names, at: nn.at, split: nn.when, isNew: 1, rerun: !W && rerun ? { name: rerun.name, why: rerunWhy(rerun) } : null });
     else if (!W && rerun) Object.assign(o, { names: [rerun.name], sub: "when they're back: " + rerunWhy(rerun) });
     return o; };
+  const nx = nextNewRes(), nxIn = nx && nx.at ? (Date.parse(nx.at.slice(0, 10)) - Date.parse(srvNow().slice(0, 10))) / 864e5 : NaN;
+  const fresh = nxIn >= 0 && nxIn <= 42 && !nx.names.some(n => own.has(nameKey(n))) ? nx : null;
   const R = live(FEATURED_RES).map(res).sort((a, b) => b.sc - a.sc);
   if (R.length) {
     const best = R[0];
     if (p1 && p1.guaranteed) best.why.unshift(`Your next 5${STAR} on this banner is guaranteed to be the featured one`);
     saveFor(best);
+    // someone new within six weeks beats another copy of someone you have, unless that copy is a great pull
+    if (!best.save && fresh && best.have >= 0 && best.sc < .85) {
+      const c = COMING[nameKey(fresh.names[0])], w = c ? c[1].filter(n => own.has(nameKey(n))) : [];
+      best.save = Object.assign(saveInfo(false), { rerun: null, pros: [`Someone new does more for you than another copy of ${esc(best.name)}`,
+        c ? `<span class="pn-node" data-tip="From guides written before their release: it can still change.">Expected</span> to be ${c[0]}${w.length ? `, in a team with ${esc(nameList(w))}` : ""}` : ""].filter(Boolean) });
+    }
     // a copy whose next node the guide rates 2 stars or less, or anything that does little for you: save instead
     const lowGain = best.have >= 0 && best.gain != null && best.gain < .1, lowRate = best.have >= 0 && best.rate && best.rate[0] <= 2 && best.gain == null;
     if (!best.save && (lowGain || lowRate || best.sc < .45))
       best.save = Object.assign(saveInfo(false), { why: lowGain ? `S${best.have + 1} only does ${gainTxt(best.gain).replace(/^[+]/, "")} more damage` : lowRate ? `S${best.have + 1} is only rated ${best.rate[0]}/5` : "" });
     out.push(Object.assign(best, { ban: "Featured Resonator Convene", tide: "Radiant Tides", also: R.slice(1) }));
   }
-  const Wl = live(2).map(wpn).sort((a, b) => b.sc - a.sc);
-  if (Wl.length) { saveFor(Wl[0]); if (!Wl[0].save && Wl[0].sc < .45) Wl[0].save = saveInfo(true); out.push(Object.assign(Wl[0], { ban: "Featured Weapon Convene", tide: "Forging Tides", W: true, also: Wl.slice(1) })); }
+  // both banners cost the same Astrites, so the two cards follow one plan. Someone worth pulling now: the weapon card is about
+  // their weapon, never about saving for somebody else. Nobody: both save for the same resonator
+  const best = R[0], go = best && !best.save ? best : null, sig = go ? nameKey(ownWeapon(go.name) || "") : "";
+  const Wl = live(2).map(n => wpn(n, go && go.have < 0 ? go : null)).sort((a, b) => b.sc - a.sc || (b.k === sig) - (a.k === sig));
+  if (Wl.length) {
+    const w = Wl[0], ft = Math.max(0, Math.floor(num(plan.tidesW) || 0));
+    if (go) {
+      if (w.sc < .45) w.why = [...w.why.slice(0, 2), `Your Astrites do more on ${esc(go.name)}${ft ? `. Keep your ${fmt(ft)} Forging Tide${ft === 1 ? "" : "s"} for a weapon you need` : ""}`];
+      else if (w.first) { w.pick = ["After " + w.first, "v3"]; w.why.unshift(`Get ${esc(w.first)} first: it's for them`); }
+    } else {
+      saveFor(w);
+      if (!w.save && w.sc < (fresh ? .85 : .45)) { const sv = best && best.save;
+        w.save = sv && !sv.isNew && sv.names && KITS[sv.names[0]] ? { text: esc(sv.names[0]) + "'s signature weapon", names: sv.names, at: sv.at, W: true } : saveInfo(true); }
+      if (best && !w.save) {   // the weapon is the one worth it: that's where the Astrites go
+        const low = best.save.why; best.save = null; best.pick = [!low && best.sc >= .2 ? "Second choice" : "Skip", "v4"];
+        best.why = [low, `Your Astrites do more on ${esc(w.name)}`, ...best.why].filter(Boolean);
+      }
+    }
+    out.push(Object.assign(w, { ban: "Featured Weapon Convene", tide: "Forging Tides", W: true, also: Wl.slice(1) }));
+  }
   // one Astrite budget: the featured banners compete, so only the one that does more for you says pull
-  const fe = out.filter(x => !x.std && !x.save).sort((a, b) => b.sc - a.sc);
+  const fe = out.filter(x => !x.std && !x.save && !x.pick).sort((a, b) => b.sc - a.sc);
   if (fe.length === 2 && PULL_V(fe[1].sc)[1] <= "v2") { fe[1].pick = ["Second choice", "v4"]; fe[1].why.unshift(`${esc(fe[0].name)} does more for you with the same Astrites`); }
   // Forging Tides are as hard to get as Astrites: when this weapon isn't worth it, keep them for one that is
   const fw = out.find(x => x.ban === "Featured Weapon Convene"), ftN = Math.max(0, Math.floor(num(plan.tidesW) || 0));
-  if (fw && ftN && !fw.save && (fw.pick || PULL_V(fw.sc)[1] !== "v1" && PULL_V(fw.sc)[1] !== "v2"))
+  if (fw && ftN && !fw.save && fw.pick && !fw.first)
     fw.why.push(`Keep your ${fmt(ftN)} Forging Tide${ftN === 1 ? "" : "s"} for a weapon that matters more, like the signature weapon of the next resonator you pull`);
   // standard: you can't aim, so it's worth what its 5-stars are worth to you on average
   const SR = STANDARD_5.map(res).sort((a, b) => b.sc - a.sc);
   if (SR.length) out.push(Object.assign({}, SR[0], { ban: "Standard Resonator Convene", tide: "Lustrous Tides", sc: SR.reduce((a, r) => a + r.sc, 0) / SR.length, std: true, also: SR.slice(1) }));
-  const SW = STD_W().map(wpn).sort((a, b) => b.sc - a.sc);
+  const SW = STD_W().map(n => wpn(n)).sort((a, b) => b.sc - a.sc);
   if (SW.length) out.push(Object.assign({}, SW[0], { ban: "Standard Weapon Convene", tide: "Lustrous Tides", W: true, sc: SW.reduce((a, r) => a + r.sc, 0) / SW.length, std: true, n: SW.length, also: SW.slice(1) }));
   // Lustrous Tides only go to the standard banners: the one worth more to you gets them
   const st = out.filter(x => x.std).sort((a, b) => b.sc - a.sc);
@@ -375,13 +409,13 @@ const STD_V = sc => sc >= .45 ? ["Great to get", "v1"] : sc >= .2 ? ["Useful", "
 const PULL_V = sc => sc >= .85 ? ["Great pull", "v1"] : sc >= .45 ? ["Good pull", "v2"] : sc >= .2 ? ["Optional", "v3"] : ["Skip", "v4"];
 function homePull() {
   let A = null; try { A = pullAdvice(); } catch (e) { }
-  const help = "Where your pulls do the most for your account right now, banner by banner. A resonator scores for the main DPS whose teams it completes or improves (taking over from a stand-in; variations of one main DPS's team count once), its place on the tier list, and, if you have them, what their next Resonance Chain node does (hover its name): a buff for one element only counts in your teams with a damage dealer of that element, and healing or energy counts for little. A weapon scores when it's a top pick in the build guide of a resonator you own whose best weapon you have is lower down.\n\nWeapons and copies count most for a main DPS, about 3/4 for a sub-DPS and about half for a support, whose top-3 weapon usually already does the job. The featured resonator and weapon banners are paid for with the same Astrites, so only the one that does more for you says pull; the other says Second choice. Forging Tides are treated the same way: when a weapon isn't worth it, keep them for one that is.\n\nAnother copy of a damage dealer is judged by how much more damage it does in a simulation of their rotation on one target (version 3.8 numbers, fixed). Other copies go by the build guide's rating of the node (hover it for why). When what's on isn't worth it (under +10% damage, a node rated 2 stars or less, or little use to your teams), it says Save, and what for: the next new resonator, or a rerun of a limited one you're missing that would make new teams.";
+  const help = "Where your pulls do the most for your account right now, banner by banner. A resonator scores for the main DPS whose teams it completes or improves (taking over from a stand-in; variations of one main DPS's team count once), its place on the tier list, and, if you have them, what their next Resonance Chain node does (hover its name): a buff for one element only counts in your teams with a damage dealer of that element, and healing or energy counts for little. A weapon scores when it's a top pick in the build guide of a resonator you own whose best weapon you have is lower down.\n\nWeapons and copies count most for a main DPS, about 3/4 for a sub-DPS and about half for a support, whose top-3 weapon usually already does the job. The featured resonator and weapon banners are paid for with the same Astrites, so both cards follow one plan: only the one that does more for you says pull, and they only say Save when neither is worth it. Forging Tides are treated the same way: when a weapon isn't worth it, keep them for one that is.\n\nAnother copy of a damage dealer is judged by how much more damage it does in a simulation of their rotation on one target (version 3.8 numbers, fixed). Other copies go by the build guide's rating of the node (hover it for why). When what's on isn't worth it (under +10% damage, a node rated 2 stars or less, or little use to your teams), or someone new comes within six weeks and what's on is only another copy, it says Save, and what for: the next new resonator, or a rerun of a limited one you're missing that would make new teams.";
   const head = `<div class="panel-head"><h2 class="hq">What to pull next${qi(help)}</h2><a class="lnk" href="#planner">Planner &rsaquo;</a></div>`;
   if (!A) return head + `<p class="note" style="margin:0">Build guides haven't been loaded yet. Run the tracker once while online to fetch them.</p>`;
   if (!A.length) return head + `<p class="note" style="margin:0">No banner info yet: it shows up once the tracker has run while online.</p>`;
   const pic = n => { const s = ICONS[n] || resPic(n); return s ? `<img src="${esc(s)}" alt="">` : ""; };
   const upPic = n => { const s = soonPic(n); return s ? `<img src="${esc(s)}" alt="">` : ""; };
-  const alsoSub = (x, a) => x.W ? (a.who && a.who.length ? "for " + nameList(a.who) : "none of yours need it") : a.have >= 6 ? "you have S6" : a.have >= 0 ? "you have S" + a.have : "not yours yet";
+  const alsoSub = (x, a) => x.W ? (a.who && a.who.length ? "for " + nameList(a.who) : a.haveW ? "you have it" + (a.on ? ", on " + a.on : "") : "none of yours need it") : a.have >= 6 ? "you have S6" : a.have >= 0 ? "you have S" + a.have : "not yours yet";
   const alsoRow = x => (x.also || []).length ? `<div class="pn-also"><div class="pn-also-h">${x.std ? "Also in it" : "Also on now"}</div>${x.also.slice(0, 4).map(a => { const [v, c] = x.std ? STD_V(a.sc) : PULL_V(a.sc);
     return `<div class="pn-ar"><span class="pn-pic xs${x.W ? " w" : ""}">${pic(a.name)}</span><span class="pn-an"><b>${esc(a.name)}</b><small>${esc(alsoSub(x, a))}</small></span><span class="pn-v sm ${c}" data-tip="${esc(a.why.map(w => w.replace(/<[^>]+>/g, "")).join("\n").replace(/&#39;/g, "'").replace(/&amp;/g, "&"))}">${v}</span></div>`; }).join("")}</div>` : "";
   // the top of a card: who it's about, big, with the banner and the verdict over them
@@ -398,8 +432,9 @@ function homePull() {
     const sW = x.W ? saveW(sv.names) : null;
     return `<div class="pn-card save">
       ${hero(x, (sW || sv.names).slice(0, 3), !!sW, `<small class="pn-pre">Save for</small><b>${esc(nameList(sv.names))}</b><small>${sub}</small>`, "v3", "Save")}
+      ${sv.pros ? `<ul class="pn-why">${sv.pros.map(w => `<li>${w}</li>`).join("")}</ul>` : ""}
       ${sv.rerun ? `<div class="pn-or"><span class="pn-pic xs">${upPic(sv.rerun.name)}</span><span>Or a rerun of <b>${esc(sv.rerun.name)}</b>: ${esc(sv.rerun.why)}</span></div>` : ""}
-      ${tN ? `<div class="pn-keep">Keep your ${fmt(tN)} ${x.W ? "Forging" : "Radiant"} Tide${tN === 1 ? "" : "s"} for ${one ? "it" : "them"} too</div>` : ""}
+      ${tN ? `<div class="pn-keep">Keep your ${fmt(tN)} ${x.W ? "Forging" : "Radiant"} Tide${tN === 1 ? "" : "s"} for ${one && x.W ? "it" : "them"} too</div>` : ""}
       <div class="pn-now"><div class="pn-now-h"><span class="pn-pic xs${x.W ? " w" : ""}">${pic(x.name)}</span><span><b>${esc(x.name)}</b> is on now${x.W ? "" : x.have >= 0 ? DOT + "you have S" + x.have : ""}</span></div>
         <ul class="pn-why">${[sv.why, ...x.why].filter(Boolean).slice(0, 3).map(w => `<li>${w}</li>`).join("")}</ul></div>
       ${alsoRow(x)}</div>`; };
@@ -407,7 +442,7 @@ function homePull() {
     const name = x.name;
     const [v, c] = x.save ? ["Save", "v3"] : x.pick || PULL_V(x.sc);
     return `<div class="pn-card">
-      ${hero(x, [name], x.W, `<b>${esc(name)}</b><small>${x.std ? `the best of its ${x.n} for you` : x.W ? "5" + STAR + " weapon" : x.have >= 0 ? "you have S" + x.have : "you don't have them yet"}</small>`, c, v)}
+      ${hero(x, [name], x.W, `<b>${esc(name)}</b><small>${x.std ? `the best of its ${x.n} for you` : x.W ? x.sigOf ? esc(x.sigOf) + "'s signature weapon" : "5" + STAR + " weapon" : x.have >= 0 ? "you have S" + x.have : "you don't have them yet"}</small>`, c, v)}
       <ul class="pn-why">${x.save ? `<li><b>Save for ${x.save.text}</b>${x.save.why ? ": " + x.save.why : ""}${x.W && num(plan.tidesW) > 0 ? `. That goes for your ${fmt(Math.floor(num(plan.tidesW)))} Forging Tides too` : !x.W && num(plan.tides) > 0 ? `. That goes for your ${fmt(Math.floor(num(plan.tides)))} Radiant Tides too` : ""}</li>` : ""}${x.why.slice(0, 3).map(w => `<li>${w}</li>`).join("")}</ul>
       ${alsoRow(x)}</div>`; };
   const FE = A.filter(x => !x.std), ST = A.filter(x => x.std), lt = Math.max(0, Math.floor(num(inv.lt) || 0));
